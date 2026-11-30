@@ -268,54 +268,27 @@ object SelfUpdater {
             var installCommitSubmitted = false
             val tempFile = File.createTempFile("store_${packageName.replace('.', '_')}_", ".apk", context.cacheDir)
             try {
+                cleanupStaleStoreCacheFiles(context.cacheDir)
                 if (!quiet) {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, "Iniciando descarga de $label...", Toast.LENGTH_SHORT).show()
                     }
                 }
 
-                val urlWithCacheBuster = if (apkUrl.contains("?")) "$apkUrl&t=${System.currentTimeMillis()}" else "$apkUrl?t=${System.currentTimeMillis()}"
-                val apkConnection = openDownloadConnection(urlWithCacheBuster)
-                try {
-                    if (apkConnection.responseCode != HttpURLConnection.HTTP_OK) {
-                        return@withContext "Error al descargar APK: HTTP ${apkConnection.responseCode}"
-                    }
+                val preFreeMb = UpdateFlowManager.freeSpaceMb(context)
+                if (preFreeMb in 0L until 200L) {
+                    return@withContext "Espacio insuficiente: quedan $preFreeMb MB libres en el equipo."
+                }
 
-                    val totalBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        apkConnection.contentLengthLong
-                    } else {
-                        apkConnection.contentLength.toLong()
-                    }
-                    if (totalBytes > MAX_APK_DOWNLOAD_BYTES) {
-                        return@withContext "El paquete excede el tamaño máximo permitido (460 MB)."
-                    }
-                    var bytesDownloaded = 0L
-                    apkConnection.inputStream.use { input ->
-                        FileOutputStream(tempFile).use { output ->
-                            val buffer = ByteArray(16384)
-                            var bytesRead: Int
-                            var lastReportedProgress = -1
-                            while (input.read(buffer).also { bytesRead = it } != -1) {
-                                if (isCancelled?.invoke() == true) {
-                                    throw IOException("Descarga cancelada")
-                                }
-                                bytesDownloaded += bytesRead
-                                if (bytesDownloaded > MAX_APK_DOWNLOAD_BYTES) {
-                                    throw IOException("El paquete excede el tamaño máximo permitido (460 MB)")
-                                }
-                                output.write(buffer, 0, bytesRead)
-                                if (totalBytes > 0) {
-                                    val progress = (bytesDownloaded * 100L / totalBytes).toInt()
-                                    if (progress != lastReportedProgress) {
-                                        lastReportedProgress = progress
-                                        onProgress?.invoke(progress)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } finally {
-                    apkConnection.disconnect()
+                val downloadErr = downloadApkWithResume(
+                    context = context,
+                    apkUrl = apkUrl,
+                    destFile = tempFile,
+                    isCancelled = isCancelled,
+                    onProgress = onProgress
+                )
+                if (downloadErr != null) {
+                    return@withContext downloadErr
                 }
 
                 // ── B.6, POR FIN CERRADO PARA LA TIENDA (10/9/2026) ──
@@ -582,21 +555,210 @@ object SelfUpdater {
         return trimmed
     }
 
+    private const val MAX_APK_DOWNLOAD_ATTEMPTS = 4
+    private const val STALE_CACHE_MAX_AGE_MS = 2L * 60L * 60L * 1000L
+
+    fun isHttpNotFoundMessage(error: String?): Boolean =
+        error != null && (error.contains("HTTP 404") || error.contains("HTTP 410"))
+
+    fun isChecksumFailureMessage(error: String?): Boolean =
+        error != null && (error.contains("huella", ignoreCase = true) || error.contains("sha-256", ignoreCase = true))
+
+    private fun cleanupStaleStoreCacheFiles(cacheDir: File?) {
+        if (cacheDir == null || !cacheDir.isDirectory) return
+        val cutoff = System.currentTimeMillis() - STALE_CACHE_MAX_AGE_MS
+        try {
+            cacheDir.listFiles()?.forEach { f ->
+                val n = f.name
+                val isStoreTemp = (n.startsWith("store_") || n.startsWith("split_")) &&
+                    (n.endsWith(".apk") || n.endsWith(".apks") || n.endsWith(".part"))
+                if (isStoreTemp && f.lastModified() in 1L until cutoff) {
+                    f.delete()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun parseContentRangeTotal(contentRange: String?): Long {
+        if (contentRange.isNullOrBlank()) return -1L
+        val slash = contentRange.lastIndexOf('/')
+        if (slash < 0 || slash + 1 >= contentRange.length) return -1L
+        val rawTotal = contentRange.substring(slash + 1).trim()
+        return if (rawTotal == "*") -1L else (rawTotal.toLongOrNull() ?: -1L)
+    }
+
+    private fun downloadApkWithResume(
+        context: Context,
+        apkUrl: String,
+        destFile: File,
+        isCancelled: (() -> Boolean)?,
+        onProgress: ((Int) -> Unit)?
+    ): String? {
+        val urlWithCacheBuster = if (apkUrl.contains("?")) "$apkUrl&t=${System.currentTimeMillis()}" else "$apkUrl?t=${System.currentTimeMillis()}"
+        val pm = try {
+            context.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        } catch (_: Exception) {
+            null
+        }
+        val wakeLock = try {
+            pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "LockSuite:StoreDownload")
+        } catch (_: Exception) {
+            null
+        }
+        try {
+            wakeLock?.acquire(15L * 60L * 1000L)
+        } catch (_: Throwable) {
+        }
+
+        try {
+            var bytesDownloaded = 0L
+            var knownTotalBytes = -1L
+            var lastReportedProgress = -1
+            var lastNetworkError: String? = null
+
+            for (attempt in 1..MAX_APK_DOWNLOAD_ATTEMPTS) {
+                if (isCancelled?.invoke() == true) {
+                    return "Actualización cancelada"
+                }
+                if (attempt > 1) {
+                    try {
+                        Thread.sleep(1200L * (attempt - 1))
+                    } catch (_: InterruptedException) {
+                        return "Actualización cancelada"
+                    }
+                    if (isCancelled?.invoke() == true) {
+                        return "Actualización cancelada"
+                    }
+                }
+
+                val extraHeaders = if (bytesDownloaded > 0L) {
+                    mapOf("Range" to "bytes=$bytesDownloaded-")
+                } else {
+                    emptyMap()
+                }
+
+                try {
+                    val conn = openDownloadConnection(urlWithCacheBuster, extraHeaders)
+                    try {
+                        val code = conn.responseCode
+                        if (code == 416) {
+                            // El rango pedido ya excede o cambió en origen: reiniciar limpio
+                            bytesDownloaded = 0L
+                            knownTotalBytes = -1L
+                            try { FileOutputStream(destFile, false).close() } catch (_: Exception) {}
+                            lastNetworkError = "HTTP 416"
+                            continue
+                        }
+                        if (code == HttpURLConnection.HTTP_NOT_FOUND ||
+                            code == HttpURLConnection.HTTP_GONE ||
+                            code == HttpURLConnection.HTTP_FORBIDDEN ||
+                            code == HttpURLConnection.HTTP_UNAUTHORIZED ||
+                            code == HttpURLConnection.HTTP_BAD_REQUEST
+                        ) {
+                            return "Error al descargar APK: HTTP $code"
+                        }
+                        if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                            lastNetworkError = "HTTP $code"
+                            continue
+                        }
+
+                        val appendMode = (code == HttpURLConnection.HTTP_PARTIAL && bytesDownloaded > 0L)
+                        if (!appendMode) {
+                            bytesDownloaded = 0L
+                        }
+                        val respContentLen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            conn.contentLengthLong
+                        } else {
+                            conn.contentLength.toLong()
+                        }
+                        val rangeTotal = if (appendMode) parseContentRangeTotal(conn.getHeaderField("Content-Range")) else -1L
+                        val totalBytes = when {
+                            rangeTotal > 0L -> rangeTotal
+                            respContentLen > 0L && appendMode -> bytesDownloaded + respContentLen
+                            respContentLen > 0L -> respContentLen
+                            knownTotalBytes > 0L -> knownTotalBytes
+                            else -> -1L
+                        }
+                        if (totalBytes > 0L) knownTotalBytes = totalBytes
+
+                        if (totalBytes > MAX_APK_DOWNLOAD_BYTES) {
+                            return "El paquete excede el tamaño máximo permitido (460 MB)."
+                        }
+                        if (totalBytes > 0L) {
+                            val freeMb = UpdateFlowManager.freeSpaceMb(context)
+                            val neededMb = com.ejemplo.locksuite.mdm.RemoteInstallPolicy.minRequiredFreeMb(totalBytes)
+                            if (freeMb in 0L until neededMb) {
+                                return "Espacio insuficiente en almacenamiento interno: quedan $freeMb MB libres y hacen falta ~$neededMb MB."
+                            }
+                        }
+
+                        conn.inputStream.use { input ->
+                            FileOutputStream(destFile, appendMode).use { output ->
+                                val buffer = ByteArray(16384)
+                                var bytesRead: Int
+                                while (input.read(buffer).also { bytesRead = it } != -1) {
+                                    if (isCancelled?.invoke() == true) {
+                                        return "Actualización cancelada"
+                                    }
+                                    bytesDownloaded += bytesRead
+                                    if (bytesDownloaded > MAX_APK_DOWNLOAD_BYTES) {
+                                        return "El paquete excede el tamaño máximo permitido (460 MB)."
+                                    }
+                                    output.write(buffer, 0, bytesRead)
+                                    if (totalBytes > 0L) {
+                                        val progress = ((bytesDownloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                        if (progress != lastReportedProgress) {
+                                            lastReportedProgress = progress
+                                            onProgress?.invoke(progress)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (knownTotalBytes > 0L && bytesDownloaded < knownTotalBytes) {
+                            lastNetworkError = "Descarga incompleta ($bytesDownloaded/$knownTotalBytes)"
+                            continue
+                        }
+                        return null
+                    } finally {
+                        conn.disconnect()
+                    }
+                } catch (e: IOException) {
+                    val msg = e.message ?: e.javaClass.simpleName
+                    if (msg.contains("URL de descarga inválida") || msg.contains("Solo se permiten descargas HTTPS")) {
+                        return "Error al descargar APK: $msg"
+                    }
+                    Log.w("SelfUpdater", "Reintento $attempt/$MAX_APK_DOWNLOAD_ATTEMPTS tras fallo de red ($bytesDownloaded bytes): $msg")
+                    lastNetworkError = msg
+                }
+            }
+            return "Error al descargar APK tras $MAX_APK_DOWNLOAD_ATTEMPTS intentos: ${lastNetworkError ?: "conexión interrumpida"}"
+        } finally {
+            try {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     /**
      * Abre una conexión HTTPS para descarga siguiendo redirecciones cross-domain (301, 302, 307, 308)
      * manualmente, exigiendo HTTPS estricto (sin distinguir mayúsculas/minúsculas) en la URL inicial
      * y en cada salto Location.
      */
-    private fun openDownloadConnection(initialUrl: String): HttpURLConnection {
+    private fun openDownloadConnection(initialUrl: String, extraHeaders: Map<String, String> = emptyMap()): HttpURLConnection {
         var currentUrl = requireHttpsDownloadUrl(initialUrl)
         var redirects = 0
         while (redirects < 7) {
             val conn = URL(currentUrl).openConnection() as HttpURLConnection
-            conn.connectTimeout = 20_000
+            conn.connectTimeout = 25_000
             // 60 s para tolerar micro-cortes en datos móviles al bajar bundles grandes (~370–450 MB).
             conn.readTimeout = 60_000
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", "LockSuite-Updater/1.0")
+            extraHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             try {
                 conn.connect()
                 val code = conn.responseCode

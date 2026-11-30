@@ -381,6 +381,122 @@ test("aurora_sync deduplicates identical universal APK, splits multi-ABI APKs, s
   assert.strictEqual(rFail.preservedPrevious, true);
   assert.ok(dbRoot.auroraStore.packages.com_waze.variants.arm64_v8a);
   assert.strictEqual(dbRoot.auroraStore.packages.com_waze.lastSyncError, "Play timeout");
+
+  // Custom self-hosted APK skips all external stores even with force=true
+  dbRoot.auroraStore.packages.com_locksuite_maps = {
+    status: "ready",
+    primarySource: "custom",
+    packageName: "com.locksuite.maps",
+    versionCode: 1,
+    versionName: "1.0.0",
+    variants: {
+      universal: {
+        apkUrl: "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_locksuite_maps/1_universal.apk",
+        sha256: "3b22bab77dc57bd94de903fe40569e4554be42dc4af559ae2e3db4127eaf59b7",
+        versionCode: 1,
+        versionName: "1.0.0",
+        bundleFormat: "apk",
+      },
+    },
+  };
+  const rCustom = await auroraSync.syncSinglePackage({
+    packageName: "com.locksuite.maps",
+    force: true,
+    sessions: {
+      arm64_v8a: { details: async () => { throw new Error("must not query Play"); } },
+      armeabi_v7a: { details: async () => { throw new Error("must not query Play"); } },
+    },
+    db,
+    bucket,
+    mirrorProviders: [{ id: "apkpure", resolve: async () => { throw new Error("must not query mirror"); } }],
+  });
+  assert.strictEqual(rCustom.ok, true);
+  assert.strictEqual(rCustom.upToDate, true);
+  assert.strictEqual(rCustom.source, "custom");
+  assert.deepStrictEqual(rCustom.variants, ["universal"]);
+  assert.strictEqual(dbRoot.auroraStore.packages.com_locksuite_maps.lastSyncError, undefined);
+});
+
+test("GCS grace window retains recent superseded objects for 7 days and prunes expired ones", async () => {
+  const now = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const gcsObjects = {
+    "aurora/com_grace/100_universal.apk": { data: Buffer.from("old-within-grace"), created: new Date(now - 2 * 24 * 3600 * 1000).toISOString() },
+    "aurora/com_grace/50_universal.apk": { data: Buffer.from("expired"), created: new Date(now - 8 * 24 * 3600 * 1000).toISOString() },
+  };
+  const dbRoot = {};
+  const db = {
+    ref(p) {
+      const segs = p.split("/").filter(Boolean);
+      const getAt = () => segs.reduce((acc, s) => (acc && typeof acc === "object" ? acc[s] : null), dbRoot);
+      const setAt = (val) => {
+        let cur = dbRoot;
+        for (let i = 0; i < segs.length - 1; i++) {
+          if (!cur[segs[i]] || typeof cur[segs[i]] !== "object") cur[segs[i]] = {};
+          cur = cur[segs[i]];
+        }
+        if (val === null) delete cur[segs[segs.length - 1]];
+        else cur[segs[segs.length - 1]] = JSON.parse(JSON.stringify(val));
+      };
+      return {
+        async once() { const v = getAt(); return { exists: () => v != null, val: () => (v == null ? null : JSON.parse(JSON.stringify(v))) }; },
+        async set(v) { setAt(v); },
+        async update(obj) { const cur = getAt() || {}; Object.assign(cur, obj); setAt(cur); },
+        async remove() { setAt(null); },
+      };
+    },
+  };
+  const bucket = {
+    name: auroraSync.STORE_APKS_BUCKET,
+    file(objectPath) {
+      return {
+        name: objectPath,
+        createWriteStream() {
+          const chunks = [];
+          return new Writable({
+            write(chunk, _enc, cb) { chunks.push(chunk); cb(); },
+            final(cb) { gcsObjects[objectPath] = { data: Buffer.concat(chunks), created: new Date(now).toISOString() }; cb(); },
+          });
+        },
+        async delete() { delete gcsObjects[objectPath]; },
+      };
+    },
+    async getFiles({ prefix }) {
+      const list = Object.entries(gcsObjects)
+        .filter(([k]) => k.startsWith(prefix))
+        .map(([name, info]) => ({
+          name,
+          metadata: { timeCreated: info.created },
+          async delete() { delete gcsObjects[name]; },
+        }));
+      return [list];
+    },
+  };
+
+  function sess(tag) {
+    return {
+      async details(pkg) { return { packageName: pkg, title: "Grace", versionCode: 200, versionName: "2.0" }; },
+      async getDelivery(_pkg, vc) {
+        return { versionCode: vc, downloadUrl: `dl://${tag}`, downloadSize: 5, sha256Hex: "", sha1Hex: "", cookies: [], splits: [], hasObb: false };
+      },
+      async downloadToFile(_u, _c, destPath) {
+        const b = Buffer.from("UNIVERSAL-NEW");
+        await fs.promises.writeFile(destPath, b);
+        return { sizeBytes: b.length, sha256: crypto.createHash("sha256").update(b).digest("hex"), sha1: "" };
+      },
+    };
+  }
+
+  await auroraSync.syncSinglePackage({
+    packageName: "com.grace",
+    sessions: { arm64_v8a: sess("64"), armeabi_v7a: sess("32") },
+    db,
+    bucket,
+    now,
+    mirrorProviders: [],
+  });
+  assert.ok(gcsObjects["aurora/com_grace/100_universal.apk"], "URL reciente (< 7 días) debe conservarse para evitar HTTP 404");
+  assert.strictEqual(gcsObjects["aurora/com_grace/50_universal.apk"], undefined, "URL vencida (> 7 días) debe depurarse");
+  assert.ok(gcsObjects["aurora/com_grace/200_universal.apk"]);
 });
 
 (async () => {

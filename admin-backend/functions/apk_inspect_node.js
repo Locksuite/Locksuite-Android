@@ -787,6 +787,7 @@ async function computeFileSha256(filePath) {
 
 module.exports = {
   readZipDirectory,
+  extractEntryBuffer,
   parseBinaryManifest,
   extractAbisFromEntries,
   mapSplitNameAbi,

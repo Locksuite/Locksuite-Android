@@ -13,7 +13,10 @@
  */
 const fs = require("fs");
 const crypto = require("crypto");
-const { Readable } = require("stream");
+const http = require("http");
+const https = require("https");
+const { Readable, Transform } = require("stream");
+const { pipeline } = require("stream/promises");
 const proto = require("./aurora_proto");
 const { buildUserAgent, buildCheckinProto } = require("./aurora_devices");
 
@@ -530,58 +533,65 @@ class GPlayClient {
     if (Array.isArray(cookies) && cookies.length > 0) {
       headers.cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
     }
-    const res = await defaultFetchWithTimeout(this.fetchImpl, url, { method: "GET", headers }, 180000);
-    if (!res.ok) {
-      throw new Error(`Descarga desde CDN de Play falló (HTTP ${res.status}).`);
+    const maxAttempts = 3;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (attempt > 1) {
+        await new Promise((r) => setTimeout(r, 600 * (attempt - 1)));
+      }
+      try {
+        return await this._downloadOnceToFile(url, headers, destPath, { expectedSha256, expectedSha1, maxBytes });
+      } catch (err) {
+        lastErr = err;
+        await fs.promises.unlink(destPath).catch(() => {});
+        const msg = (err && err.message) || String(err);
+        // No reintentar errores deterministas (HTTP 4xx, tamaño máximo, o SHA inválido)
+        if (/SHA-(?:256|1) inválido|excede el tope|HTTP 4\d\d/.test(msg) || attempt === maxAttempts) {
+          throw err;
+        }
+      }
     }
+    throw lastErr;
+  }
 
+  async _downloadOnceToFile(url, headers, destPath, { expectedSha256 = "", expectedSha1 = "", maxBytes = MAX_APK_DOWNLOAD_BYTES } = {}) {
     const sha256Hash = crypto.createHash("sha256");
     const sha1Hash = crypto.createHash("sha1");
     let totalBytes = 0;
 
-    await new Promise((resolve, reject) => {
-      const ws = fs.createWriteStream(destPath);
-      const nodeStream = res.body && typeof res.body.getReader === "function"
-        ? Readable.fromWeb(res.body)
-        : Readable.from(Buffer.from(""));
-
-      const readPromise = res.body && typeof res.body.getReader === "function"
-        ? null
-        : Promise.resolve(res.arrayBuffer()).then((ab) => Buffer.from(ab));
-
-      if (readPromise) {
-        readPromise.then((buf) => {
-          totalBytes = buf.length;
-          if (totalBytes > maxBytes) {
-            ws.destroy();
-            reject(new Error(`El archivo excede el tope de ${Math.round(maxBytes / (1024 * 1024))} MB.`));
-            return;
-          }
-          sha256Hash.update(buf);
-          sha1Hash.update(buf);
-          ws.end(buf, resolve);
-        }).catch(reject);
-        return;
+    if (this.fetchImpl === globalThis.fetch) {
+      totalBytes = await this._downloadNativeHttpToFile(url, headers, destPath, { maxBytes, sha256Hash, sha1Hash });
+    } else {
+      const res = await defaultFetchWithTimeout(this.fetchImpl, url, { method: "GET", headers }, 180000);
+      if (!res.ok) {
+        throw new Error(`Descarga desde CDN de Play falló (HTTP ${res.status}).`);
       }
-
-      nodeStream.on("data", (chunk) => {
-        totalBytes += chunk.length;
+      if (res.body && typeof res.body.getReader === "function") {
+        const ws = fs.createWriteStream(destPath);
+        const limiter = new Transform({
+          transform(chunk, _enc, cb) {
+            totalBytes += chunk.length;
+            if (totalBytes > maxBytes) {
+              cb(new Error(`El archivo excede el tope de ${Math.round(maxBytes / (1024 * 1024))} MB.`));
+              return;
+            }
+            sha256Hash.update(chunk);
+            sha1Hash.update(chunk);
+            cb(null, chunk);
+          },
+        });
+        await pipeline(Readable.fromWeb(res.body), limiter, ws);
+      } else {
+        const buf = Buffer.from(await res.arrayBuffer());
+        totalBytes = buf.length;
         if (totalBytes > maxBytes) {
-          nodeStream.destroy(new Error(`El archivo excede el tope de ${Math.round(maxBytes / (1024 * 1024))} MB.`));
-          ws.destroy();
-          return;
+          throw new Error(`El archivo excede el tope de ${Math.round(maxBytes / (1024 * 1024))} MB.`);
         }
-        sha256Hash.update(chunk);
-        sha1Hash.update(chunk);
-      });
-      nodeStream.on("error", (err) => {
-        ws.destroy();
-        reject(err);
-      });
-      ws.on("error", reject);
-      ws.on("finish", resolve);
-      nodeStream.pipe(ws);
-    });
+        sha256Hash.update(buf);
+        sha1Hash.update(buf);
+        await fs.promises.writeFile(destPath, buf);
+      }
+    }
 
     const sha256 = sha256Hash.digest("hex");
     const sha1 = sha1Hash.digest("hex");
@@ -592,6 +602,52 @@ class GPlayClient {
       throw new Error(`SHA-1 inválido al descargar desde Google Play (esperado ${expectedSha1}, real ${sha1}).`);
     }
     return { sizeBytes: totalBytes, sha256, sha1 };
+  }
+
+  async _downloadNativeHttpToFile(initialUrl, headers, destPath, { maxBytes, sha256Hash, sha1Hash, redirectsLeft = 7 } = {}) {
+    const parsed = new URL(initialUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new Error(`Protocolo inválido: ${parsed.protocol}`);
+    }
+    const lib = parsed.protocol === "https:" ? https : http;
+    const incoming = await new Promise((resolve, reject) => {
+      const req = lib.request(parsed, { method: "GET", headers, timeout: 60000 }, resolve);
+      req.on("timeout", () => req.destroy(new Error("Timeout descargando APK desde Google Play.")));
+      req.on("error", reject);
+      req.end();
+    });
+
+    if (incoming.statusCode >= 300 && incoming.statusCode < 400 && incoming.headers.location && redirectsLeft > 0) {
+      incoming.resume();
+      const nextUrl = new URL(incoming.headers.location, initialUrl).toString();
+      return this._downloadNativeHttpToFile(nextUrl, headers, destPath, {
+        maxBytes,
+        sha256Hash,
+        sha1Hash,
+        redirectsLeft: redirectsLeft - 1,
+      });
+    }
+    if (incoming.statusCode < 200 || incoming.statusCode >= 300) {
+      incoming.resume();
+      throw new Error(`Descarga desde CDN de Play falló (HTTP ${incoming.statusCode}).`);
+    }
+
+    let totalBytes = 0;
+    const limiter = new Transform({
+      transform(chunk, _enc, cb) {
+        totalBytes += chunk.length;
+        if (totalBytes > maxBytes) {
+          cb(new Error(`El archivo excede el tope de ${Math.round(maxBytes / (1024 * 1024))} MB.`));
+          return;
+        }
+        sha256Hash.update(chunk);
+        sha1Hash.update(chunk);
+        cb(null, chunk);
+      },
+    });
+    const ws = fs.createWriteStream(destPath);
+    await pipeline(incoming, limiter, ws);
+    return totalBytes;
   }
 }
 

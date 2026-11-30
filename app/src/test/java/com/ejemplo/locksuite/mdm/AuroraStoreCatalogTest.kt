@@ -203,4 +203,67 @@ class AuroraStoreCatalogTest {
         val list = AuroraStoreCatalog.updatablePackages(offered, pkgs, installed, listOf("arm64-v8a"))
         assertEquals(listOf("com.waze"), list)
     }
+
+    @Test
+    fun selectVariant_and_effectiveLatestVersionCode_respectDeviceSdkAndMultiSdkVariants() {
+        val json = """
+            {
+              "com_google_android_inputmethod_latin": {
+                "packageName": "com.google.android.inputmethod.latin",
+                "title": "Gboard",
+                "versionCode": 176072158,
+                "versionName": "17.7",
+                "latestVersionCode": 176072158,
+                "latestVersionName": "17.7",
+                "status": "ready",
+                "variants": {
+                  "arm64_v8a": {
+                    "apkUrl": "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_google_android_inputmethod_latin/176071766_arm64_v8a.apks",
+                    "sha256": "$goodSha",
+                    "sizeBytes": 50000000,
+                    "versionCode": 176071766,
+                    "versionName": "17.6",
+                    "splitCount": 3,
+                    "bundleFormat": "apks",
+                    "abis": ["arm64-v8a"],
+                    "minSdk": 29
+                  },
+                  "arm64_v8a_sdk32": {
+                    "apkUrl": "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_google_android_inputmethod_latin/176072158_arm64_v8a_sdk32.apks",
+                    "sha256": "$goodSha2",
+                    "sizeBytes": 51000000,
+                    "versionCode": 176072158,
+                    "versionName": "17.7",
+                    "splitCount": 3,
+                    "bundleFormat": "apks",
+                    "abis": ["arm64-v8a"],
+                    "minSdk": 32
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val gboard = AuroraStoreCatalog.parsePackages(json)!!["com.google.android.inputmethod.latin"]!!
+
+        // API 30 selecciona variante minSdk=29 y NO reporta la versión API 32+ como disponible en Play
+        val vApi30 = AuroraStoreCatalog.selectVariant(gboard, listOf("arm64-v8a", "armeabi-v7a"), deviceSdk = 30)
+        assertNotNull(vApi30)
+        assertEquals("arm64_v8a", vApi30!!.key)
+        assertEquals(29, vApi30.minSdk)
+        assertEquals(176071766L, vApi30.versionCode)
+        assertEquals(176071766L, AuroraStoreCatalog.effectiveLatestVersionCode(gboard, vApi30, deviceSdk = 30))
+
+        // API 33 selecciona automáticamente variante sdk32 de mayor versionCode
+        val vApi33 = AuroraStoreCatalog.selectVariant(gboard, listOf("arm64-v8a"), deviceSdk = 33)
+        assertNotNull(vApi33)
+        assertEquals("arm64_v8a_sdk32", vApi33!!.key)
+        assertEquals(32, vApi33.minSdk)
+        assertEquals(176072158L, vApi33.versionCode)
+        assertEquals(176072158L, AuroraStoreCatalog.effectiveLatestVersionCode(gboard, vApi33, deviceSdk = 33))
+
+        // API 28 no tiene variante compatible; lowestRequiredSdkForAbis devuelve 29
+        assertNull(AuroraStoreCatalog.selectVariant(gboard, listOf("arm64-v8a"), deviceSdk = 28))
+        assertEquals(29, AuroraStoreCatalog.lowestRequiredSdkForAbis(gboard, listOf("arm64-v8a")))
+    }
 }

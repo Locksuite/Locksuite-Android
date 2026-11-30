@@ -377,9 +377,254 @@ test("collectCatalogPackages includes catalog, Android Auto, fleet user apps, sa
   assert.ok(!list.includes("com.samsung.sys.junk"));
 });
 
-test("auroraSyncCatalogScheduled uses every 48 hours schedule", () => {
+test("auroraSyncCatalogScheduled uses every 12 hours schedule", () => {
   const indexSrc = fs.readFileSync(path.join(FN_DIR, "index.js"), "utf8");
-  assert.ok(indexSrc.includes('schedule: "every 48 hours"'), "Cron debe ser cada 48 horas");
+  assert.ok(indexSrc.includes('schedule: "every 12 hours"'), "Cron debe ser cada 12 horas");
+});
+
+function buildTinyAxmlManifest(pkgName, versionCode, minSdk) {
+  const strs = ["manifest", "uses-sdk", "package", "versionCode", "minSdkVersion", pkgName];
+  const spChunks = strs.map((s) => {
+    const raw = Buffer.from(s, "utf16le");
+    const lenBuf = Buffer.alloc(2);
+    lenBuf.writeUInt16LE(s.length, 0);
+    return Buffer.concat([lenBuf, raw, Buffer.from([0, 0])]);
+  });
+  let off = 0;
+  const offsets = spChunks.map((b) => { const cur = off; off += b.length; return cur; });
+  const pad = (4 - (off % 4)) % 4;
+  const spDataLen = off + pad;
+  const spHeaderSize = 28;
+  const spOffsetsLen = strs.length * 4;
+  const spTotalSize = spHeaderSize + spOffsetsLen + spDataLen;
+  const spBuf = Buffer.alloc(spTotalSize);
+  spBuf.writeUInt16LE(0x0001, 0);
+  spBuf.writeUInt16LE(spHeaderSize, 2);
+  spBuf.writeUInt32LE(spTotalSize, 4);
+  spBuf.writeUInt32LE(strs.length, 8);
+  spBuf.writeUInt32LE(spHeaderSize + spOffsetsLen, 20);
+  for (let i = 0; i < strs.length; i++) spBuf.writeUInt32LE(offsets[i], spHeaderSize + i * 4);
+  Buffer.concat(spChunks).copy(spBuf, spHeaderSize + spOffsetsLen);
+
+  // Resource map for indices 0..5 -> indices 3=versionCode(0x0101021b), 4=minSdkVersion(0x0101020c)
+  const rmSize = 8 + strs.length * 4;
+  const rmBuf = Buffer.alloc(rmSize);
+  rmBuf.writeUInt16LE(0x0180, 0);
+  rmBuf.writeUInt16LE(8, 2);
+  rmBuf.writeUInt32LE(rmSize, 4);
+  rmBuf.writeUInt32LE(0x0101021b, 8 + 3 * 4);
+  rmBuf.writeUInt32LE(0x0101020c, 8 + 4 * 4);
+
+  function startEl(elIdx, attrs) {
+    const hdr = 16;
+    const ext = 20;
+    const sz = hdr + ext + attrs.length * 20;
+    const b = Buffer.alloc(sz);
+    b.writeUInt16LE(0x0102, 0);
+    b.writeUInt16LE(hdr, 2);
+    b.writeUInt32LE(sz, 4);
+    b.writeInt32LE(-1, hdr);
+    b.writeInt32LE(elIdx, hdr + 4);
+    b.writeUInt16LE(ext, hdr + 8);
+    b.writeUInt16LE(20, hdr + 10);
+    b.writeUInt16LE(attrs.length, hdr + 12);
+    attrs.forEach((a, i) => {
+      const p = hdr + ext + i * 20;
+      b.writeInt32LE(-1, p);
+      b.writeInt32LE(a.nameIdx, p + 4);
+      b.writeInt32LE(a.rawStrIdx, p + 8);
+      b.writeUInt16LE(8, p + 12);
+      b[p + 15] = a.valType;
+      b.writeInt32LE(a.valData, p + 16);
+    });
+    return b;
+  }
+
+  const manEl = startEl(0, [
+    { nameIdx: 2, rawStrIdx: 5, valType: 0x03, valData: 5 },
+    { nameIdx: 3, rawStrIdx: -1, valType: 0x10, valData: versionCode },
+  ]);
+  const sdkEl = startEl(1, [
+    { nameIdx: 4, rawStrIdx: -1, valType: 0x10, valData: minSdk },
+  ]);
+  const total = 8 + spBuf.length + rmBuf.length + manEl.length + sdkEl.length;
+  const top = Buffer.alloc(8);
+  top.writeUInt16LE(0x0003, 0);
+  top.writeUInt16LE(8, 2);
+  top.writeUInt32LE(total, 4);
+  return Buffer.concat([top, spBuf, rmBuf, manEl, sdkEl]);
+}
+
+async function makeFakeApkWithMinSdk(dir, filename, pkgName, vc, minSdk) {
+  const mfPath = path.join(dir, filename + ".manifest");
+  const apkPath = path.join(dir, filename);
+  await fs.promises.writeFile(mfPath, buildTinyAxmlManifest(pkgName, vc, minSdk));
+  await auroraZip.writeStoreZipToFile([{ name: "AndroidManifest.xml", filePath: mfPath }], apkPath);
+  return fs.promises.readFile(apkPath);
+}
+
+test("multi-SDK compat ladder fetches minSdk<=29 for API 32 apps, dedupes equal vc, retains split vc", async () => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "msdk-"));
+  try {
+    // Caso 1 (Waze): vc=1023484 tiene minSdk=32 en SDK34 y minSdk=29 en SDK29 -> se unifica a 1 variante minSdk=29
+    const waze34 = await makeFakeApkWithMinSdk(dir, "w34.apk", "com.waze", 1023484, 32);
+    const waze29 = await makeFakeApkWithMinSdk(dir, "w29.apk", "com.waze", 1023484, 29);
+
+    function makeMock(bytes, vc) {
+      return {
+        async details(pkg) { return { packageName: pkg, title: "Waze", versionCode: vc, versionName: "5.0" }; },
+        async getDelivery(_p, v) { return { versionCode: v, downloadUrl: "dl://x", downloadSize: bytes.length, sha256Hex: "", sha1Hex: "", cookies: [], splits: [], hasObb: false }; },
+        async downloadToFile(_u, _c, dest) { await fs.promises.writeFile(dest, bytes); return { sizeBytes: bytes.length, sha256: crypto.createHash("sha256").update(bytes).digest("hex"), sha1: "" }; },
+      };
+    }
+
+    const db = makeDb();
+    const bucket = makeBucket();
+    const rWaze = await auroraSync.syncSinglePackage({
+      packageName: "com.waze",
+      sessions: {
+        arm64_v8a: makeMock(waze34, 1023484),
+        armeabi_v7a: makeMock(waze34, 1023484),
+        arm64_v8a_sdk29: makeMock(waze29, 1023484),
+        armeabi_v7a_sdk29: makeMock(waze29, 1023484),
+      },
+      db,
+      bucket,
+      mirrorProviders: [],
+    });
+    assert.strictEqual(rWaze.ok, true);
+    const savedWaze = db.root.auroraStore.packages.com_waze;
+    assert.strictEqual(savedWaze.variants.universal.minSdk, 29);
+    assert.strictEqual(savedWaze.variants.universal.versionCode, 1023484);
+
+    // Caso 2 (Gboard): SDK34 tiene vc=200 (minSdk=32) y SDK29 tiene vc=150 (minSdk=29) -> conserva AMBAS
+    const gb34 = await makeFakeApkWithMinSdk(dir, "g34.apk", "com.google.android.inputmethod.latin", 200, 32);
+    const gb29 = await makeFakeApkWithMinSdk(dir, "g29.apk", "com.google.android.inputmethod.latin", 150, 29);
+    const gb32_34 = await makeFakeApkWithMinSdk(dir, "g34_32.apk", "com.google.android.inputmethod.latin", 199, 32);
+    const gb32_29 = await makeFakeApkWithMinSdk(dir, "g29_32.apk", "com.google.android.inputmethod.latin", 149, 29);
+    const rGb = await auroraSync.syncSinglePackage({
+      packageName: "com.google.android.inputmethod.latin",
+      sessions: {
+        arm64_v8a: makeMock(gb34, 200),
+        armeabi_v7a: makeMock(gb32_34, 199),
+        arm64_v8a_sdk29: makeMock(gb29, 150),
+        armeabi_v7a_sdk29: makeMock(gb32_29, 149),
+      },
+      db,
+      bucket,
+      mirrorProviders: [],
+    });
+    assert.strictEqual(rGb.ok, true);
+    const savedGb = db.root.auroraStore.packages.com_google_android_inputmethod_latin;
+    assert.strictEqual(savedGb.variants.arm64_v8a.versionCode, 150);
+    assert.strictEqual(savedGb.variants.arm64_v8a.minSdk, 29);
+    assert.strictEqual(savedGb.variants.arm64_v8a_sdk32.versionCode, 200);
+    assert.strictEqual(savedGb.variants.arm64_v8a_sdk32.minSdk, 32);
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("anti-poisoning discards stale/mismatched Aptoide mirror (gearhead bug) and refetches arm64 from Aurora", async () => {
+  const db = makeDb();
+  const bucket = makeBucket();
+  const fetchedAbis = [];
+
+  const mirrorProviders = [
+    {
+      name: "aptoide",
+      async probe(pkg) { return { found: true, source: "aptoide", packageName: pkg, versionCode: 74120744, versionName: "7.4" }; },
+      async download(_pr, workDir) {
+        const fp = path.join(workDir, "old_aa.apk");
+        const buf = Buffer.from("OLD-APTOIDE-AA");
+        await fs.promises.writeFile(fp, buf);
+        return {
+          source: "aptoide",
+          title: "Android Auto",
+          versionCode: 74120744,
+          versionName: "7.4",
+          variantKey: "arm64_v8a",
+          abis: ["arm64-v8a"],
+          bundleFormat: "apk",
+          ext: "apk",
+          splitCount: 0,
+          sizeBytes: buf.length,
+          sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+          signerSha256: "f".repeat(64),
+          minSdk: 23,
+          filePath: fp,
+          hasObb: false,
+        };
+      },
+    },
+  ];
+
+  function auSession(abi, vc) {
+    return {
+      async details(pkg) { return { packageName: pkg, title: "Android Auto", versionCode: vc, versionName: "18.1" }; },
+      async getDelivery(_p, v) {
+        fetchedAbis.push(abi);
+        return { versionCode: v, downloadUrl: `dl://${abi}`, downloadSize: 10, sha256Hex: "", sha1Hex: "", cookies: [], splits: [], hasObb: false };
+      },
+      async downloadToFile(_u, _c, dest) {
+        const b = Buffer.from("AURORA-" + abi);
+        await fs.promises.writeFile(dest, b);
+        return { sizeBytes: b.length, sha256: crypto.createHash("sha256").update(b).digest("hex"), sha1: "" };
+      },
+    };
+  }
+
+  const r = await auroraSync.syncSinglePackage({
+    packageName: "com.google.android.projection.gearhead",
+    sessions: { arm64_v8a: auSession("arm64_v8a", 181664444), armeabi_v7a: auSession("armeabi_v7a", 181664443) },
+    db,
+    bucket,
+    mirrorProviders,
+  });
+  assert.strictEqual(r.ok, true);
+  assert.ok(fetchedAbis.includes("arm64_v8a"), "arm64_v8a debe re-descargarse desde Aurora al detectar Aptoide viejo");
+  const saved = db.root.auroraStore.packages.com_google_android_projection_gearhead;
+  assert.strictEqual(saved.variants.arm64_v8a.source, "aurora");
+  assert.strictEqual(saved.variants.arm64_v8a.versionCode, 181664444);
+  assert.strictEqual(saved.variants.armeabi_v7a.versionCode, 181664443);
+});
+
+test("orderPackagesForSync prevents starvation and collectCatalogPackages filters OEM bloat", async () => {
+  const existing = {
+    com_healthy_new: { status: "ready", updatedAt: 9000, compatCheckedAt: 9000, variants: { universal: { apkUrl: "https://x", sha256: "a".repeat(64), versionCode: 1, minSdk: 24 } } },
+    com_healthy_old: { status: "ready", updatedAt: 1000, compatCheckedAt: 1000, variants: { universal: { apkUrl: "https://x", sha256: "a".repeat(64), versionCode: 1, minSdk: 24 } } },
+    com_needs_schema: { status: "ready", updatedAt: 8000, variants: { universal: { apkUrl: "https://x", sha256: "a".repeat(64), versionCode: 1 } } },
+  };
+  const ordered = auroraSync.orderPackagesForSync(["com.healthy.new", "com.healthy.old", "com.needs.schema", "com.never.synced"], existing);
+  assert.deepStrictEqual(ordered, ["com.never.synced", "com.needs.schema", "com.healthy.old", "com.healthy.new"]);
+
+  const db = makeDb({
+    devices: {
+      d1: {
+        apps: {
+          android_autoinstalls_config_Cat_S22FLIP: { packageName: "android.autoinstalls.config.Cat.S22FLIP", appType: "Usuario" },
+          com_sec_android_app_clockpackage: { packageName: "com.sec.android.app.clockpackage", appType: "Usuario" },
+          com_topjohnwu_magisk: { packageName: "com.topjohnwu.magisk", appType: "Usuario" },
+          com_whatsapp: { packageName: "com.whatsapp", appType: "Usuario" },
+        },
+      },
+    },
+  });
+  const list = await auroraSync.collectCatalogPackages(db, new Set());
+  assert.ok(list.includes("com.whatsapp"));
+  assert.ok(!list.includes("android.autoinstalls.config.Cat.S22FLIP"));
+  assert.ok(!list.includes("com.sec.android.app.clockpackage"));
+  assert.ok(!list.includes("com.topjohnwu.magisk"));
+
+  // Rotación de firma APK v3 en Google Play (Files: sdk34 usa clave rotada y sdk29 clave previa) no se descarta ni marca mismatch
+  assert.strictEqual(auroraSync.hasSignerMismatch({
+    arm64_v8a: { apkUrl: "https://x/1.apks", sha256: "a".repeat(64), versionCode: 2100503, minSdk: 29, source: "aurora", signerSha256: "207af9a1".repeat(8) },
+    arm64_v8a_sdk32: { apkUrl: "https://x/2.apks", sha256: "b".repeat(64), versionCode: 2100503, minSdk: 32, source: "aurora", signerSha256: "1c817cae".repeat(8) },
+  }), false);
+  assert.strictEqual(auroraSync.hasSignerMismatch({
+    arm64_v8a: { apkUrl: "https://x/1.apks", sha256: "a".repeat(64), versionCode: 74, minSdk: 23, source: "aptoide", signerSha256: "fdb00c43".repeat(8) },
+    armeabi_v7a: { apkUrl: "https://x/2.apks", sha256: "b".repeat(64), versionCode: 181, minSdk: 29, source: "aurora", signerSha256: "1ca8dcc0".repeat(8) },
+  }), true);
 });
 
 (async () => {

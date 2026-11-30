@@ -67,7 +67,110 @@ object AuroraStoreManager {
         packages(context)[packageName]
 
     fun variantForDevice(context: Context, packageName: String): AuroraVariant? =
-        AuroraStoreCatalog.selectVariant(packageEntry(context, packageName), deviceAbis())
+        AuroraStoreCatalog.selectVariant(packageEntry(context, packageName), deviceAbis(), Build.VERSION.SDK_INT)
+
+    /**
+     * Fusiona o reemplaza un paquete individual en la caché local persistida tras una lectura
+     * puntual de Firebase o una sincronización bajo demanda.
+     */
+    @Synchronized
+    fun upsertSinglePackage(context: Context, pkgJson: org.json.JSONObject): AuroraPackage? {
+        val ctx = context.applicationContext
+        val arrSingle = org.json.JSONArray().put(pkgJson)
+        val parsed = AuroraStoreCatalog.parsePackages(arrSingle.toString()) ?: return null
+        val entry = parsed.values.firstOrNull() ?: return null
+        val p = prefs(ctx)
+        val existingRaw = p.getString(KEY_PACKAGES_JSON, null)?.trim()
+        val nextJson = try {
+            when {
+                existingRaw.isNullOrEmpty() -> arrSingle.toString()
+                existingRaw.startsWith("[") -> {
+                    val existingArr = org.json.JSONArray(existingRaw)
+                    val merged = org.json.JSONArray()
+                    for (i in 0 until existingArr.length()) {
+                        val obj = existingArr.optJSONObject(i) ?: continue
+                        if (obj.optString("packageName") != entry.packageName) {
+                            merged.put(obj)
+                        }
+                    }
+                    merged.put(pkgJson)
+                    merged.toString()
+                }
+                existingRaw.startsWith("{") -> {
+                    val obj = org.json.JSONObject(existingRaw)
+                    obj.put(entry.packageName.replace('.', '_'), pkgJson)
+                    obj.toString()
+                }
+                else -> arrSingle.toString()
+            }
+        } catch (_: Exception) {
+            arrSingle.toString()
+        }
+        val fullParsed = AuroraStoreCatalog.parsePackages(nextJson) ?: return entry
+        p.edit()
+            .putString(KEY_PACKAGES_JSON, nextJson)
+            .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
+            .apply()
+        cache = Cached(nextJson, fullParsed)
+        return fullParsed[entry.packageName] ?: entry
+    }
+
+    sealed class EnsureVariantResult {
+        data class Ready(val variant: AuroraVariant, val pkg: AuroraPackage) : EnsureVariantResult()
+        data class IncompatibleSdk(val requiredMinSdk: Int, val pkg: AuroraPackage?) : EnsureVariantResult()
+        data class Unavailable(val reason: String, val pkg: AuroraPackage? = null) : EnsureVariantResult()
+    }
+
+    /**
+     * Intenta resolver una variante compatible y viva en el servidor antes de caer a Google Play:
+     * primero relee Firebase para ese paquete; si aún falta ABI o `minSdk <= Build.VERSION.SDK_INT`,
+     * solicita al servidor sincronización bajo demanda (`deviceSyncPackage`).
+     */
+    fun ensureCompatibleVariantFromServer(
+        context: Context,
+        packageName: String,
+        failedUrl: String? = null
+    ): EnsureVariantResult {
+        val ctx = context.applicationContext
+        val abis = deviceAbis()
+        val sdk = Build.VERSION.SDK_INT
+
+        val pulled = try {
+            com.ejemplo.locksuite.util.FirebaseDeviceSync.pullSingleAuroraPackageBlocking(ctx, packageName)
+        } catch (_: Exception) {
+            null
+        } ?: packageEntry(ctx, packageName)
+
+        if (pulled != null && pulled.status == AuroraStoreCatalog.STATUS_READY) {
+            val v = AuroraStoreCatalog.selectVariant(pulled, abis, sdk)
+            if (v != null && (failedUrl.isNullOrBlank() || v.apkUrl != failedUrl)) {
+                return EnsureVariantResult.Ready(v, pulled)
+            }
+        }
+
+        val syncResp = com.ejemplo.locksuite.util.FirebaseDeviceSync.requestServerSyncPackage(
+            context = ctx,
+            packageName = packageName,
+            deviceAbis = abis,
+            deviceSdk = sdk,
+            failedUrl = failedUrl
+        )
+        val freshPkg = syncResp.auroraPkg ?: packageEntry(ctx, packageName)
+        if (freshPkg != null && freshPkg.status == AuroraStoreCatalog.STATUS_READY) {
+            val v = AuroraStoreCatalog.selectVariant(freshPkg, abis, sdk)
+            if (v != null && (failedUrl.isNullOrBlank() || v.apkUrl != failedUrl)) {
+                return EnsureVariantResult.Ready(v, freshPkg)
+            }
+            val reqMin = AuroraStoreCatalog.lowestRequiredSdkForAbis(freshPkg, abis)
+            if (reqMin != null && reqMin > sdk) {
+                return EnsureVariantResult.IncompatibleSdk(reqMin, freshPkg)
+            }
+        }
+        return EnsureVariantResult.Unavailable(
+            reason = syncResp.error ?: freshPkg?.error ?: "App no disponible en servidores directos.",
+            pkg = freshPkg
+        )
+    }
 
     fun installedVersionCode(context: Context, packageName: String): Long {
         return try {
@@ -220,7 +323,9 @@ object AuroraStoreManager {
             val vc = installedVersionCode(ctx, app.packageName)
             if (vc > 0L) installedVersions[app.packageName] = vc
         }
-        val toUpdate = AuroraStoreCatalog.updatablePackages(offered, pkgsMap, installedVersions, deviceAbis())
+        val sdk = Build.VERSION.SDK_INT
+        val abis = deviceAbis()
+        val toUpdate = AuroraStoreCatalog.updatablePackages(offered, pkgsMap, installedVersions, abis, sdk)
         if (toUpdate.isEmpty()) {
             return 0 to "Todas las aplicaciones ya están al día."
         }
@@ -228,7 +333,7 @@ object AuroraStoreManager {
         val items = ArrayList<StoreInstallManager.AuroraBatchItem>(toUpdate.size)
         for (pkg in toUpdate) {
             val app = offered.firstOrNull { it.packageName == pkg } ?: continue
-            val variant = AuroraStoreCatalog.selectVariant(pkgsMap[pkg], deviceAbis()) ?: continue
+            val variant = AuroraStoreCatalog.selectVariant(pkgsMap[pkg], abis, sdk) ?: continue
             val label = PlayStoreManager.installedLabel(ctx, pkg) ?: app.label
             items.add(
                 StoreInstallManager.AuroraBatchItem(

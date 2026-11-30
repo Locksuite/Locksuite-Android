@@ -92,7 +92,8 @@ object UnifiedStoreLogic {
         val variant: AuroraVariant?,
         val pausedByStore: Boolean,
         val progressPct: Int?,
-        val signatureMismatch: Boolean
+        val signatureMismatch: Boolean,
+        val requiredMinSdk: Int? = null
     ) {
         val isUpdateAction: Boolean
             get() = action == RowAction.UPDATE_SILENT || action == RowAction.UPDATE_PLAY
@@ -141,7 +142,8 @@ object UnifiedStoreLogic {
         pausedByStorePackages: Set<String> = emptySet(),
         activeSilentPkg: String? = null,
         activeSilentProgress: Int? = null,
-        activePlayPkg: String? = null
+        activePlayPkg: String? = null,
+        deviceSdk: Int = Int.MAX_VALUE
     ): List<StoreRowModel> {
         val installedMap = LinkedHashMap<String, InstalledAppSnapshot>()
         for (snap in installedApps) {
@@ -177,8 +179,18 @@ object UnifiedStoreLogic {
             val inst = installedMap[pkg]
             val isInstalled = inst != null && inst.versionCode > 0L
             val serverPkg = serverPackages[pkg]
-            val variant = AuroraStoreCatalog.selectVariant(serverPkg, deviceAbis)
-            val latestVc = AuroraStoreCatalog.effectiveLatestVersionCode(serverPkg, variant)
+            val variant = AuroraStoreCatalog.selectVariant(serverPkg, deviceAbis, deviceSdk)
+            val latestVc = AuroraStoreCatalog.effectiveLatestVersionCode(serverPkg, variant, deviceSdk)
+            val requiredMinSdk = if (
+                variant == null &&
+                serverPkg != null &&
+                serverPkg.status == AuroraStoreCatalog.STATUS_READY &&
+                deviceSdk < Int.MAX_VALUE
+            ) {
+                AuroraStoreCatalog.lowestRequiredSdkForAbis(serverPkg, deviceAbis)?.takeIf { it > deviceSdk }
+            } else {
+                null
+            }
             val latestVn = when {
                 variant != null && variant.versionName.isNotBlank() -> variant.versionName
                 serverPkg != null && serverPkg.latestVersionName.isNotBlank() -> serverPkg.latestVersionName
@@ -276,7 +288,8 @@ object UnifiedStoreLogic {
                     variant = variant,
                     pausedByStore = pausedByStore,
                     progressPct = progressPct,
-                    signatureMismatch = signatureMismatch
+                    signatureMismatch = signatureMismatch,
+                    requiredMinSdk = requiredMinSdk
                 )
             )
         }

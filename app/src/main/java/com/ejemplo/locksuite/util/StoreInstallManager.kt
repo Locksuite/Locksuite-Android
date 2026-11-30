@@ -90,6 +90,39 @@ object StoreInstallManager {
         }
     }
 
+    private suspend fun downloadClassicWithFallback(
+        app: Context,
+        apkUrl: String,
+        packageName: String,
+        label: String,
+        sha256: String?,
+        report: (Int) -> Unit
+    ): String? {
+        val err1 = SelfUpdater.downloadAndInstallApk(app, apkUrl, packageName, label, sha256) { progress ->
+            report(progress)
+            reportProgress(app, progress)
+        }
+        if (err1 == null || !SelfUpdater.isHttpNotFoundMessage(err1)) {
+            return err1
+        }
+        DiagLog.i("store", "Tienda clásica HTTP 404 para $packageName; intentando respaldo verificado Aurora")
+        val ensured = com.ejemplo.locksuite.mdm.AuroraStoreManager.ensureCompatibleVariantFromServer(app, packageName, apkUrl)
+        if (ensured is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.Ready) {
+            val v = ensured.variant
+            if (v.apkUrl.startsWith(com.ejemplo.locksuite.mdm.AuroraStoreCatalog.ALLOWED_APK_PREFIX) &&
+                v.sha256.length == 64 &&
+                v.apkUrl != apkUrl
+            ) {
+                report(0)
+                return SelfUpdater.downloadAndInstallApk(app, v.apkUrl, packageName, label, v.sha256) { progress ->
+                    report(progress)
+                    reportProgress(app, progress)
+                }
+            }
+        }
+        return err1
+    }
+
     /** Instala una app de la tienda clásica. false si ya hay una instalación en curso. */
     fun installStoreApp(
         context: Context,
@@ -105,10 +138,7 @@ object StoreInstallManager {
         return core.start(
             key = packageName,
             work = { report ->
-                SelfUpdater.downloadAndInstallApk(app, apkUrl, packageName, label, sha256) { progress ->
-                    report(progress)
-                    reportProgress(app, progress)
-                }
+                downloadClassicWithFallback(app, apkUrl, packageName, label, sha256, report)
             },
             onFinished = { err ->
                 clearProgress(app)
@@ -157,6 +187,70 @@ object StoreInstallManager {
         }
     }
 
+    private fun isApiRequirementError(error: String?): Boolean =
+        error != null && (error.contains("requiere Android con API", ignoreCase = true) ||
+            error.contains("OLDER_SDK", ignoreCase = true))
+
+    private suspend fun downloadAuroraWithSelfHeal(
+        app: Context,
+        initialUrl: String,
+        packageName: String,
+        label: String,
+        initialSha256: String,
+        isUpdate: Boolean,
+        quiet: Boolean = false,
+        report: (Int) -> Unit
+    ): String? {
+        val err1 = SelfUpdater.downloadAndInstallApk(
+            context = app,
+            apkUrl = initialUrl,
+            packageName = packageName,
+            label = label,
+            sha256 = initialSha256,
+            quiet = quiet,
+            preInstallCheck = { file ->
+                if (isUpdate) verifyAuroraUpdateSignature(app, file, packageName) else null
+            }
+        ) { progress ->
+            report(progress)
+            reportProgress(app, progress)
+        }
+        if (err1 == null) return null
+        if (!SelfUpdater.isHttpNotFoundMessage(err1) && !SelfUpdater.isChecksumFailureMessage(err1)) {
+            return err1
+        }
+
+        DiagLog.i("store", "Autorreparando URL de $packageName tras fallo: $err1")
+        return when (val ensured = com.ejemplo.locksuite.mdm.AuroraStoreManager.ensureCompatibleVariantFromServer(app, packageName, initialUrl)) {
+            is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.Ready -> {
+                val fresh = ensured.variant
+                if (fresh.apkUrl == initialUrl && fresh.sha256.equals(initialSha256, ignoreCase = true)) {
+                    err1
+                } else {
+                    report(0)
+                    SelfUpdater.downloadAndInstallApk(
+                        context = app,
+                        apkUrl = fresh.apkUrl,
+                        packageName = packageName,
+                        label = label,
+                        sha256 = fresh.sha256,
+                        quiet = quiet,
+                        preInstallCheck = { file ->
+                            if (isUpdate) verifyAuroraUpdateSignature(app, file, packageName) else null
+                        }
+                    ) { progress ->
+                        report(progress)
+                        reportProgress(app, progress)
+                    }
+                }
+            }
+            is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.IncompatibleSdk -> {
+                "$label: la aplicación requiere Android con API ${ensured.requiredMinSdk} y este equipo tiene API ${android.os.Build.VERSION.SDK_INT}."
+            }
+            is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.Unavailable -> err1
+        }
+    }
+
     /**
      * Instala o actualiza en silencio una app de Tienda Aurora (con SHA-256 obligatorio).
      * @return false si ya hay una instalación en curso.
@@ -175,19 +269,16 @@ object StoreInstallManager {
         return core.start(
             key = packageName,
             work = { report ->
-                SelfUpdater.downloadAndInstallApk(
-                    context = app,
-                    apkUrl = apkUrl,
+                downloadAuroraWithSelfHeal(
+                    app = app,
+                    initialUrl = apkUrl,
                     packageName = packageName,
                     label = label,
-                    sha256 = sha256,
-                    preInstallCheck = { file ->
-                        if (isUpdate) verifyAuroraUpdateSignature(app, file, packageName) else null
-                    }
-                ) { progress ->
-                    report(progress)
-                    reportProgress(app, progress)
-                }
+                    initialSha256 = sha256,
+                    isUpdate = isUpdate,
+                    quiet = false,
+                    report = report
+                )
             },
             onFinished = { err ->
                 clearProgress(app)
@@ -200,7 +291,8 @@ object StoreInstallManager {
                         label = label,
                         isUpdate = isUpdate,
                         error = err,
-                        allowPlayFallback = !com.ejemplo.locksuite.mdm.UpdateRoutePlanner.isNoSpaceMessage(err)
+                        allowPlayFallback = !com.ejemplo.locksuite.mdm.UpdateRoutePlanner.isNoSpaceMessage(err) &&
+                            !isApiRequirementError(err)
                     )
                     toast(app, err)
                 } else {
@@ -235,19 +327,16 @@ object StoreInstallManager {
                 val started = core.start(
                     key = item.packageName,
                     work = { report ->
-                        SelfUpdater.downloadAndInstallApk(
-                            context = app,
-                            apkUrl = item.apkUrl,
+                        downloadAuroraWithSelfHeal(
+                            app = app,
+                            initialUrl = item.apkUrl,
                             packageName = item.packageName,
                             label = item.label,
-                            sha256 = item.sha256,
-                            preInstallCheck = { file ->
-                                if (item.isUpdate) verifyAuroraUpdateSignature(app, file, item.packageName) else null
-                            }
-                        ) { progress ->
-                            report(progress)
-                            reportProgress(app, progress)
-                        }
+                            initialSha256 = item.sha256,
+                            isUpdate = item.isUpdate,
+                            quiet = false,
+                            report = report
+                        )
                     },
                     onFinished = { err ->
                         clearProgress(app)

@@ -176,10 +176,95 @@ class UnifiedStoreLogicTest {
     }
 
     @Test
-    fun syncDue_respects48HoursInterval() {
-        val h48 = 48L * 60L * 60L * 1000L
+    fun syncDue_respects6HoursInterval() {
+        val h6 = 6L * 60L * 60L * 1000L
         assertTrue(FirebaseDeviceSync.isStoreBgSyncDue(0L, 1_000_000L))
-        assertFalse(FirebaseDeviceSync.isStoreBgSyncDue(1_000_000L, 1_000_000L + h48 - 1L))
-        assertTrue(FirebaseDeviceSync.isStoreBgSyncDue(1_000_000L, 1_000_000L + h48))
+        assertFalse(FirebaseDeviceSync.isStoreBgSyncDue(1_000_000L, 1_000_000L + h6 - 1L))
+        assertTrue(FirebaseDeviceSync.isStoreBgSyncDue(1_000_000L, 1_000_000L + h6))
+    }
+
+    @Test
+    fun buildRows_preventsApi32FalsePlayUpdateOnApi30AndRoutesMultiSdkSilently() {
+        val v29 = AuroraStoreCatalog.AuroraVariant(
+            key = "arm64_v8a",
+            apkUrl = AuroraStoreCatalog.ALLOWED_APK_PREFIX + "aurora/gboard/176071766.apks",
+            sha256 = goodSha,
+            sizeBytes = 40_000_000L,
+            versionCode = 176071766L,
+            versionName = "17.6",
+            splitCount = 2,
+            bundleFormat = "apks",
+            abis = listOf("arm64-v8a"),
+            source = "aurora",
+            signerSha256 = signer1,
+            minSdk = 29
+        )
+        val v32 = AuroraStoreCatalog.AuroraVariant(
+            key = "arm64_v8a_sdk32",
+            apkUrl = AuroraStoreCatalog.ALLOWED_APK_PREFIX + "aurora/gboard/176072158.apks",
+            sha256 = goodSha,
+            sizeBytes = 42_000_000L,
+            versionCode = 176072158L,
+            versionName = "17.7",
+            splitCount = 2,
+            bundleFormat = "apks",
+            abis = listOf("arm64-v8a"),
+            source = "aurora",
+            signerSha256 = signer1,
+            minSdk = 32
+        )
+        val gboardPkg = AuroraStoreCatalog.AuroraPackage(
+            packageName = "com.google.android.inputmethod.latin",
+            title = "Gboard",
+            versionCode = 176072158L,
+            versionName = "17.7",
+            status = AuroraStoreCatalog.STATUS_READY,
+            error = null,
+            updatedAt = 1L,
+            hasObb = false,
+            variants = mapOf("arm64_v8a" to v29, "arm64_v8a_sdk32" to v32),
+            primarySource = "aurora",
+            latestVersionCode = 176072158L,
+            latestVersionName = "17.7"
+        )
+        val installedGboard = inst("com.google.android.inputmethod.latin", "Gboard", vc = 176071766L)
+        val server = mapOf("com.google.android.inputmethod.latin" to gboardPkg)
+
+        // API 30 ya tiene 176071766 (máxima compatible): debe mostrar OPEN_UP_TO_DATE, NO UPDATE_PLAY
+        val api30Rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = emptyList(),
+            installedApps = listOf(installedGboard),
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            deviceSdk = 30
+        )
+        assertEquals(RowAction.OPEN_UP_TO_DATE, api30Rows.single().action)
+        assertNull(api30Rows.single().requiredMinSdk)
+
+        // API 33 debe recibir UPDATE_SILENT con variante sdk32 (176072158)
+        val api33Rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = emptyList(),
+            installedApps = listOf(installedGboard),
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            deviceSdk = 33
+        )
+        assertEquals(RowAction.UPDATE_SILENT, api33Rows.single().action)
+        assertEquals(176072158L, api33Rows.single().availableVersionCode)
+
+        // API 28 sin variante compatible debe informar requiredMinSdk = 29 en lugar de mandar a Play sin aviso
+        val api28Rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = listOf(
+                PlayStoreCatalog.StoreApp("com.google.android.inputmethod.latin", "Gboard", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED)
+            ),
+            installedApps = emptyList(),
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            deviceSdk = 28
+        )
+        assertEquals(29, api28Rows.single().requiredMinSdk)
     }
 }

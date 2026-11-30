@@ -593,42 +593,11 @@ object WhitelistCatalog {
         ),
 
         Entry(
-            packageName = "net.osmand",
-            label = "OsmAnd",
+            packageName = "com.locksuite.maps",
+            label = "Mapas sin internet",
             allow = listOf("osmand.net", "openstreetmap.org", "cdn.proj.org"),
             block = listOf("facebook.com", "twitter.com", "x.com", "youtube.com", "vk.com"),
-            note = "Mapas vectoriales offline de OpenStreetMap, sin anuncios ni dependencia de Google Maps SDK ni Play Store."
-        ),
-
-        Entry(
-            packageName = "com.irlox",
-            label = "Irlox",
-            allow = listOf(
-                "api.irlox.com",
-                "tile.openstreetmap.org",
-                "torrezmartin-9c34d.firebasestorage.app"
-            ),
-            block = listOf(
-                "parodebondis.com.ar",
-                "torrezm.dev",
-                "itunes.apple.com",
-                "apps.apple.com",
-                "doubleclick.net",
-                "googlesyndication.com",
-                "googleadservices.com",
-                "imasdk.googleapis.com",
-                "fundingchoicesmessages.google.com",
-                "mediation.goog",
-                "admob-gmats.uc.r.appspot.com",
-                "unityads.unity3d.com",
-                "unity3dusercontent.com",
-                "revenuecat.com",
-                "rev.cat",
-                "revenue.cat",
-                "8-lives-cat.io",
-                "rc-backup.com"
-            ),
-            note = "Requiere Play Store habilitado por PairIP/Play Integrity y usa Google Maps SDK en Android; anuncios, WebViews y enlaces externos (parodebondis, torrezm.dev, Unity Ads, AdMob) bloqueados globalmente."
+            note = "Navegación y mapas vectoriales offline de OpenStreetMap (auto, transporte público y a pie), sin navegadores ni rastreadores."
         )
     )
 

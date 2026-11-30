@@ -193,6 +193,54 @@ const DEVICE_PROFILES = {
   },
 };
 
+function withSdkProfile(base, overrides) {
+  const dc = base.deviceConfiguration ? { ...base.deviceConfiguration } : {};
+  const nativePlatform = Array.isArray(dc.nativePlatform) ? [...dc.nativePlatform] : [...(base.abis || [])];
+  const nextFingerprint = overrides.fingerprint || String(base.fingerprint || "").replace(
+    /:[0-9.]+\/[^/]+\//,
+    `:${overrides.release}/${overrides.buildId}/`
+  );
+  return {
+    ...base,
+    ...overrides,
+    fingerprint: nextFingerprint,
+    deviceConfiguration: {
+      ...dc,
+      nativePlatform,
+    },
+  };
+}
+
+const SDK_COMPAT_DEFS = [
+  { suffix: "sdk30", sdkVersion: 30, release: "11", buildId: "RP1A.200720.011" },
+  { suffix: "sdk29", sdkVersion: 29, release: "10", buildId: "QP1A.190711.020" },
+  { suffix: "sdk28", sdkVersion: 28, release: "9", buildId: "PQ3A.190801.002" },
+  { suffix: "sdk24", sdkVersion: 24, release: "7.0", buildId: "NRD90M" },
+];
+
+for (const baseKey of ["arm64_v8a", "armeabi_v7a"]) {
+  const base = DEVICE_PROFILES[baseKey];
+  for (const def of SDK_COMPAT_DEFS) {
+    const key = `${baseKey}_${def.suffix}`;
+    DEVICE_PROFILES[key] = withSdkProfile(base, {
+      key,
+      userReadableName: `${base.userReadableName} (API ${def.sdkVersion})`,
+      sdkVersion: def.sdkVersion,
+      release: def.release,
+      buildId: def.buildId,
+    });
+  }
+}
+
+function compatProfileKeyForSdk(abiGroup, targetSdk) {
+  const sdk = Number(targetSdk || 0);
+  if (sdk <= 0 || sdk >= 32) return abiGroup;
+  if (sdk <= 27) return `${abiGroup}_sdk24`;
+  if (sdk === 28) return `${abiGroup}_sdk28`;
+  if (sdk === 29) return `${abiGroup}_sdk29`;
+  return `${abiGroup}_sdk30`;
+}
+
 function buildUserAgent(profile) {
   const abis = (profile.deviceConfiguration && profile.deviceConfiguration.nativePlatform || []).join(";");
   return (
@@ -232,6 +280,8 @@ function buildCheckinProto(profile, nowMs = Date.now()) {
 
 module.exports = {
   DEVICE_PROFILES,
+  SDK_COMPAT_DEFS,
+  compatProfileKeyForSdk,
   buildUserAgent,
   buildCheckinProto,
 };

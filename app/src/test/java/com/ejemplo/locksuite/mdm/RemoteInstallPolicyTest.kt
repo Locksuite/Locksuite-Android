@@ -151,4 +151,66 @@ class RemoteInstallPolicyTest {
         assertTrue(RemoteInstallPolicy.isInstalledButHidden(RemoteInstallPolicy.FLAG_INSTALLED, dpmHidden = true))
         assertFalse(RemoteInstallPolicy.isInstalledButHidden(RemoteInstallPolicy.FLAG_INSTALLED, dpmHidden = false))
     }
+
+    @Test
+    fun `resolveCandidate elige variante compatible con deviceSdk sin seleccionar apk de api mayor`() {
+        val gboard = AuroraPackage(
+            packageName = "com.google.android.inputmethod.latin",
+            title = "Gboard",
+            versionCode = 176072158L,
+            versionName = "17.7",
+            status = AuroraStoreCatalog.STATUS_READY,
+            error = null,
+            updatedAt = 1L,
+            hasObb = false,
+            variants = mapOf(
+                "arm64_v8a" to AuroraVariant(
+                    key = "arm64_v8a",
+                    apkUrl = gcsUrl,
+                    sha256 = validSha,
+                    sizeBytes = 40_000_000L,
+                    versionCode = 176071766L,
+                    versionName = "17.6",
+                    splitCount = 2,
+                    bundleFormat = "apks",
+                    abis = listOf("arm64-v8a"),
+                    minSdk = 29
+                ),
+                "arm64_v8a_sdk32" to AuroraVariant(
+                    key = "arm64_v8a_sdk32",
+                    apkUrl = gcsUrl + ".32.apks",
+                    sha256 = validSha2,
+                    sizeBytes = 41_000_000L,
+                    versionCode = 176072158L,
+                    versionName = "17.7",
+                    splitCount = 2,
+                    bundleFormat = "apks",
+                    abis = listOf("arm64-v8a"),
+                    minSdk = 32
+                )
+            )
+        )
+
+        val api30Res = RemoteInstallPolicy.resolveCandidate(
+            packageName = "com.google.android.inputmethod.latin",
+            auroraPkg = gboard,
+            deviceAbis = listOf("arm64-v8a"),
+            classicLabel = null,
+            classicUrl = null,
+            classicSha256 = null,
+            deviceSdk = 30
+        ) as Resolution.Allowed
+        assertEquals(176071766L, api30Res.candidate.versionCode)
+
+        val api28Res = RemoteInstallPolicy.resolveCandidate(
+            packageName = "com.google.android.inputmethod.latin",
+            auroraPkg = gboard,
+            deviceAbis = listOf("arm64-v8a"),
+            classicLabel = null,
+            classicUrl = null,
+            classicSha256 = null,
+            deviceSdk = 28
+        )
+        assertTrue(api28Res is Resolution.Rejected)
+    }
 }

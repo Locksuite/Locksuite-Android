@@ -27,7 +27,8 @@ object AuroraStoreCatalog {
         val bundleFormat: String,
         val abis: List<String>,
         val source: String = "",
-        val signerSha256: String? = null
+        val signerSha256: String? = null,
+        val minSdk: Int = 0
     )
 
     data class AuroraPackage(
@@ -45,8 +46,20 @@ object AuroraStoreCatalog {
         val latestVersionName: String = ""
     )
 
-    fun effectiveLatestVersionCode(pkg: AuroraPackage?, variant: AuroraVariant?): Long =
-        maxOf(pkg?.latestVersionCode ?: 0L, pkg?.versionCode ?: 0L, variant?.versionCode ?: 0L)
+    fun effectiveLatestVersionCode(
+        pkg: AuroraPackage?,
+        variant: AuroraVariant?,
+        deviceSdk: Int = Int.MAX_VALUE
+    ): Long {
+        if (deviceSdk < Int.MAX_VALUE && pkg != null && pkg.status == STATUS_READY && pkg.variants.isNotEmpty()) {
+            val compatibleMax = pkg.variants.values
+                .filter { it.minSdk <= 0 || it.minSdk <= deviceSdk }
+                .maxOfOrNull { it.versionCode }
+                ?: 0L
+            return maxOf(compatibleMax, variant?.versionCode ?: 0L)
+        }
+        return maxOf(pkg?.latestVersionCode ?: 0L, pkg?.versionCode ?: 0L, variant?.versionCode ?: 0L)
+    }
 
     enum class ItemAction {
         INSTALL,
@@ -170,6 +183,7 @@ object AuroraStoreCatalog {
         val source = optString(m, "source").lowercase(Locale.ROOT)
         val rawSigner = optString(m, "signerSha256").lowercase(Locale.ROOT)
         val signerSha256 = if (SHA256_REGEX.matches(rawSigner)) rawSigner else null
+        val minSdk = optLong(m, "minSdk", 0L).toInt().coerceAtLeast(0)
         return AuroraVariant(
             key = key,
             apkUrl = url,
@@ -181,7 +195,8 @@ object AuroraStoreCatalog {
             bundleFormat = bundleFormat,
             abis = abis,
             source = source,
-            signerSha256 = signerSha256
+            signerSha256 = signerSha256,
+            minSdk = minSdk
         )
     }
 
@@ -301,23 +316,70 @@ object AuroraStoreCatalog {
         }
     }
 
+    private fun abiMatchRank(variant: AuroraVariant, normalizedDeviceAbis: List<String>): Int? {
+        if (normalizedDeviceAbis.isEmpty()) return 0
+        if (variant.abis.isEmpty()) {
+            if (variant.key == "universal") return Int.MAX_VALUE - 1
+            for ((idx, abi) in normalizedDeviceAbis.withIndex()) {
+                if (variant.key.startsWith(abi.replace('-', '_'))) return idx
+            }
+            return null
+        }
+        var best: Int? = null
+        for ((idx, abi) in normalizedDeviceAbis.withIndex()) {
+            if (variant.abis.any { it.equals(abi, ignoreCase = true) }) {
+                best = idx
+                break
+            }
+        }
+        return best
+    }
+
     /**
-     * Elige la variante adecuada para los ABIs del equipo en orden de preferencia.
+     * Elige la variante adecuada para los ABIs y nivel de API Android del equipo (`minSdk <= deviceSdk`).
+     * Prioriza la mayor `versionCode` compatible, luego mejor preferencia ABI.
      * Devuelve `null` si no existe ninguna variante compatible (fail-closed).
      */
-    fun selectVariant(pkg: AuroraPackage?, deviceAbis: List<String>): AuroraVariant? {
+    fun selectVariant(
+        pkg: AuroraPackage?,
+        deviceAbis: List<String>,
+        deviceSdk: Int = Int.MAX_VALUE
+    ): AuroraVariant? {
         if (pkg == null || pkg.variants.isEmpty()) return null
-        pkg.variants["universal"]?.let { return it }
-        for (rawAbi in deviceAbis) {
-            val abi = rawAbi.trim()
-            if (abi.isEmpty()) continue
-            val normalizedKey = abi.replace('-', '_')
-            pkg.variants[normalizedKey]?.let { return it }
-            pkg.variants.values.firstOrNull { variant ->
-                variant.abis.any { it.equals(abi, ignoreCase = true) }
-            }?.let { return it }
+        val abis = deviceAbis.map { it.trim() }.filter { it.isNotEmpty() }
+        var bestVariant: AuroraVariant? = null
+        var bestAbiRank = Int.MAX_VALUE
+
+        for (v in pkg.variants.values) {
+            if (v.minSdk > 0 && deviceSdk < Int.MAX_VALUE && v.minSdk > deviceSdk) continue
+            val rank = abiMatchRank(v, abis) ?: continue
+            val better = when {
+                bestVariant == null -> true
+                v.versionCode != bestVariant.versionCode -> v.versionCode > bestVariant.versionCode
+                rank != bestAbiRank -> rank < bestAbiRank
+                v.minSdk != bestVariant.minSdk -> v.minSdk > bestVariant.minSdk
+                v.key == "universal" && bestVariant.key != "universal" -> true
+                else -> false
+            }
+            if (better) {
+                bestVariant = v
+                bestAbiRank = rank
+            }
         }
-        return null
+        return bestVariant
+    }
+
+    /**
+     * Si existen variantes para la arquitectura del equipo pero todas requieren un nivel de API
+     * mayor que el soportado, devuelve el `minSdk` mínimo necesario entre ellas.
+     */
+    fun lowestRequiredSdkForAbis(pkg: AuroraPackage?, deviceAbis: List<String>): Int? {
+        if (pkg == null || pkg.variants.isEmpty()) return null
+        val abis = deviceAbis.map { it.trim() }.filter { it.isNotEmpty() }
+        val matching = pkg.variants.values.filter { abiMatchRank(it, abis) != null }
+        if (matching.isEmpty()) return null
+        if (matching.any { it.minSdk <= 0 }) return null
+        return matching.minOfOrNull { it.minSdk }
     }
 
     /**
@@ -366,14 +428,15 @@ object AuroraStoreCatalog {
         offeredApps: List<PlayStoreCatalog.StoreApp>,
         packages: Map<String, AuroraPackage>,
         installedVersions: Map<String, Long>,
-        deviceAbis: List<String>
+        deviceAbis: List<String>,
+        deviceSdk: Int = Int.MAX_VALUE
     ): List<String> {
         val out = ArrayList<String>()
         for (app in offeredApps) {
             if (app.status != PlayStoreCatalog.STATUS_ENABLED) continue
             val installedVc = installedVersions[app.packageName] ?: continue
             if (installedVc <= 0L) continue
-            val variant = selectVariant(packages[app.packageName], deviceAbis) ?: continue
+            val variant = selectVariant(packages[app.packageName], deviceAbis, deviceSdk) ?: continue
             if (variant.versionCode > installedVc) {
                 out.add(app.packageName)
             }

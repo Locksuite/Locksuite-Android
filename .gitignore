@@ -54,4 +54,5 @@ admin-backend/public/wallpapers.apk
 admin-backend/public/FoxMessages.apk
 admin-backend/public/FoxSearch.apk
 release-apk/com.lockfox.messages*.apk
+release-apk/com.locksuite.maps*.apk
 

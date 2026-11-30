@@ -1693,18 +1693,165 @@ object FirebaseDeviceSync {
         }
     }
 
-    /** Intervalo de revisión automática en segundo plano de la Tienda (48 horas). */
-    const val STORE_BG_SYNC_INTERVAL_MS = 48L * 60L * 60L * 1000L
+    /** Intervalo de revisión automática en segundo plano de la Tienda (6 horas). */
+    const val STORE_BG_SYNC_INTERVAL_MS = 6L * 60L * 60L * 1000L
     const val KEY_STORE_LAST_BG_SYNC_AT = "store_last_bg_sync_at"
+    private const val URL_AURORA_STORE = "https://aurorastore-5i52mt6h3q-uc.a.run.app"
+    @Volatile private var storeStalePullInFlight = false
 
     fun isStoreBgSyncDue(lastSyncAtMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
         lastSyncAtMs <= 0L || nowMs < lastSyncAtMs || (nowMs - lastSyncAtMs) >= STORE_BG_SYNC_INTERVAL_MS
 
-    /** Ejecuta [pullPlayStoreConfig] solo si pasaron al menos 48h desde la última revisión. */
+    /** Ejecuta [pullPlayStoreConfig] solo si pasaron al menos [STORE_BG_SYNC_INTERVAL_MS]. */
     fun pullPlayStoreConfigIfDue(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val last = PrefsHelper.getMdmPrefs(context.applicationContext).getLong(KEY_STORE_LAST_BG_SYNC_AT, 0L)
         if (!isStoreBgSyncDue(last, nowMs)) return false
         return pullPlayStoreConfig(context)
+    }
+
+    /**
+     * Al abrir la Tienda o tras una falla de caché, refresca la configuración en segundo plano
+     * si pasaron más de [maxAgeMs] desde la última descarga desde Firebase.
+     */
+    fun pullStoreIfStaleAsync(context: Context, maxAgeMs: Long = 3L * 60_000L) {
+        val ctx = context.applicationContext
+        val now = System.currentTimeMillis()
+        val lastBg = PrefsHelper.getMdmPrefs(ctx).getLong(KEY_STORE_LAST_BG_SYNC_AT, 0L)
+        val lastAu = com.ejemplo.locksuite.mdm.AuroraStoreManager.updatedAt(ctx)
+        val newest = maxOf(lastBg, lastAu)
+        if (newest > 0L && now >= newest && (now - newest) < maxAgeMs) return
+        if (storeStalePullInFlight) return
+        storeStalePullInFlight = true
+        Thread({
+            try {
+                pullPlayStoreConfig(ctx)
+            } catch (e: Exception) {
+                android.util.Log.w("FirebaseDeviceSync", "pullStoreIfStaleAsync: ${e.message}")
+            } finally {
+                storeStalePullInFlight = false
+            }
+        }, "LockSuiteStoreStalePull").start()
+    }
+
+    /**
+     * Descarga de Firebase únicamente el nodo actualizado de un paquete (`auroraStore/packages/<key>`)
+     * y lo fusiona en caché local. Útil para autorreparar URLs vencidas tras un HTTP 404.
+     */
+    fun pullSingleAuroraPackageBlocking(
+        context: Context,
+        packageName: String
+    ): com.ejemplo.locksuite.mdm.AuroraStoreCatalog.AuroraPackage? {
+        val ctx = context.applicationContext
+        val key = packageName.replace('.', '_')
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var obj: org.json.JSONObject? = null
+        runAuthenticated {
+            FirebaseDatabase.getInstance()
+                .getReference("auroraStore/packages/$key")
+                .get()
+                .addOnSuccessListener { snap ->
+                    try {
+                        if (snap.exists()) {
+                            obj = auroraPackageToJsonObject(snap, packageName)
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                .addOnFailureListener {
+                    latch.countDown()
+                }
+        }
+        latch.await(10L, java.util.concurrent.TimeUnit.SECONDS)
+        val resolved = obj ?: return null
+        return com.ejemplo.locksuite.mdm.AuroraStoreManager.upsertSinglePackage(ctx, resolved)
+    }
+
+    data class ServerSyncResponse(
+        val auroraPkg: com.ejemplo.locksuite.mdm.AuroraStoreCatalog.AuroraPackage?,
+        val error: String?
+    )
+
+    /**
+     * Pide a la Cloud Function (`auroraStore` -> `deviceSyncPackage`) que sincronice o genere
+     * variantes compatibles bajo demanda para este dispositivo (ABI + `deviceSdk`).
+     */
+    fun requestServerSyncPackage(
+        context: Context,
+        packageName: String,
+        deviceAbis: List<String>,
+        deviceSdk: Int,
+        failedUrl: String? = null
+    ): ServerSyncResponse {
+        val ctx = context.applicationContext
+        var token: String? = null
+        val authLatch = java.util.concurrent.CountDownLatch(1)
+        withAuth {
+            val user = FirebaseAuth.getInstance().currentUser
+            if (user == null) {
+                authLatch.countDown()
+            } else {
+                user.getIdToken(false)
+                    .addOnSuccessListener { res ->
+                        token = res?.token
+                        authLatch.countDown()
+                    }
+                    .addOnFailureListener {
+                        authLatch.countDown()
+                    }
+            }
+        }
+        authLatch.await(12L, java.util.concurrent.TimeUnit.SECONDS)
+        val idToken = token
+        if (idToken.isNullOrBlank()) {
+            return ServerSyncResponse(null, "Sin sesión Firebase del dispositivo para sincronizar.")
+        }
+
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            val reqJson = org.json.JSONObject().apply {
+                put("action", "deviceSyncPackage")
+                put("deviceId", deviceId(ctx))
+                put("packageName", packageName)
+                put("deviceSdk", deviceSdk)
+                put("abis", org.json.JSONArray(deviceAbis))
+                if (!failedUrl.isNullOrBlank()) put("failedUrl", failedUrl)
+            }
+            conn = (java.net.URL(URL_AURORA_STORE).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 180_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Authorization", "Bearer $idToken")
+            }
+            conn.outputStream.use { os ->
+                os.write(reqJson.toString().toByteArray(Charsets.UTF_8))
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val bodyText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            val resp = if (bodyText.isNotBlank()) org.json.JSONObject(bodyText) else org.json.JSONObject()
+            val pkgJson = resp.optJSONObject("packageData")
+            val parsed = if (pkgJson != null) {
+                com.ejemplo.locksuite.mdm.AuroraStoreManager.upsertSinglePackage(ctx, pkgJson)
+            } else {
+                null
+            }
+            val err = when {
+                code !in 200..299 -> resp.optString("error").ifBlank { "Error del servidor (HTTP $code)" }
+                resp.optBoolean("success", false) -> null
+                else -> resp.optJSONObject("result")?.optString("error")?.ifBlank { null }
+                    ?: "No se pudo obtener la app en el servidor."
+            }
+            ServerSyncResponse(parsed, err)
+        } catch (e: Exception) {
+            android.util.Log.w("FirebaseDeviceSync", "requestServerSyncPackage($packageName): ${e.message}")
+            ServerSyncResponse(null, e.message ?: "Error de red sincronizando con el servidor.")
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
     }
 
     data class RemoteInstallMeta(
@@ -1819,6 +1966,7 @@ object FirebaseDeviceSync {
             vSnap.child("versionName").getValue(String::class.java)?.let { vo.put("versionName", it) }
             vSnap.child("splitCount").getValue(Long::class.java)?.let { vo.put("splitCount", it.toInt()) }
             vSnap.child("bundleFormat").getValue(String::class.java)?.let { vo.put("bundleFormat", it) }
+            vSnap.child("minSdk").getValue(Long::class.java)?.let { vo.put("minSdk", it.toInt()) }
             vSnap.child("source").getValue(String::class.java)?.let { vo.put("source", it) }
             vSnap.child("signerSha256").getValue(String::class.java)?.let { vo.put("signerSha256", it) }
             val abisArr = org.json.JSONArray()

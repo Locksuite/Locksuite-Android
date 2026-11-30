@@ -100,13 +100,14 @@ object RemoteInstallPolicy {
         classicSha256: String?,
         classicVersionCode: Long = 0L,
         classicSizeBytes: Long = 0L,
-        isCritical: Boolean = false
+        isCritical: Boolean = false,
+        deviceSdk: Int = Int.MAX_VALUE
     ): Resolution {
         validatePackageName(packageName, isCritical)?.let { return Resolution.Rejected(it) }
 
         val auroraReady = auroraPkg != null && auroraPkg.status == AuroraStoreCatalog.STATUS_READY
         if (auroraReady) {
-            val variant = AuroraStoreCatalog.selectVariant(auroraPkg, deviceAbis)
+            val variant = AuroraStoreCatalog.selectVariant(auroraPkg, deviceAbis, deviceSdk)
             if (variant != null && isTrustedApkUrl(variant.apkUrl) && isValidSha256(variant.sha256)) {
                 val label = auroraPkg.title.trim().ifEmpty { packageName }
                 return Resolution.Allowed(

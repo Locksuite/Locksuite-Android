@@ -1239,8 +1239,44 @@ async function testAuroraLogin(secret) {
   return client;
 }
 
+const inFlightDeviceSyncs = new Map();
+
+async function verifyDeviceSyncCaller(req, db, body) {
+  const authHeader = req.headers.authorization || "";
+  if (!authHeader.startsWith("Bearer ")) {
+    throw { status: 401, message: "No autorizado: falta token de autenticación." };
+  }
+  const decoded = await admin.auth().verifyIdToken(authHeader.slice(7), true);
+  const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
+  if (!deviceId || !DEVICE_ID_RE.test(deviceId)) {
+    throw { status: 400, message: "deviceId inválido." };
+  }
+  const devSnap = await db.ref(`devices/${deviceId}`).once("value");
+  if (!devSnap.exists()) {
+    throw { status: 403, message: "Dispositivo no registrado." };
+  }
+  const dev = devSnap.val() || {};
+  const ownerUid = dev.ownerUid || (dev.info && dev.info.ownerUid) || "";
+  if (ownerUid !== decoded.uid) {
+    const adminSnap = await db.ref(`authorizedAdminsUids/${decoded.uid}`).once("value");
+    if (!adminSnap.exists() || adminSnap.val() !== true) {
+      throw { status: 403, message: "Dispositivo no autorizado." };
+    }
+  }
+  return { decoded, deviceId, dev };
+}
+
+function variantMatchesDeviceRequest(v, abis, deviceSdk) {
+  if (!v || typeof v.sha256 !== "string" || v.sha256.length !== 64 || !v.apkUrl) return false;
+  if (typeof v.minSdk !== "number") return false;
+  if (deviceSdk > 0 && v.minSdk > 0 && v.minSdk > deviceSdk) return false;
+  const vAbis = Array.isArray(v.abis) ? v.abis : [];
+  if (vAbis.length === 0 || !Array.isArray(abis) || abis.length === 0) return true;
+  return abis.some((a) => vAbis.includes(a));
+}
+
 exports.auroraStore = onRequest(
-  { ...FUNCTION_OPTIONS, timeoutSeconds: 300, memory: "2GiB", maxInstances: 4 },
+  { ...FUNCTION_OPTIONS, timeoutSeconds: 300, memory: "2GiB", maxInstances: 8 },
   async (req, res) => {
     applyAdminCors(req, res);
     if (req.method === "OPTIONS") {
@@ -1252,12 +1288,161 @@ exports.auroraStore = onRequest(
       return;
     }
     try {
-      await verifyAdminToken(req);
-
       const db = admin.database();
       const bucket = admin.storage().bucket(STORE_APKS_BUCKET);
       const body = req.body || {};
       const action = typeof body.action === "string" ? body.action.trim() : "";
+
+      if (action === "deviceSyncPackage") {
+        const { deviceId, dev } = await verifyDeviceSyncCaller(req, db, body);
+        const pkg = typeof body.packageName === "string" ? body.packageName.trim() : "";
+        if (!pkg || pkg.length > 200 || !CLASSIC_PKG_RE.test(pkg)) {
+          res.status(400).json({ error: "Nombre de paquete inválido." });
+          return;
+        }
+        if (
+          CLASSIC_NEVER_OFFERED.has(pkg) ||
+          auroraSync.ANDROID_AUTO_STUB_PACKAGES.has(pkg) ||
+          auroraSync.SYSTEM_EXCLUDE_PACKAGES.has(pkg)
+        ) {
+          res.status(403).json({ error: "Paquete excluido de la tienda." });
+          return;
+        }
+
+        const key = auroraSync.pkgKey(pkg);
+        const [globalAppsSnap, globalWlSnap, storeAppsSnap, pkgSnap] = await Promise.all([
+          db.ref(`globalSettings/playStore/apps/${key}`).once("value"),
+          db.ref(`globalSettings/whitelist/customApps/${key}`).once("value"),
+          db.ref(`storeApps/${key}`).once("value"),
+          db.ref(`auroraStore/packages/${key}`).once("value"),
+        ]);
+        const gApp = globalAppsSnap.val();
+        const gWl = globalWlSnap.val();
+        const sApp = storeAppsSnap.val();
+        const devExtra = dev.playStoreExtras && dev.playStoreExtras[key];
+        const devApp = dev.apps && dev.apps[key];
+        const devWl = dev.whitelist && dev.whitelist[key];
+
+        const gAppStatus = String((gApp && gApp.status) || "").trim().toLowerCase();
+        const extraStatus = String((devExtra && devExtra.status) || "").trim().toLowerCase();
+        const isBlocked =
+          gAppStatus === "blocked" ||
+          (gWl && gWl.state === "block") ||
+          (devWl && devWl.state === "block") ||
+          (devApp && (devApp.isCritical || devApp.isHidden || devApp.isSuspended));
+        if (isBlocked) {
+          res.status(403).json({ error: "App bloqueada por política del administrador." });
+          return;
+        }
+
+        const eligible =
+          (gApp && gAppStatus !== "blocked") ||
+          (devExtra && extraStatus !== "blocked") ||
+          !!sApp ||
+          pkg === auroraSync.ANDROID_AUTO_PKG ||
+          auroraSync.UPDATABLE_SYSTEM_ALLOWLIST.has(pkg) ||
+          (devApp && devApp.appType === "Usuario");
+        if (!eligible) {
+          res.status(403).json({ error: "App no autorizada para sincronización bajo demanda." });
+          return;
+        }
+
+        const deviceSdkRaw = Number(body.deviceSdk || 0);
+        const deviceSdk = Number.isFinite(deviceSdkRaw) && deviceSdkRaw >= 21 && deviceSdkRaw <= 40
+          ? Math.floor(deviceSdkRaw)
+          : 0;
+        const deviceAbis = Array.isArray(body.abis)
+          ? body.abis.filter((x) => typeof x === "string" && x.length <= 24).slice(0, 6)
+          : [];
+        const failedUrl = typeof body.failedUrl === "string" ? body.failedUrl.trim() : "";
+
+        const existing = pkgSnap.val() || null;
+        const now = Date.now();
+        if (existing && existing.status === "ready" && existing.primarySource === "custom") {
+          res.json({ success: true, result: { packageName: pkg, ok: true, upToDate: true, source: "custom" }, packageData: existing });
+          return;
+        }
+
+        const hasMatchNow =
+          existing &&
+          existing.status === "ready" &&
+          existing.variants &&
+          !auroraSync.hasSignerMismatch(existing.variants) &&
+          Object.values(existing.variants).some(
+            (v) =>
+              variantMatchesDeviceRequest(v, deviceAbis, deviceSdk) &&
+              (!failedUrl || v.apkUrl !== failedUrl)
+          );
+
+        if (hasMatchNow && now - Number(existing.updatedAt || 0) < 10 * 60_000) {
+          res.json({
+            success: true,
+            result: {
+              packageName: pkg,
+              ok: true,
+              upToDate: true,
+              source: existing.primarySource || "cache",
+              versionCode: existing.versionCode,
+              versionName: existing.versionName,
+            },
+            packageData: existing,
+          });
+          return;
+        }
+
+        // Límite de tasa por dispositivo (máximo 15 sincronizaciones reales por hora)
+        const rateRef = db.ref(`auroraStore/deviceSyncLimits/${deviceId}`);
+        const rateSnap = await rateRef.once("value");
+        const recentStamps = (Array.isArray(rateSnap.val()) ? rateSnap.val() : [])
+          .map(Number)
+          .filter((t) => Number.isFinite(t) && now - t < 3600_000);
+        if (recentStamps.length >= 15) {
+          res.status(429).json({ error: "Demasiadas solicitudes de sincronización desde este equipo. Probá en unos minutos." });
+          return;
+        }
+        recentStamps.push(now);
+        await rateRef.set(recentStamps);
+
+        const flightKey = `${key}:${deviceSdk}:${failedUrl ? 1 : 0}`;
+        let workPromise = inFlightDeviceSyncs.get(flightKey);
+        if (!workPromise) {
+          workPromise = (async () => {
+            const secSnap = await db.ref(AURORA_SECRET_PATH).once("value");
+            const secret = secSnap.val();
+            let cachedSessions = null;
+            let sessionInitPromise = null;
+            const getSessions = async () => {
+              if (cachedSessions) return cachedSessions;
+              if (!secret) throw new Error("Aurora/Play no está configurado en el servidor.");
+              if (!sessionInitPromise) {
+                sessionInitPromise = auroraSync.createSessionsForSecret(secret).then((s) => {
+                  cachedSessions = s;
+                  return s;
+                });
+              }
+              return sessionInitPromise;
+            };
+            return auroraSync.syncSinglePackage({
+              packageName: pkg,
+              targetSdk: deviceSdk,
+              getSessions,
+              db,
+              bucket,
+              force: !!failedUrl,
+            });
+          })().finally(() => {
+            inFlightDeviceSyncs.delete(flightKey);
+          });
+          inFlightDeviceSyncs.set(flightKey, workPromise);
+        }
+
+        const result = await workPromise;
+        const savedSnap = await db.ref(`auroraStore/packages/${key}`).once("value");
+        res.json({ success: !!result.ok, result, packageData: savedSnap.val() || null });
+        return;
+      }
+
+      await verifyAdminToken(req);
 
       if (action === "getStatus") {
         const [secSnap, pkgSnap, metaSnap] = await Promise.all([
@@ -1502,15 +1687,19 @@ exports.auroraStore = onRequest(
 );
 
 exports.auroraSyncCatalogScheduled = onSchedule(
-  { region: "us-central1", schedule: "every 48 hours", timeoutSeconds: 540, memory: "2GiB" },
+  { region: "us-central1", schedule: "every 12 hours", timeoutSeconds: 540, memory: "2GiB" },
   async () => {
     const db = admin.database();
     const bucket = admin.storage().bucket(STORE_APKS_BUCKET);
-    const secSnap = await db.ref(AURORA_SECRET_PATH).once("value");
+    const [secSnap, existingSnap, rawCatalogPkgs] = await Promise.all([
+      db.ref(AURORA_SECRET_PATH).once("value"),
+      db.ref("auroraStore/packages").once("value"),
+      auroraSync.collectCatalogPackages(db, CLASSIC_NEVER_OFFERED),
+    ]);
     const secret = secSnap.val();
-
-    const catalogPkgs = await auroraSync.collectCatalogPackages(db, CLASSIC_NEVER_OFFERED);
-    const catalogSet = new Set(catalogPkgs);
+    const existingMap = existingSnap.val() || {};
+    const catalogSet = new Set(rawCatalogPkgs);
+    const catalogPkgs = auroraSync.orderPackagesForSync(rawCatalogPkgs, existingMap);
 
     let cachedSessions = null;
     let sessionError = null;
@@ -1534,6 +1723,7 @@ exports.auroraSyncCatalogScheduled = onSchedule(
     };
 
     const deadlineMs = Date.now() + 450_000;
+    let nextIdx = 0;
     let processed = 0;
     let synced = 0;
     let upToDate = 0;
@@ -1541,34 +1731,44 @@ exports.auroraSyncCatalogScheduled = onSchedule(
     let budgetHit = false;
     const sourcesUsed = {};
 
-    for (const pkg of catalogPkgs) {
-      if (Date.now() > deadlineMs) {
-        budgetHit = true;
-        break;
-      }
-      processed++;
-      try {
-        const r = await auroraSync.syncSinglePackage({ packageName: pkg, getSessions, db, bucket, force: false });
-        if (!r.ok) {
-          failed++;
-        } else {
-          const src = r.source || "aurora";
-          sourcesUsed[src] = (sourcesUsed[src] || 0) + 1;
-          if (r.upToDate) upToDate++;
-          else synced++;
+    const CONCURRENCY = 2;
+    async function worker() {
+      while (true) {
+        if (Date.now() > deadlineMs) {
+          budgetHit = true;
+          return;
         }
-      } catch (e) {
-        failed++;
-        console.warn(`auroraSyncCatalogScheduled: fallo en ${pkg}:`, e && e.message ? e.message : e);
+        const i = nextIdx++;
+        if (i >= catalogPkgs.length) return;
+        const pkg = catalogPkgs[i];
+        processed++;
+        try {
+          const r = await auroraSync.syncSinglePackage({ packageName: pkg, getSessions, db, bucket, force: false });
+          if (!r.ok) {
+            failed++;
+          } else {
+            const src = r.source || "aurora";
+            sourcesUsed[src] = (sourcesUsed[src] || 0) + 1;
+            if (r.upToDate) upToDate++;
+            else synced++;
+          }
+        } catch (e) {
+          failed++;
+          console.warn(`auroraSyncCatalogScheduled: fallo en ${pkg}:`, e && e.message ? e.message : e);
+        }
       }
     }
+
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, Math.max(1, catalogPkgs.length)) }, () => worker())
+    );
 
     // Limpiar paquetes eliminados hace tiempo solo si completamos la recorrida entera sin timeout
     let removed = 0;
     if (!budgetHit) {
-      const existingSnap = await db.ref("auroraStore/packages").once("value");
-      const existing = existingSnap.val() || {};
-      for (const [key, entry] of Object.entries(existing)) {
+      const freshSnap = await db.ref("auroraStore/packages").once("value");
+      const fresh = freshSnap.val() || {};
+      for (const [key, entry] of Object.entries(fresh)) {
         const pkg = (entry && entry.packageName) || key.replace(/_/g, ".");
         if (!catalogSet.has(pkg)) {
           await auroraSync.deletePackageArtifacts({ packageName: pkg, db, bucket });

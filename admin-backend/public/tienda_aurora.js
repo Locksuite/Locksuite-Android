@@ -126,6 +126,7 @@
       fdroid: "F-Droid",
       aptoide: "Aptoide",
       aurora: "Aurora / Play",
+      custom: "APK propio",
     }[String(s || "").toLowerCase()] || s || "Servidor");
 
     let html = '<div style="display:flex; flex-direction:column; gap:8px;">';
@@ -135,20 +136,30 @@
       let detailText = "Todavía no descargada al almacenamiento de LockSuite.";
 
       if (c && c.status === "ready" && c.variants && Object.keys(c.variants).length > 0) {
-        const vKeys = Object.keys(c.variants);
+        const vEntries = Object.entries(c.variants);
+        const vKeys = vEntries.map(([k]) => k);
         const firstV = c.variants[vKeys[0]];
-        const abiLabel = vKeys.includes("universal")
+        const has64 = vEntries.some(([k, v]) => k.startsWith("arm64_v8a") || k.startsWith("universal") || (Array.isArray(v && v.abis) && v.abis.includes("arm64-v8a")));
+        const has32 = vEntries.some(([k, v]) => k.startsWith("armeabi_v7a") || k.startsWith("universal") || (Array.isArray(v && v.abis) && v.abis.includes("armeabi-v7a")));
+        const abiLabel = vKeys.includes("universal") && vKeys.length === 1
           ? "Universal"
-          : vKeys.map((k) => k === "arm64_v8a" ? "64-bit" : k === "armeabi_v7a" ? "32-bit" : k).join(" + ");
+          : (has64 && has32 ? "64-bit + 32-bit" : has64 ? "64-bit" : has32 ? "32-bit" : vKeys.join(" + "));
+        const minSdks = vEntries.map(([, v]) => Number((v && v.minSdk) || 0)).filter((n) => n > 0);
+        const minApi = minSdks.length ? Math.min(...minSdks) : 0;
+        const apiBadge = minApi > 0 ? ` · API ${minApi}+` : "";
         const srcList = Array.from(new Set(
           Object.values(c.variants).map((v) => v && v.source).filter(Boolean).concat(c.primarySource ? [c.primarySource] : [])
         ));
         const srcText = srcList.length ? srcList.map(sourceLabel).join(" + ") : "Servidor";
         const totalSize = Object.values(c.variants).map((v) => v.sizeBytes || 0);
         const maxSize = totalSize.length ? Math.max(...totalSize) : 0;
-        statusChip = `<span class="ls-chip ok">Lista v${esc(c.versionName || c.versionCode)} · ${esc(abiLabel)}</span> <span class="ls-chip">${esc(srcText)}</span>`;
+        statusChip = `<span class="ls-chip ok">Lista v${esc(c.versionName || c.versionCode)} · ${esc(abiLabel)}${esc(apiBadge)}</span> <span class="ls-chip">${esc(srcText)}</span>`;
+        const sdkTiers = vEntries.length > 1
+          ? " · variantes: " + vEntries.map(([k, v]) => k + (v && v.minSdk ? `(API${v.minSdk}+ v${v.versionCode})` : "")).join(", ")
+          : "";
         detailText = `VersionCode ${esc(c.versionCode)} · ${esc(formatBytes(maxSize))}` +
           (firstV && firstV.splitCount ? ` · ${firstV.splitCount + 1} APKs (.apks)` : " · APK único") +
+          (sdkTiers ? esc(sdkTiers) : "") +
           (c.updatedAt && LS.fecha ? ` · ${esc(LS.fecha(c.updatedAt))}` : "") +
           (c.lastSyncError ? ` · ⚠ último reintento: ${esc(c.lastSyncError)}` : "");
       } else if (c && c.status === "play_fallback") {

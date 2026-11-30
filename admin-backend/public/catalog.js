@@ -374,8 +374,8 @@ window.LOCKSUITE_CATALOG = {
       "note": ""
     },
     {
-      "pkg": "net.osmand",
-      "label": "OsmAnd",
+      "pkg": "com.locksuite.maps",
+      "label": "Mapas sin internet",
       "allow": [
         "osmand.net",
         "openstreetmap.org",
@@ -388,37 +388,7 @@ window.LOCKSUITE_CATALOG = {
         "youtube.com",
         "vk.com"
       ],
-      "note": "Mapas vectoriales offline de OpenStreetMap, sin anuncios ni dependencia de Google Maps SDK ni Play Store."
-    },
-    {
-      "pkg": "com.irlox",
-      "label": "Irlox",
-      "allow": [
-        "api.irlox.com",
-        "tile.openstreetmap.org",
-        "torrezmartin-9c34d.firebasestorage.app"
-      ],
-      "block": [
-        "parodebondis.com.ar",
-        "torrezm.dev",
-        "itunes.apple.com",
-        "apps.apple.com",
-        "doubleclick.net",
-        "googlesyndication.com",
-        "googleadservices.com",
-        "imasdk.googleapis.com",
-        "fundingchoicesmessages.google.com",
-        "mediation.goog",
-        "admob-gmats.uc.r.appspot.com",
-        "unityads.unity3d.com",
-        "unity3dusercontent.com",
-        "revenuecat.com",
-        "rev.cat",
-        "revenue.cat",
-        "8-lives-cat.io",
-        "rc-backup.com"
-      ],
-      "note": "Requiere Play Store habilitado por PairIP/Play Integrity y usa Google Maps SDK en Android; anuncios, WebViews y enlaces externos (parodebondis, torrezm.dev, Unity Ads, AdMob) bloqueados globalmente."
+      "note": "Navegación y mapas vectoriales offline de OpenStreetMap (auto, transporte público y a pie), sin navegadores ni rastreadores."
     }
   ],
   "infrastructure": [

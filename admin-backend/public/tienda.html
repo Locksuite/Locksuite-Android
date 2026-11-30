@@ -230,10 +230,10 @@
         </div>
       </details>
 
-      <!-- Servidor de descarga unificado (APKPure -> F-Droid -> Aptoide -> Aurora/Play) cada 48h -->
+      <!-- Servidor de descarga unificado (APKPure -> F-Droid -> Aptoide -> Aurora/Play) cada 12h -->
       <section class="ls-card" id="secAurora" style="margin-top:24px; border-left:4px solid #06B6D4">
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
-          <h3 style="margin:0">⚡ Caché de servidores para la Tienda única (cada 48 h)</h3>
+          <h3 style="margin:0">⚡ Caché de servidores para la Tienda única (cada 12 h)</h3>
           <span class="ls-chip warn" id="au-auth-chip">verificando…</span>
           <div class="ls-top-spacer"></div>
           <button type="button" class="ls-btn ls-btn-sm" id="au-refresh">↻ Actualizar estado</button>
@@ -242,9 +242,9 @@
         </div>
 
         <p class="ls-hint" style="margin:0 0 12px 0">
-          El servidor revisa cada <b>48 horas</b> las apps permitidas, Android Auto y las apps de usuario de la flota en orden de prioridad:
-          <b>APKPure → F-Droid → Aptoide (verificado) → Aurora / Google Play</b> (como respaldo). Los equipos instalan y actualizan
-          <b>en silencio</b> desde nuestra copia verificada; si algún celular no tiene variante compatible o falla, la Tienda cae con aviso a Google Play.
+          El servidor revisa cada <b>12 horas</b> (y bajo demanda cuando cualquier celular lo necesita) las apps permitidas, Android Auto y las apps de usuario de la flota en orden de prioridad:
+          <b>APKPure → F-Droid → Aptoide (verificado) → Aurora / Google Play</b> (como respaldo), generando variantes compatibles multi-API y multi-arquitectura. Los equipos instalan y actualizan
+          <b>en silencio</b> desde nuestra copia verificada; si algún celular no tiene variante compatible o falla, intenta sincronizar al instante antes de caer a Google Play.
         </p>
 
         <div id="au-meta" class="ls-hint" style="margin:0 0 10px 0"></div>
@@ -322,6 +322,6 @@
   <script src="tienda_logic.js?v=4"></script>
   <script src="tienda.js?v=3"></script>
   <script src="tienda_clasica.js?v=3"></script>
-  <script src="tienda_aurora.js?v=2"></script>
+  <script src="tienda_aurora.js?v=3"></script>
 </body>
 </html>

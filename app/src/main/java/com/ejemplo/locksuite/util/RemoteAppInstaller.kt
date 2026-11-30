@@ -124,22 +124,47 @@ object RemoteAppInstaller {
             return
         }
 
-        val meta = FirebaseDeviceSync.fetchRemoteInstallMeta(ctx, packageName)
+        var meta = FirebaseDeviceSync.fetchRemoteInstallMeta(ctx, packageName)
         if (meta.auroraPkg == null && meta.classicUrl.isNullOrBlank() && !meta.fetchError.isNullOrBlank()) {
             fail("No se pudo consultar el catálogo en el servidor: ${meta.fetchError}")
             return
         }
 
-        val resolution = RemoteInstallPolicy.resolveCandidate(
+        val deviceAbis = AuroraStoreManager.deviceAbis()
+        var resolution = RemoteInstallPolicy.resolveCandidate(
             packageName = packageName,
             auroraPkg = meta.auroraPkg,
-            deviceAbis = AuroraStoreManager.deviceAbis(),
+            deviceAbis = deviceAbis,
             classicLabel = meta.classicLabel,
             classicUrl = meta.classicUrl,
             classicSha256 = meta.classicSha256,
             classicVersionCode = meta.classicVersionCode,
-            isCritical = appController.isCritical(packageName)
+            isCritical = appController.isCritical(packageName),
+            deviceSdk = Build.VERSION.SDK_INT
         )
+
+        if (resolution is Resolution.Rejected && meta.auroraPkg?.primarySource != "custom") {
+            val synced = FirebaseDeviceSync.requestServerSyncPackage(
+                context = ctx,
+                packageName = packageName,
+                deviceAbis = deviceAbis,
+                deviceSdk = Build.VERSION.SDK_INT
+            )
+            if (synced.auroraPkg != null) {
+                meta = meta.copy(auroraPkg = synced.auroraPkg)
+                resolution = RemoteInstallPolicy.resolveCandidate(
+                    packageName = packageName,
+                    auroraPkg = meta.auroraPkg,
+                    deviceAbis = deviceAbis,
+                    classicLabel = meta.classicLabel,
+                    classicUrl = meta.classicUrl,
+                    classicSha256 = meta.classicSha256,
+                    classicVersionCode = meta.classicVersionCode,
+                    isCritical = appController.isCritical(packageName),
+                    deviceSdk = Build.VERSION.SDK_INT
+                )
+            }
+        }
 
         val candidate = when (resolution) {
             is Resolution.Allowed -> resolution.candidate

@@ -308,12 +308,11 @@ class DomainBlockingTest {
         org.junit.Assert.assertFalse("api.irlox.com no debe bloquearse globalmente", WebViewPolicy.isGloballyBlacklisted("api.irlox.com"))
         org.junit.Assert.assertFalse("osmand.net no debe bloquearse globalmente", WebViewPolicy.isGloballyBlacklisted("osmand.net"))
 
-        val osmand = WhitelistCatalog.entryFor("net.osmand")
-        val irlox = WhitelistCatalog.entryFor("com.irlox")
-        org.junit.Assert.assertNotNull("Entrada OsmAnd debe existir", osmand)
-        org.junit.Assert.assertNotNull("Entrada Irlox debe existir", irlox)
-        assertTrue(osmand!!.allow.contains("osmand.net"))
-        assertTrue(irlox!!.allow.contains("api.irlox.com"))
+        val mapasSinInternet = WhitelistCatalog.entryFor("com.locksuite.maps")
+        org.junit.Assert.assertNotNull("Entrada Mapas sin internet debe existir", mapasSinInternet)
+        org.junit.Assert.assertNull("net.osmand ya no debe estar en WhitelistCatalog", WhitelistCatalog.entryFor("net.osmand"))
+        org.junit.Assert.assertNull("com.irlox ya no debe estar en WhitelistCatalog", WhitelistCatalog.entryFor("com.irlox"))
+        assertTrue(mapasSinInternet!!.allow.contains("osmand.net"))
 
         val irloxCore = WebViewPolicy.getCoreDomainsFor("com.irlox")
         org.junit.Assert.assertNotNull("CORE_DOMAINS debe incluir com.irlox", irloxCore)

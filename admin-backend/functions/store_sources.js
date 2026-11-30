@@ -12,7 +12,9 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { Readable } = require("stream");
+const https = require("https");
+const { Readable, Transform } = require("stream");
+const { pipeline } = require("stream/promises");
 const auroraZip = require("./aurora_zip");
 const { MAX_APK_DOWNLOAD_BYTES } = require("./aurora_gplay");
 const apkInspect = require("./apk_inspect_node");
@@ -96,6 +98,70 @@ async function followRedirectManually(fetchImpl, startUrl, method, headers, allo
   throw new Error("Demasiadas redirecciones.");
 }
 
+async function downloadNativeMirrorToFile(
+  url,
+  destPath,
+  { allowedHosts = null, headers = { "user-agent": ANDROID_BROWSER_UA }, maxBytes = MAX_APK_DOWNLOAD_BYTES, expectedMd5 = "", timeoutMs = DOWNLOAD_TIMEOUT_MS }
+) {
+  let currentUrl = validateHttpsUrl(url, allowedHosts);
+  let incoming = null;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    incoming = await new Promise((resolve, reject) => {
+      const req = https.request(new URL(currentUrl), { method: "GET", headers, timeout: timeoutMs }, resolve);
+      req.on("timeout", () => req.destroy(new Error("Timeout descargando APK desde servidor espejo.")));
+      req.on("error", reject);
+      req.end();
+    });
+    if (incoming.statusCode >= 300 && incoming.statusCode < 400) {
+      const loc = incoming.headers && incoming.headers.location;
+      incoming.resume();
+      if (!loc || hop === MAX_REDIRECTS) {
+        throw new Error(`Demasiadas redirecciones al descargar (${incoming.statusCode}).`);
+      }
+      currentUrl = validateHttpsUrl(new URL(loc, currentUrl).toString(), allowedHosts);
+      continue;
+    }
+    break;
+  }
+  if (!incoming || incoming.statusCode < 200 || incoming.statusCode >= 300) {
+    if (incoming) incoming.resume();
+    throw new Error(`Descarga fallida (HTTP ${incoming ? incoming.statusCode : "?"}).`);
+  }
+  const contentType = String((incoming.headers && incoming.headers["content-type"]) || "").toLowerCase();
+  if (contentType.includes("text/html")) {
+    incoming.resume();
+    throw new Error("El servidor devolvió HTML en lugar de un paquete APK/XAPK.");
+  }
+  const clRaw = incoming.headers && incoming.headers["content-length"];
+  if (clRaw && Number(clRaw) > maxBytes) {
+    incoming.resume();
+    throw new Error(`El archivo excede el tope de ${Math.round(maxBytes / (1024 * 1024))} MB.`);
+  }
+  const sha256Hash = crypto.createHash("sha256");
+  const md5Hash = expectedMd5 ? crypto.createHash("md5") : null;
+  let totalBytes = 0;
+  const limiter = new Transform({
+    transform(chunk, _enc, cb) {
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        cb(new Error(`El archivo excede el tope de ${Math.round(maxBytes / (1024 * 1024))} MB.`));
+        return;
+      }
+      sha256Hash.update(chunk);
+      if (md5Hash) md5Hash.update(chunk);
+      cb(null, chunk);
+    },
+  });
+  await pipeline(incoming, limiter, fs.createWriteStream(destPath));
+  const sha256 = sha256Hash.digest("hex");
+  const md5 = md5Hash ? md5Hash.digest("hex") : "";
+  if (expectedMd5 && md5 !== expectedMd5.toLowerCase()) {
+    await fs.promises.unlink(destPath).catch(() => {});
+    throw new Error(`MD5 inválido al descargar desde espejo (esperado ${expectedMd5}, real ${md5}).`);
+  }
+  return { sizeBytes: totalBytes, sha256, md5, finalUrl: currentUrl };
+}
+
 async function downloadUrlToFile(
   url,
   destPath,
@@ -108,6 +174,15 @@ async function downloadUrlToFile(
     timeoutMs = DOWNLOAD_TIMEOUT_MS,
   } = {}
 ) {
+  if (fetchImpl === globalThis.fetch) {
+    return downloadNativeMirrorToFile(url, destPath, {
+      allowedHosts,
+      headers,
+      maxBytes,
+      expectedMd5,
+      timeoutMs,
+    });
+  }
   let currentUrl = validateHttpsUrl(url, allowedHosts);
   let res = null;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {

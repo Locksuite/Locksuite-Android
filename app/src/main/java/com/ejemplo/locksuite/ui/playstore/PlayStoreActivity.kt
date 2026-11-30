@@ -168,6 +168,10 @@ class PlayStoreActivity : Activity() {
             Log.w(TAG, "No se pudo escuchar cambios de la tienda: ${e.message}")
         }
         startCollectors()
+        try {
+            FirebaseDeviceSync.pullStoreIfStaleAsync(applicationContext)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onResume() {
@@ -491,7 +495,8 @@ class PlayStoreActivity : Activity() {
                         pausedByStorePackages = pausedByStore,
                         activeSilentPkg = activeSilentPkg,
                         activeSilentProgress = activeSilentPct,
-                        activePlayPkg = activePlay
+                        activePlayPkg = activePlay,
+                        deviceSdk = Build.VERSION.SDK_INT
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "No se pudo armar la Tienda: ${e.message}", e)
@@ -571,7 +576,12 @@ class PlayStoreActivity : Activity() {
 
             // Solo leemos la firma instalada cuando existe variante en servidor más nueva, para evitar I/O innecesario.
             val serverEntry = serverPackages[pkg]
-            val signer = if (!isBlocked && !isStub && serverEntry != null && serverEntry.versionCode > vc) {
+            val serverLatestForSdk = AuroraStoreCatalog.effectiveLatestVersionCode(
+                serverEntry,
+                null,
+                Build.VERSION.SDK_INT
+            )
+            val signer = if (!isBlocked && !isStub && serverLatestForSdk > vc) {
                 ApkSignatureVerifier.installedSignerSha256(ctx, pkg)
             } else {
                 null
@@ -947,11 +957,89 @@ class PlayStoreActivity : Activity() {
                 lastSignature = ""
                 scheduleRefresh(120L)
             }
-            RowAction.INSTALL_PLAY -> showPlayFallbackDialog(row.packageName, row.label, isInstall = true)
-            RowAction.UPDATE_PLAY -> showPlayFallbackDialog(row.packageName, row.label, isInstall = false)
+            RowAction.INSTALL_PLAY -> handlePlayOrOnDemandServer(row, isInstall = true)
+            RowAction.UPDATE_PLAY -> handlePlayOrOnDemandServer(row, isInstall = false)
             RowAction.OPEN_UP_TO_DATE -> openApp(row)
             RowAction.REQUEST -> requestApp(row)
             RowAction.INSTALLING, RowAction.REQUESTED -> Unit
+        }
+    }
+
+    private fun handlePlayOrOnDemandServer(row: StoreRowModel, isInstall: Boolean) {
+        if (row.requiredMinSdk != null) {
+            showSimpleNoticeDialog(
+                row.label,
+                "${row.label}: la aplicación requiere Android con API ${row.requiredMinSdk} o superior y este equipo tiene API ${Build.VERSION.SDK_INT}."
+            )
+            lastSignature = ""
+            scheduleRefresh(100L)
+            return
+        }
+        if (row.signatureMismatch) {
+            showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall)
+            return
+        }
+        val exec = worker ?: run {
+            showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall)
+            return
+        }
+        val ctx = applicationContext
+        Toast.makeText(this, "Buscando ${row.label} en servidor directo…", Toast.LENGTH_SHORT).show()
+        try {
+            exec.execute {
+                val ensured = AuroraStoreManager.ensureCompatibleVariantFromServer(ctx, row.packageName)
+                val installedSigner = if (!isInstall && ensured is AuroraStoreManager.EnsureVariantResult.Ready) {
+                    ApkSignatureVerifier.installedSignerSha256(ctx, row.packageName)
+                } else {
+                    null
+                }
+                ui.post {
+                    if (isFinishing || isDestroyed) return@post
+                    when (ensured) {
+                        is AuroraStoreManager.EnsureVariantResult.Ready -> {
+                            val v = ensured.variant
+                            val sigDiff = !isInstall &&
+                                !v.signerSha256.isNullOrBlank() &&
+                                !installedSigner.isNullOrBlank() &&
+                                !v.signerSha256.equals(installedSigner, ignoreCase = true)
+                            if (sigDiff) {
+                                showPlayFallbackDialog(row.packageName, row.label, isInstall = false)
+                                return@post
+                            }
+                            if (!isInstall && v.versionCode <= row.installedVersionCode) {
+                                Toast.makeText(this, "${row.label} ya está en la última versión compatible.", Toast.LENGTH_SHORT).show()
+                                lastSignature = ""
+                                scheduleRefresh(100L)
+                                return@post
+                            }
+                            val err = if (isInstall) {
+                                AuroraStoreManager.startInstallOrUpdate(ctx, row.packageName)
+                            } else {
+                                AuroraStoreManager.startSilentUpdate(ctx, row.packageName, v, row.label)
+                            }
+                            if (err != null) {
+                                showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall, extraPrefix = err)
+                            } else {
+                                lastSignature = ""
+                                scheduleRefresh(120L)
+                            }
+                        }
+                        is AuroraStoreManager.EnsureVariantResult.IncompatibleSdk -> {
+                            showSimpleNoticeDialog(
+                                row.label,
+                                "${row.label}: la aplicación requiere Android con API ${ensured.requiredMinSdk} o superior y este equipo tiene API ${Build.VERSION.SDK_INT}."
+                            )
+                            lastSignature = ""
+                            scheduleRefresh(100L)
+                        }
+                        is AuroraStoreManager.EnsureVariantResult.Unavailable -> {
+                            showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall)
         }
     }
 
