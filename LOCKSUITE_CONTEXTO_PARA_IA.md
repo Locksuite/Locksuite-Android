@@ -3314,23 +3314,34 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 - **Qué falta confirmar en equipo real antes de tachar B.140:**
   1. Actualizar equipos reales a `0.7.7` (`170`) (ej. `e1939eb56647c24f`, `793a43d6c256134f`, `7073099b55af5fd6`, `0c819f57166ab8fa`) y verificar instalación/actualización silenciosa de Waze, Files, Gboard, Android Auto, Mercado Pago, Traductor y Climatempo/Weather sin errores API 32 ni 404 ni salto innecesario a Google Play.
 
+### B.141 — Rewrites `/api/*` en Firebase Hosting para evitar bloqueo de filtros (Techloq) sobre `*.run.app` (1/12/2026) — implementado y desplegado en Hosting; pendiente confirmación de usuario detrás de Techloq
+
+- **Causa raíz:** Los navegadores detrás de filtros como **Techloq** cargan `locksuite-nueva.web.app` sin problema, pero al validar PIN o enviar comandos (`sendCommandV8`, `checkPlayApps`, `classicStoreApk`, `auroraStore`) el panel hacía `fetch()` directo a `*.run.app`, que Techloq bloqueaba como *Uncategorized* redirigiendo a `filter.techloq.com` y provocando `Failed to fetch`.
+- **Qué se cambió:**
+  - `admin-backend/firebase.json`: agregados `rewrites` en `hosting` (`region: "us-central1"`) para `/api/sendCommand` (`sendCommandV8`), `/api/checkPlayApps` (`checkPlayApps`), `/api/classicStoreApk` (`classicStoreApk`) y `/api/auroraStore` (`auroraStore`).
+  - `admin-backend/public/app.js` (`SEND_COMMAND_URL = "/api/sendCommand"`) y `admin-backend/public/comun.js` (`URL_CMD`, `URL_CHECK_PLAY`, `URL_CLASSIC_STORE_APK`, `URL_AURORA_STORE` apuntando a `/api/*`): el panel ahora hace llamadas same-origin sobre `locksuite-nueva.web.app` (compatible también con `:admin-app`, que ya permite ese host).
+  - Cache-busters actualizados: `index.html` (`app.js?v=58`), `celular.html` y `tienda.html` (`comun.js?v=13`).
+  - `tools/panel_render/fake-function.js`: actualizado para interceptar tanto las URLs anteriores como `/api/sendCommand` y `/api/checkPlayApps`.
+- **Verificación en vivo:** `node --check` OK, `check_command_sync.py` / `check_panel_commands.py` OK, y `firebase deploy --only hosting` desplegado; los cuatro endpoints `https://locksuite-nueva.web.app/api/{sendCommand,checkPlayApps,classicStoreApk,auroraStore}` respondieron `HTTP 401` (alcanzando las Cloud Functions reales y rechazando por falta de token).
+- **Pendiente para tachar B.141:** confirmar con Eli Cohen (detrás de Techloq) que valida el PIN y envía comandos en `locksuite-nueva.web.app` sin errores `Failed to fetch` (tras recargar con Ctrl+F5).
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**30/11 — Antigravity: diagnóstico integral y solución robusta de estabilidad, compatibilidad multi-API y autorreparación de la Tienda (`B.140`, `0.7.7` / `170`).**
+**1/12 — Rewrites `/api/*` en Firebase Hosting para evitar bloqueo de Techloq sobre `*.run.app` (`B.141`).**
 
 - **Qué se hizo:**
-  - Auditados los reportes reales de `e1939eb56647c24f`, `793a43d6c256134f`, `7073099b55af5fd6` y `0c819f57166ab8fa` junto a toda la flota en RTDB, GCS y FDFE en vivo.
-  - Corregido en servidor y app Android el soporte multi-API (`minSdk <= 29/30` junto a variantes `sdk32+` y rotación APK v3 en Play como `Files by Google`), prevención de espejos obsoletos/con firma distinta (`Android Auto`), retención de objetos GCS de 7 días contra HTTP 404, reemplazo de streams `undici` en Cloud Functions por `node:https` + `pipeline` con reintentos, orden anti-inanición cada 12 h sin basura OEM, endpoint bajo demanda autenticado `deviceSyncPackage` y descarga Android reanudable con HTTP `Range` + autorreparación de 404/clásica.
-  - Compilado APK release **`0.7.7` (`170`)** (`sha256: 78e2ba29a5d7496f828dcd8bc473b3de322e6df5f1854dbef71f7d261fd8a380`), desplegado a Firebase (`version.json` en vivo, reglas RTDB, Cloud Scheduler `every 12 hours`, `auroraStore` `rev aurorastore-00012-biw`, `auroraSyncCatalogScheduled` `rev aurorasynccatalogscheduled-00010-ziv`) y verificados en vivo `16/16` del catálogo base en `ready` (`35/38` cacheadas `ready`, `0` con `minSdk > 30` único, más `deviceSyncPackage(com.waze, API30)`, `com.google.android.apps.nbu.files`, `com.google.android.inputmethod.latin` y `com.google.android.projection.gearhead`).
+  - En `admin-backend/firebase.json` se configuraron `rewrites` de Hosting hacia las 4 Cloud Functions v2 de administración (`us-central1`): `/api/sendCommand` → `sendCommandV8`, `/api/checkPlayApps` → `checkPlayApps`, `/api/classicStoreApk` → `classicStoreApk` y `/api/auroraStore` → `auroraStore`.
+  - En `admin-backend/public/app.js` y `admin-backend/public/comun.js` se reemplazaron las URLs directas `*.run.app` por rutas relativas `/api/*`, y se actualizaron los cache-busters en `index.html` (`app.js?v=58`), `celular.html` y `tienda.html` (`comun.js?v=13`), además de `tools/panel_render/fake-function.js`.
+  - Se desplegó Firebase Hosting (`firebase deploy --only hosting`) y se verificó en vivo que los 4 endpoints `/api/*` en `locksuite-nueva.web.app` responden `HTTP 401` desde las Cloud Functions reales.
 - **Verificado tras los cambios:**
-  - `test_aurora_gplay.js`: `7` pruebas OK; `test_store_sources.js`: `10` pruebas OK; `test_tienda_logic.js`: `48` pruebas OK.
-  - `check_store_sync.py`, `check_command_sync.py`, `check_panel_commands.py`, `check_profile_sync.py`, `check_whitelist_sync.py`, `check_diag_sync.py`: todos OK.
-  - `.\gradlew.bat clean assembleRelease testDebugUnitTest --no-daemon`: `BUILD SUCCESSFUL`.
-  - Pendiente de confirmación física en dispositivos reales tras actualizar a `0.7.7` (`170`) (además de `B.136`, `B.137`, `B.138` y `B.139`).
+  - `node --check` sobre `app.js`, `comun.js` y `fake-function.js`: OK.
+  - `python tools/check_command_sync.py` y `python tools/check_panel_commands.py`: OK.
+  - Sonda HTTPS POST a `https://locksuite-nueva.web.app/api/{sendCommand,checkPlayApps,classicStoreApk,auroraStore}`: todos `401`.
+  - Pendiente confirmación de Eli Cohen detrás de Techloq (no se tocó código Android ni se recompiló APK).
 
 
 

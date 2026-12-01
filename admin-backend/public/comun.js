@@ -134,7 +134,7 @@
    *     tilde verde, que es indistinguible de que haya funcionado y también de un
    *     equipo apagado.
    * ───────────────────────────────────────────────────────────────────────── */
-  const URL_CMD = "https://sendcommandv8-687828714595.us-central1.run.app";
+  const URL_CMD = "/api/sendCommand";
 
   /** PIN por dispositivo recordado en memoria, igual que el panel viejo. */
   LS.pins = {};
@@ -381,7 +381,7 @@
    * @throws Error con el motivo, para que la pantalla lo muestre. Un error acá NUNCA debe
    *         leerse como «la app no existe»: solo `status: "missing"` dice eso.
    */
-  const URL_CHECK_PLAY = "https://checkplayapps-5i52mt6h3q-uc.a.run.app";
+  const URL_CHECK_PLAY = "/api/checkPlayApps";
   const CHECK_PLAY_LOTE = 40; // mismo tope que play_lookup.js
   LS.checkPlayApps = async function (packages) {
     const lista = Array.from(new Set((packages || []).filter((p) => typeof p === "string" && p)));
@@ -414,7 +414,7 @@
   /* ─────────────────────────────────────────────────────────────────────────
    * TIENDA CLÁSICA DE APKs — subida directa desde PC y borrado en Storage.
    * ───────────────────────────────────────────────────────────────────────── */
-  const URL_CLASSIC_STORE_APK = "https://classicstoreapk-5i52mt6h3q-uc.a.run.app";
+  const URL_CLASSIC_STORE_APK = "/api/classicStoreApk";
 
   async function callClassicStoreFn(body) {
     const idToken = await LS.auth.currentUser.getIdToken();
@@ -451,7 +451,7 @@
   /* ─────────────────────────────────────────────────────────────────────────
    * TIENDA AURORA — Descarga FDFE desde Google Play en servidor (B.132).
    * ───────────────────────────────────────────────────────────────────────── */
-  const URL_AURORA_STORE = "https://aurorastore-5i52mt6h3q-uc.a.run.app";
+  const URL_AURORA_STORE = "/api/auroraStore";
   LS.URL_AURORA_STORE = URL_AURORA_STORE;
 
   async function callAuroraStoreFn(body) {

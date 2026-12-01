@@ -3,6 +3,36 @@
     "site": "locksuite-nueva",
     "public": "public",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "/api/sendCommand",
+        "function": {
+          "functionId": "sendCommandV8",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/checkPlayApps",
+        "function": {
+          "functionId": "checkPlayApps",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/classicStoreApk",
+        "function": {
+          "functionId": "classicStoreApk",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/auroraStore",
+        "function": {
+          "functionId": "auroraStore",
+          "region": "us-central1"
+        }
+      }
+    ],
     "headers": [
       {
         "source": "**",

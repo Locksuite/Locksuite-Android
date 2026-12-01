@@ -8,7 +8,7 @@
     // Tienda Play (B.101): «Verificar en Play». `window.__playTable` dice qué contesta Play por
     // paquete ({status, title, iconUrl}); lo que no está en la tabla se contesta como «missing».
     // `window.__playMode = "down"` imita una función no desplegada (HTTP 404).
-    if (String(url).includes("checkplayapps")) {
+    if (String(url).includes("checkplayapps") || String(url).includes("/api/checkPlayApps")) {
       const body = JSON.parse(opts.body);
       window.__checkCalls = (window.__checkCalls || []).concat([body]);
       if (window.__playMode === "down") {
@@ -18,7 +18,7 @@
       const results = body.packages.map((pk) => Object.assign({ packageName: pk, status: "missing" }, table[pk] || {}));
       return new Response(JSON.stringify({ success: true, results }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
-    if (String(url).includes("sendcommandv8")) {
+    if (String(url).includes("sendcommandv8") || String(url).includes("/api/sendCommand")) {
       const body = JSON.parse(opts.body);
       window.__calls.push(body);
       // Puerta del PIN de la Function real (B.104): salvo UPDATE_LOCKSUITE, UPDATE_APP,

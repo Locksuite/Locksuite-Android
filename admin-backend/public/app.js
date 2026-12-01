@@ -359,9 +359,11 @@ function renderDevicesList(e) {
  * Errores: `DEVICE_PIN_NOT_ENROLLED` (la nube no tiene el verificador), `PIN_INCORRECT` (con
  * `attemptsLeft`) y bloqueo por intentos (`pinLocked = true`, con el texto ya listo para mostrar).
  */
+const SEND_COMMAND_URL = "/api/sendCommand";
+
 async function verifyPinBackend(deviceId, pin, remember) {
     const idToken = await auth.currentUser.getIdToken();
-    const response = await fetch("https://sendcommandv8-687828714595.us-central1.run.app", {
+    const response = await fetch(SEND_COMMAND_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + idToken },
         body: JSON.stringify({ deviceId, command: "VERIFY_PIN", devicePin: pin, rememberDevice: !!remember })
@@ -1405,7 +1407,7 @@ async function runCommandOnDevice(e, t, n = null, a = null, i = null, extraParam
             Object.assign(payload, extraParams);
         }
         
-        const response = await fetch("https://sendcommandv8-687828714595.us-central1.run.app", {
+        const response = await fetch(SEND_COMMAND_URL, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -3585,7 +3587,7 @@ async function runCommandOnGroup(groupId, command, packages = null, buttonEl = n
                 Object.assign(payload, extraParams);
             }
             
-            const response = await fetch("https://sendcommandv8-687828714595.us-central1.run.app", {
+            const response = await fetch(SEND_COMMAND_URL, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -3622,7 +3624,7 @@ async function applyGroupPoliciesToSingleDevice(groupId, deviceId) {
         
         const idToken = await auth.currentUser.getIdToken();
         const sendPayload = async (cmd, pkgs = null) => {
-            await fetch("https://sendcommandv8-687828714595.us-central1.run.app", {
+            await fetch(SEND_COMMAND_URL, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Authorization": `Bearer ${idToken}` },
                 body: JSON.stringify({
