@@ -416,11 +416,12 @@
    * ───────────────────────────────────────────────────────────────────────── */
   const URL_CLASSIC_STORE_APK = "/api/classicStoreApk";
 
-  async function callClassicStoreFn(body) {
+  async function postAuthJson(url, body) {
+    if (!LS.auth.currentUser) throw new Error("Sesión no iniciada.");
     const idToken = await LS.auth.currentUser.getIdToken();
     let res;
     try {
-      res = await fetch(URL_CLASSIC_STORE_APK, {
+      res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + idToken },
         body: JSON.stringify(body),
@@ -430,13 +431,16 @@
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (res.status === 504) {
+        throw new Error("La operación tardó más de 60 s y el servidor web cortó la espera; puede seguir completándose en segundo plano — actualizá en unos segundos.");
+      }
       throw new Error(data.error || ("HTTP " + res.status));
     }
     return data;
   }
 
   LS.classicStoreInitUpload = function (params) {
-    return callClassicStoreFn({
+    return postAuthJson(URL_CLASSIC_STORE_APK, {
       action: "initUpload",
       packageName: params.packageName,
       fileName: params.fileName,
@@ -445,7 +449,7 @@
   };
 
   LS.classicStoreDeleteObject = function (objectPath) {
-    return callClassicStoreFn({ action: "deleteObject", objectPath });
+    return postAuthJson(URL_CLASSIC_STORE_APK, { action: "deleteObject", objectPath });
   };
 
   /* ─────────────────────────────────────────────────────────────────────────
@@ -454,24 +458,8 @@
   const URL_AURORA_STORE = "/api/auroraStore";
   LS.URL_AURORA_STORE = URL_AURORA_STORE;
 
-  async function callAuroraStoreFn(body) {
-    if (!LS.auth.currentUser) throw new Error("Sesión no iniciada.");
-    const idToken = await LS.auth.currentUser.getIdToken();
-    let res;
-    try {
-      res = await fetch(URL_AURORA_STORE, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + idToken },
-        body: JSON.stringify(body),
-      });
-    } catch (e) {
-      throw new Error("no se pudo hablar con el servidor: " + e.message);
-    }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || ("HTTP " + res.status));
-    }
-    return data;
+  function callAuroraStoreFn(body) {
+    return postAuthJson(URL_AURORA_STORE, body);
   }
 
   LS.auroraGetStatus = () => callAuroraStoreFn({ action: "getStatus" });

@@ -232,7 +232,7 @@
         const res = await LS.auroraSyncCatalog({
           packages: packages || undefined,
           force: !!force,
-          limit: 5,
+          limit: 1,
           offset,
         });
         totalSynced += res.synced || 0;
