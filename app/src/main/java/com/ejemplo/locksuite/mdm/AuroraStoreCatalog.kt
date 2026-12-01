@@ -28,8 +28,20 @@ object AuroraStoreCatalog {
         val abis: List<String>,
         val source: String = "",
         val signerSha256: String? = null,
-        val minSdk: Int = 0
-    )
+        val minSdk: Int = 0,
+        val signerSha256s: Set<String> = emptySet()
+    ) {
+        fun allSigners(): Set<String> {
+            val out = LinkedHashSet<String>(signerSha256s.size + 1)
+            for (s in signerSha256s) {
+                val n = s.trim().lowercase(Locale.ROOT)
+                if (SHA256_REGEX.matches(n)) out.add(n)
+            }
+            val single = signerSha256?.trim()?.lowercase(Locale.ROOT)
+            if (single != null && SHA256_REGEX.matches(single)) out.add(single)
+            return out
+        }
+    }
 
     data class AuroraPackage(
         val packageName: String,
@@ -183,6 +195,12 @@ object AuroraStoreCatalog {
         val source = optString(m, "source").lowercase(Locale.ROOT)
         val rawSigner = optString(m, "signerSha256").lowercase(Locale.ROOT)
         val signerSha256 = if (SHA256_REGEX.matches(rawSigner)) rawSigner else null
+        val signerSha256s = LinkedHashSet<String>()
+        if (signerSha256 != null) signerSha256s.add(signerSha256)
+        (m["signerSha256s"] as? List<*>)?.forEach { item ->
+            val s = (item as? String)?.trim()?.lowercase(Locale.ROOT)
+            if (s != null && SHA256_REGEX.matches(s)) signerSha256s.add(s)
+        }
         val minSdk = optLong(m, "minSdk", 0L).toInt().coerceAtLeast(0)
         return AuroraVariant(
             key = key,
@@ -196,7 +214,8 @@ object AuroraStoreCatalog {
             abis = abis,
             source = source,
             signerSha256 = signerSha256,
-            minSdk = minSdk
+            minSdk = minSdk,
+            signerSha256s = signerSha256s
         )
     }
 

@@ -68,9 +68,13 @@
       const parts = [];
       if (state.meta && state.meta.lastAutoSyncAt && LS.fecha) {
         const sum = state.meta.lastAutoSummary || {};
+        const srcSum = sum.sourcesUsed && typeof sum.sourcesUsed === "object"
+          ? Object.entries(sum.sourcesUsed).map(([k, v]) => `${k}:${v}`).join(", ")
+          : "";
         parts.push(
           "Última auto-sincronización: " + LS.fecha(state.meta.lastAutoSyncAt) +
-          (sum.total != null ? ` (${sum.synced || 0} actualizadas, ${sum.upToDate || 0} al día, ${sum.failed || 0} errores)` : "")
+          (sum.total != null ? ` (${sum.synced || 0} actualizadas, ${sum.upToDate || 0} al día, ${sum.failed || 0} errores` +
+            (srcSum ? `; fuentes: ${srcSum}` : "") + ")" : "")
         );
       }
       if (state.meta && state.meta.lastAutoError) {
@@ -124,6 +128,7 @@
     const sourceLabel = (s) => ({
       apkpure: "APKPure",
       fdroid: "F-Droid",
+      izzyondroid: "IzzyOnDroid",
       aptoide: "Aptoide",
       aurora: "Aurora / Play",
       custom: "APK propio",

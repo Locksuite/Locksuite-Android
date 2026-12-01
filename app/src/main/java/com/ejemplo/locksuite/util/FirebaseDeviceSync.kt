@@ -1969,6 +1969,11 @@ object FirebaseDeviceSync {
             vSnap.child("minSdk").getValue(Long::class.java)?.let { vo.put("minSdk", it.toInt()) }
             vSnap.child("source").getValue(String::class.java)?.let { vo.put("source", it) }
             vSnap.child("signerSha256").getValue(String::class.java)?.let { vo.put("signerSha256", it) }
+            val sigsArr = org.json.JSONArray()
+            vSnap.child("signerSha256s").children.forEach { s ->
+                s.getValue(String::class.java)?.let { sigsArr.put(it) }
+            }
+            if (sigsArr.length() > 0) vo.put("signerSha256s", sigsArr)
             val abisArr = org.json.JSONArray()
             vSnap.child("abis").children.forEach { a ->
                 a.getValue(String::class.java)?.let { abisArr.put(it) }

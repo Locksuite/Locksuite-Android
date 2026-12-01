@@ -207,7 +207,7 @@ object AuroraStoreManager {
             ?: return "Esta aplicación no está habilitada para este equipo."
 
         val variant = variantForDevice(ctx, packageName)
-            ?: return "Esta app todavía no se descargó en el servidor (Tienda Aurora)."
+            ?: return "Esta app todavía no se descargó en el servidor directo."
 
         val installedVc = installedVersionCode(ctx, packageName)
         val isUpdate = installedVc >= 0L

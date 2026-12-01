@@ -1668,6 +1668,15 @@ exports.auroraStore = onRequest(
         return;
       }
 
+      if (action === "backfillSigners") {
+        const limitRaw = Number(body.limit);
+        const limit = Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(200, Math.floor(limitRaw)) : 60;
+        const onlyMissing = body.onlyMissing !== false;
+        const bf = await auroraSync.backfillVariantSigners({ db, bucket, limit, onlyMissing });
+        res.json({ success: true, ...bf });
+        return;
+      }
+
       if (action === "deletePackage") {
         const pkg = typeof body.packageName === "string" ? body.packageName.trim() : "";
         if (!pkg || pkg.length > 200 || !CLASSIC_PKG_RE.test(pkg)) {
@@ -1699,7 +1708,10 @@ exports.auroraSyncCatalogScheduled = onSchedule(
     const secret = secSnap.val();
     const existingMap = existingSnap.val() || {};
     const catalogSet = new Set(rawCatalogPkgs);
-    const catalogPkgs = auroraSync.orderPackagesForSync(rawCatalogPkgs, existingMap);
+    const orderedPkgs = auroraSync.orderPackagesForSync(rawCatalogPkgs, existingMap);
+    const nowStart = Date.now();
+    const catalogPkgs = orderedPkgs.filter((pkg) => !auroraSync.shouldSkipErrorBackoff(existingMap[auroraSync.pkgKey(pkg)], nowStart));
+    const skippedBackoff = orderedPkgs.length - catalogPkgs.length;
 
     let cachedSessions = null;
     let sessionError = null;
@@ -1723,11 +1735,13 @@ exports.auroraSyncCatalogScheduled = onSchedule(
     };
 
     const deadlineMs = Date.now() + 450_000;
+    const MAX_AURORA_PER_SCHEDULED_RUN = 10;
     let nextIdx = 0;
     let processed = 0;
     let synced = 0;
     let upToDate = 0;
     let failed = 0;
+    let auroraUsedCount = 0;
     let budgetHit = false;
     const sourcesUsed = {};
 
@@ -1742,8 +1756,23 @@ exports.auroraSyncCatalogScheduled = onSchedule(
         if (i >= catalogPkgs.length) return;
         const pkg = catalogPkgs[i];
         processed++;
+        let hitAurora = false;
         try {
-          const r = await auroraSync.syncSinglePackage({ packageName: pkg, getSessions, db, bucket, force: false });
+          const canUseAurora = auroraUsedCount < MAX_AURORA_PER_SCHEDULED_RUN;
+          const r = await auroraSync.syncSinglePackage({
+            packageName: pkg,
+            getSessions,
+            db,
+            bucket,
+            force: false,
+            allowAurora: canUseAurora,
+            onAuroraUsed: () => {
+              if (!hitAurora) {
+                hitAurora = true;
+                auroraUsedCount++;
+              }
+            },
+          });
           if (!r.ok) {
             failed++;
           } else {
@@ -1755,6 +1784,9 @@ exports.auroraSyncCatalogScheduled = onSchedule(
         } catch (e) {
           failed++;
           console.warn(`auroraSyncCatalogScheduled: fallo en ${pkg}:`, e && e.message ? e.message : e);
+        }
+        if (hitAurora) {
+          await new Promise((resolve) => setTimeout(resolve, 700));
         }
       }
     }
@@ -1779,12 +1811,24 @@ exports.auroraSyncCatalogScheduled = onSchedule(
 
     const metaUpdate = {
       lastAutoSyncAt: Date.now(),
-      lastAutoSummary: { total: catalogPkgs.length, processed, synced, upToDate, failed, removed, budgetHit, sourcesUsed },
+      lastAutoSummary: {
+        total: orderedPkgs.length,
+        eligible: catalogPkgs.length,
+        skippedBackoff,
+        processed,
+        synced,
+        upToDate,
+        failed,
+        removed,
+        auroraUsedCount,
+        budgetHit,
+        sourcesUsed,
+      },
     };
     if (sessionError) metaUpdate.lastAutoError = "Aurora respaldo: " + sessionError;
     await db.ref(AURORA_META_PATH).set(metaUpdate);
     console.log(
-      `auroraSyncCatalogScheduled: total=${catalogPkgs.length} processed=${processed} synced=${synced} upToDate=${upToDate} failed=${failed} removed=${removed}`
+      `auroraSyncCatalogScheduled: total=${orderedPkgs.length} skipped=${skippedBackoff} processed=${processed} synced=${synced} upToDate=${upToDate} failed=${failed} auroraUsed=${auroraUsedCount} removed=${removed}`
     );
   }
 );

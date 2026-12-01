@@ -56,7 +56,8 @@ object PlayStoreText {
         MODE_CLOSED_DETAIL,
         MODE_KOSHER_DETAIL,
         MODE_WORK_DETAIL,
-        MODE_LITE_DETAIL
+        MODE_LITE_DETAIL,
+        BUSY_INSTALLING
     }
 
     const val LANG_ES = "es"
@@ -127,6 +128,7 @@ object PlayStoreText {
         Key.MODE_KOSHER_DETAIL -> "Pocas apps (nivel 1)."
         Key.MODE_WORK_DETAIL -> "Más apps: nivel 1 + nivel 2."
         Key.MODE_LITE_DETAIL -> "Toda la tienda: niveles 1, 2 y 3."
+        Key.BUSY_INSTALLING -> "Esperá a que termine la descarga actual…"
     }
 
     private fun english(key: Key): String = when (key) {
@@ -176,6 +178,7 @@ object PlayStoreText {
         Key.MODE_KOSHER_DETAIL -> "A few apps (level 1)."
         Key.MODE_WORK_DETAIL -> "More apps: level 1 + level 2."
         Key.MODE_LITE_DETAIL -> "The whole store: levels 1, 2 and 3."
+        Key.BUSY_INSTALLING -> "Please wait for the current download to finish…"
     }
 
     private fun hebrew(key: Key): String = when (key) {
@@ -225,5 +228,6 @@ object PlayStoreText {
         Key.MODE_KOSHER_DETAIL -> "מעט אפליקציות (רמה 1)."
         Key.MODE_WORK_DETAIL -> "יותר אפליקציות: רמה 1 + רמה 2."
         Key.MODE_LITE_DETAIL -> "כל החנות: רמות 1, 2 ו-3."
+        Key.BUSY_INSTALLING -> "המתן לסיום ההורדה הנוכחית…"
     }
 }

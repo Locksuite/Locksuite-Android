@@ -58,8 +58,20 @@ object UnifiedStoreLogic {
         val isBlocked: Boolean,
         val isCritical: Boolean,
         val isStub: Boolean,
-        val signerSha256: String?
-    )
+        val signerSha256: String?,
+        val signerSha256s: Set<String> = emptySet()
+    ) {
+        fun allSigners(): Set<String> {
+            val out = LinkedHashSet<String>(signerSha256s.size + 1)
+            for (s in signerSha256s) {
+                val n = s.trim().lowercase(Locale.ROOT)
+                if (n.length == 64) out.add(n)
+            }
+            val single = signerSha256?.trim()?.lowercase(Locale.ROOT)
+            if (single != null && single.length == 64) out.add(single)
+            return out
+        }
+    }
 
     enum class Delivery { NONE, SERVER_SILENT, GOOGLE_PLAY }
 
@@ -120,6 +132,7 @@ object UnifiedStoreLogic {
     fun sourceDisplayName(source: String): String = when (source.trim().lowercase(Locale.ROOT)) {
         "apkpure" -> "APKPure"
         "fdroid" -> "F-Droid"
+        "izzyondroid" -> "IzzyOnDroid"
         "aptoide" -> "Aptoide"
         "aurora" -> "Aurora"
         "play" -> "Google Play"
@@ -204,11 +217,12 @@ object UnifiedStoreLogic {
             val isInstallingNow = pkg == activeSilentPkg || pkg == activePlayPkg
             val progressPct = if (pkg == activeSilentPkg) activeSilentProgress else null
 
+            val variantSigners = variant?.allSigners().orEmpty()
+            val installedSigners = inst?.allSigners().orEmpty()
             val signatureMismatch = isInstalled &&
-                variant != null &&
-                !variant.signerSha256.isNullOrBlank() &&
-                !inst!!.signerSha256.isNullOrBlank() &&
-                !variant.signerSha256.equals(inst.signerSha256, ignoreCase = true)
+                variantSigners.isNotEmpty() &&
+                installedSigners.isNotEmpty() &&
+                variantSigners.none { it in installedSigners }
 
             val hasSilentUpdate = isInstalled &&
                 variant != null &&

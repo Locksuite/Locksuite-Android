@@ -30,6 +30,7 @@ const APK_SIG_BLOCK_MAGIC = Buffer.from("APK Sig Block 42", "ascii");
 const APK_SIGNATURE_SCHEME_V2_BLOCK_ID = 0x7109871a;
 const APK_SIGNATURE_SCHEME_V3_BLOCK_ID = 0xf05368c0;
 const APK_SIGNATURE_SCHEME_V31_BLOCK_ID = 0x1b93ad61;
+const APK_V3_PROOF_OF_ROTATION_ATTR_ID = 0x3ba06f8c;
 
 function isSafeZipEntryName(name) {
   if (!name || typeof name !== "string") return false;
@@ -428,10 +429,34 @@ function readLengthPrefixedSlice(buf, pos) {
   return { slice: buf.subarray(start, end), next: end };
 }
 
-function parseApkV2OrV3Certificates(blockValue, isV3) {
+function parseProofOfRotationCerts(attrVal) {
   const certs = [];
+  if (!attrVal || attrVal.length < 8) return certs;
+  const version = attrVal.readUInt32LE(0);
+  if (version !== 1) return certs;
+  let pos = 4;
+  while (pos < attrVal.length) {
+    const node = readLengthPrefixedSlice(attrVal, pos);
+    if (!node) break;
+    pos = node.next;
+    const signedData = readLengthPrefixedSlice(node.slice, 0);
+    if (!signedData) continue;
+    const cert = readLengthPrefixedSlice(signedData.slice, 0);
+    if (cert && cert.slice.length > 0) {
+      try {
+        new crypto.X509Certificate(cert.slice);
+        certs.push(cert.slice);
+      } catch (_) {}
+    }
+  }
+  return certs;
+}
+
+function parseApkV2OrV3CertificatesWithLineage(blockValue, isV3) {
+  const certs = [];
+  const lineageCerts = [];
   const signersList = readLengthPrefixedSlice(blockValue, 0);
-  if (!signersList) return certs;
+  if (!signersList) return { certs, lineageCerts };
   let sPos = 0;
   const sBuf = signersList.slice;
   while (sPos < sBuf.length) {
@@ -441,7 +466,7 @@ function parseApkV2OrV3Certificates(blockValue, isV3) {
     const signedData = readLengthPrefixedSlice(signer.slice, 0);
     if (!signedData) continue;
     const sd = signedData.slice;
-    // signedData: [digests (len-prefixed)] [certificates (len-prefixed)] ...
+    // signedData: [digests (len-prefixed)] [certificates (len-prefixed)] [v3: minSdk, maxSdk] [additionalAttrs]
     const digests = readLengthPrefixedSlice(sd, 0);
     if (!digests) continue;
     const certsList = readLengthPrefixedSlice(sd, digests.next);
@@ -457,37 +482,73 @@ function parseApkV2OrV3Certificates(blockValue, isV3) {
         } catch (_) {}
       }
     }
-    if (isV3 && certs.length > 0) {
-      // Para v3 alcanza con el signer vigente si solo hay rotación; continuamos por si hay múltiples
+    const attrsOffset = isV3 ? certsList.next + 8 : certsList.next;
+    if (isV3 && attrsOffset + 4 <= sd.length) {
+      const attrsList = readLengthPrefixedSlice(sd, attrsOffset);
+      if (attrsList) {
+        let aPos = 0;
+        const aBuf = attrsList.slice;
+        while (aPos < aBuf.length) {
+          const attr = readLengthPrefixedSlice(aBuf, aPos);
+          if (!attr) break;
+          aPos = attr.next;
+          if (attr.slice.length >= 4 && attr.slice.readUInt32LE(0) === APK_V3_PROOF_OF_ROTATION_ATTR_ID) {
+            lineageCerts.push(...parseProofOfRotationCerts(attr.slice.subarray(4)));
+          }
+        }
+      }
     }
   }
-  return certs;
+  return { certs, lineageCerts };
 }
 
-async function extractV2V3CertsFromApk(filePath, cdOffset) {
-  if (cdOffset < 32) return [];
+function parseApkV2OrV3Certificates(blockValue, isV3) {
+  return parseApkV2OrV3CertificatesWithLineage(blockValue, isV3).certs;
+}
+
+function collectUniqueCertDigestsHex(certLists) {
+  const out = [];
+  const seen = new Set();
+  for (const list of certLists) {
+    if (!Array.isArray(list)) continue;
+    for (const buf of list) {
+      if (!buf || !buf.length) continue;
+      const hex = crypto.createHash("sha256").update(buf).digest("hex");
+      if (!seen.has(hex)) {
+        seen.add(hex);
+        out.push(hex);
+      }
+    }
+  }
+  return out;
+}
+
+async function extractV2V3CertGroupsFromApk(filePath, cdOffset) {
+  const empty = { v31Certs: [], v3Certs: [], v2Certs: [], lineageCerts: [] };
+  if (cdOffset < 32) return empty;
   const fh = await fs.promises.open(filePath, "r");
   try {
     const footer = await readRange(fh, cdOffset - 24, 24);
     if (footer.length < 24 || !footer.subarray(8, 24).equals(APK_SIG_BLOCK_MAGIC)) {
-      return [];
+      return empty;
     }
     const blockSizeFooter = Number(footer.readBigUInt64LE(0));
     if (!Number.isFinite(blockSizeFooter) || blockSizeFooter < 24 || blockSizeFooter > cdOffset || blockSizeFooter > 32 * 1024 * 1024) {
-      return [];
+      return empty;
     }
     const totalBlockBytes = blockSizeFooter + 8;
     const blockStart = cdOffset - totalBlockBytes;
     const block = await readRange(fh, blockStart, totalBlockBytes);
-    if (block.length < totalBlockBytes) return [];
+    if (block.length < totalBlockBytes) return empty;
     const blockSizeHeader = Number(block.readBigUInt64LE(0));
-    if (blockSizeHeader !== blockSizeFooter) return [];
+    if (blockSizeHeader !== blockSizeFooter) return empty;
 
     let pos = 8;
     const pairsEnd = block.length - 24;
     let v31Certs = [];
     let v3Certs = [];
     let v2Certs = [];
+    const lineageCerts = [];
 
     while (pos + 12 <= pairsEnd) {
       const pairLen = Number(block.readBigUInt64LE(pos));
@@ -495,18 +556,27 @@ async function extractV2V3CertsFromApk(filePath, cdOffset) {
       const id = block.readUInt32LE(pos + 8);
       const val = block.subarray(pos + 12, pos + 8 + pairLen);
       if (id === APK_SIGNATURE_SCHEME_V31_BLOCK_ID) {
-        v31Certs = parseApkV2OrV3Certificates(val, true);
+        const res = parseApkV2OrV3CertificatesWithLineage(val, true);
+        v31Certs = res.certs;
+        lineageCerts.push(...res.lineageCerts);
       } else if (id === APK_SIGNATURE_SCHEME_V3_BLOCK_ID) {
-        v3Certs = parseApkV2OrV3Certificates(val, true);
+        const res = parseApkV2OrV3CertificatesWithLineage(val, true);
+        v3Certs = res.certs;
+        lineageCerts.push(...res.lineageCerts);
       } else if (id === APK_SIGNATURE_SCHEME_V2_BLOCK_ID) {
-        v2Certs = parseApkV2OrV3Certificates(val, false);
+        v2Certs = parseApkV2OrV3CertificatesWithLineage(val, false).certs;
       }
       pos += 8 + pairLen;
     }
-    return v31Certs.length ? v31Certs : v3Certs.length ? v3Certs : v2Certs;
+    return { v31Certs, v3Certs, v2Certs, lineageCerts };
   } finally {
     await fh.close();
   }
+}
+
+async function extractV2V3CertsFromApk(filePath, cdOffset) {
+  const { v31Certs, v3Certs, v2Certs } = await extractV2V3CertGroupsFromApk(filePath, cdOffset);
+  return v31Certs.length ? v31Certs : v3Certs.length ? v3Certs : v2Certs;
 }
 
 function readAsn1Tlv(buf, offset) {
@@ -571,28 +641,56 @@ function extractCertsFromPkcs7Der(pkcs7Buf) {
   return certs;
 }
 
-async function extractApkSignerSha256(filePath, dirInfo = null) {
+async function extractApkSigners(filePath, dirInfo = null) {
   const dir = dirInfo || (await readZipDirectory(filePath));
+  let groups = { v31Certs: [], v3Certs: [], v2Certs: [], lineageCerts: [] };
   try {
-    const v2v3 = await extractV2V3CertsFromApk(filePath, dir.cdOffset);
-    if (v2v3.length > 0) {
-      const hex = signerSetDigestHex(v2v3);
-      if (hex) return hex;
-    }
+    groups = await extractV2V3CertGroupsFromApk(filePath, dir.cdOffset);
   } catch (_) {}
 
-  // Fallback APK v1 (META-INF/*.RSA | *.DSA | *.EC)
-  const certEntries = dir.entries.filter(
-    (e) => !e.isDirectory && /^META-INF\/[^/]+\.(RSA|DSA|EC)$/i.test(e.name)
-  );
+  const primaryList = groups.v31Certs.length
+    ? groups.v31Certs
+    : groups.v3Certs.length
+      ? groups.v3Certs
+      : groups.v2Certs;
+  let primaryHex = primaryList.length ? signerSetDigestHex(primaryList) : null;
+
+  // Incluir también fallback v1 (META-INF/*.RSA | *.DSA | *.EC) cuando no hubo v2/v3 o para enriquecer compatibilidad
   const v1Certs = [];
-  for (const ce of certEntries) {
-    try {
-      const der = await extractEntryBuffer(filePath, dir, ce, MAX_CERT_ENTRY_BYTES);
-      v1Certs.push(...extractCertsFromPkcs7Der(der));
-    } catch (_) {}
+  if (!primaryHex || (groups.v31Certs.length === 0 && groups.v3Certs.length === 0 && groups.v2Certs.length === 0)) {
+    const certEntries = dir.entries.filter(
+      (e) => !e.isDirectory && /^META-INF\/[^/]+\.(RSA|DSA|EC)$/i.test(e.name)
+    );
+    for (const ce of certEntries) {
+      try {
+        const der = await extractEntryBuffer(filePath, dir, ce, MAX_CERT_ENTRY_BYTES);
+        v1Certs.push(...extractCertsFromPkcs7Der(der));
+      } catch (_) {}
+    }
+    if (!primaryHex && v1Certs.length > 0) {
+      primaryHex = signerSetDigestHex(v1Certs);
+    }
   }
-  return signerSetDigestHex(v1Certs);
+
+  const all = collectUniqueCertDigestsHex([
+    groups.v31Certs,
+    groups.v3Certs,
+    groups.v2Certs,
+    groups.lineageCerts,
+    v1Certs,
+  ]);
+  if (primaryHex && !all.includes(primaryHex)) {
+    all.unshift(primaryHex);
+  }
+  return {
+    signerSha256: primaryHex || all[0] || null,
+    signerSha256s: all,
+  };
+}
+
+async function extractApkSignerSha256(filePath, dirInfo = null) {
+  const res = await extractApkSigners(filePath, dirInfo);
+  return res.signerSha256;
 }
 
 function classifyAbiCoverage(abis) {
@@ -638,7 +736,7 @@ async function inspectAndRepackArtifact(filePath, expectedPkg, workDir) {
     }
     const rawAbis = extractAbisFromEntries(dir.entries);
     const cov = classifyAbiCoverage(rawAbis);
-    const signerSha256 = await extractApkSignerSha256(filePath, dir);
+    const { signerSha256, signerSha256s } = await extractApkSigners(filePath, dir);
     const sha256 = await computeFileSha256(filePath);
 
     return {
@@ -653,6 +751,7 @@ async function inspectAndRepackArtifact(filePath, expectedPkg, workDir) {
       rawAbis,
       variantKey: cov.variantKey,
       signerSha256,
+      signerSha256s,
       sha256,
       sizeBytes: dir.size,
       filePath,
@@ -729,7 +828,7 @@ async function inspectAndRepackArtifact(filePath, expectedPkg, workDir) {
     }
     const rawAbis = Array.from(abiSet).sort();
     const cov = classifyAbiCoverage(rawAbis);
-    const signerSha256 = await extractApkSignerSha256(base.filePath, base.dir);
+    const { signerSha256, signerSha256s } = await extractApkSigners(base.filePath, base.dir);
 
     // Ordenar con base.apk primero y nombres únicos
     const used = new Set(["base.apk"]);
@@ -764,6 +863,7 @@ async function inspectAndRepackArtifact(filePath, expectedPkg, workDir) {
       rawAbis,
       variantKey: cov.variantKey,
       signerSha256,
+      signerSha256s,
       sha256: packed.sha256,
       sizeBytes: packed.sizeBytes,
       filePath: outApks,
@@ -792,6 +892,7 @@ module.exports = {
   extractAbisFromEntries,
   mapSplitNameAbi,
   signerSetDigestHex,
+  extractApkSigners,
   extractApkSignerSha256,
   classifyAbiCoverage,
   inspectAndRepackArtifact,

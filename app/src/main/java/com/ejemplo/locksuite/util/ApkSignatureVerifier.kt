@@ -84,42 +84,53 @@ object ApkSignatureVerifier {
             return Result.Unknown("el archivo descargado no existe o está vacío")
         }
 
-        val firmaApk = try {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val apkInfo = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
             } else {
                 @Suppress("DEPRECATION")
                 pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
             } ?: return Result.Unknown("no se pudo leer el APK descargado")
-            huellaDe(info)
         } catch (e: Exception) {
             return Result.Unknown("no se pudo leer la firma del APK: ${e.message}")
-        } ?: return Result.Unknown("el APK descargado no tiene firma")
+        }
+        val apkSet = certSetOf(apkInfo)
+        val firmaApk = huellaDe(apkInfo) ?: apkSet.firstOrNull()
+            ?: return Result.Unknown("el APK descargado no tiene firma")
 
-        val firmaInstalada = try {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val instInfo = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
             } else {
                 @Suppress("DEPRECATION")
                 pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
             }
-            huellaDe(info)
         } catch (e: PackageManager.NameNotFoundException) {
             // No es un error: es una primera instalación. Quien llama decide si la permite.
             return Result.NotInstalled
         } catch (e: Exception) {
             return Result.Unknown("no se pudo leer la firma instalada: ${e.message}")
-        } ?: return Result.Unknown("el paquete instalado no tiene firma legible")
+        }
+        val instSet = certSetOf(instInfo)
+        val firmaInstalada = huellaDe(instInfo) ?: instSet.firstOrNull()
+            ?: return Result.Unknown("el paquete instalado no tiene firma legible")
 
-        return if (firmaApk == firmaInstalada) {
+        return if (signersCompatible(apkSet, instSet) || firmaApk == firmaInstalada) {
             Result.Match
         } else {
             Result.Mismatch(expected = firmaInstalada, actual = firmaApk)
         }
     }
 
-    /** Huella SHA-256 (64 hex minúsculas) del certificado firmante del paquete instalado, o null si no está / no se pudo leer. */
-    fun installedSignerSha256(context: Context, packageName: String): String? = try {
+    /** Compatibilidad entre conjuntos de huellas SHA-256 (soporta rotación de llaves APK v3/v3.1). */
+    fun signersCompatible(apkSigners: Set<String>, installedSigners: Set<String>): Boolean =
+        apkSigners.isNotEmpty() && installedSigners.isNotEmpty() && apkSigners.any { it in installedSigners }
+
+    /**
+     * Conjunto de huellas SHA-256 (64 hex minúsculas) de todos los certificados válidos del paquete
+     * instalado (incluye historial de rotación `signingCertificateHistory` en Android 9+).
+     */
+    fun installedSignerSha256s(context: Context, packageName: String): Set<String> = try {
         val pm = context.packageManager
         val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
@@ -127,10 +138,25 @@ object ApkSignatureVerifier {
             @Suppress("DEPRECATION")
             pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
         }
-        huellaDe(info)
+        certSetOf(info)
     } catch (_: Exception) {
-        null
+        emptySet()
     }
+
+    /** Huella SHA-256 (64 hex minúsculas) del certificado firmante del paquete instalado, o null si no está / no se pudo leer. */
+    fun installedSignerSha256(context: Context, packageName: String): String? =
+        installedSignerSha256s(context, packageName).firstOrNull() ?: try {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            }
+            huellaDe(info)
+        } catch (_: Exception) {
+            null
+        }
 
     /**
      * Huella SHA-256 del primer certificado de firma, en hexadecimal.
@@ -200,6 +226,33 @@ object ApkSignatureVerifier {
         }
         sha256.reset()
         return sha256.digest(perSignerHex.joinToString(":").toByteArray(Charsets.UTF_8))
+    }
+
+    private fun certSetOf(info: PackageInfo): Set<String> {
+        val out = LinkedHashSet<String>()
+        val md = MessageDigest.getInstance("SHA-256")
+        fun addSigs(sigs: Array<out Signature>?) {
+            if (sigs.isNullOrEmpty()) return
+            for (sig in sigs) {
+                md.reset()
+                val hex = md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+                out.add(hex)
+            }
+            if (sigs.size > 1) {
+                signerSetDigest(sigs.map { it.toByteArray() })?.let { agg ->
+                    out.add(agg.joinToString("") { "%02x".format(it) })
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.let { si ->
+                addSigs(si.apkContentsSigners)
+                addSigs(si.signingCertificateHistory)
+            }
+        }
+        @Suppress("DEPRECATION")
+        addSigs(info.signatures)
+        return out
     }
 
     private fun firmaDigestDe(info: PackageInfo): ByteArray? {

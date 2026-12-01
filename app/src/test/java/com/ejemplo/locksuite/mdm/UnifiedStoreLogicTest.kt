@@ -155,6 +155,56 @@ class UnifiedStoreLogicTest {
     }
 
     @Test
+    fun buildRows_matchesApkV31RotatedSignerViaSignerSha256s() {
+        val oldKey = "f".repeat(64)
+        val rotatedKey = "7".repeat(64)
+        val calendarVariant = AuroraStoreCatalog.AuroraVariant(
+            key = "armeabi_v7a",
+            apkUrl = AuroraStoreCatalog.ALLOWED_APK_PREFIX + "aurora/cal/2018388406_armeabi_v7a.apks",
+            sha256 = goodSha,
+            sizeBytes = 25_000_000L,
+            versionCode = 2018388406L,
+            versionName = "2026.45.1",
+            splitCount = 2,
+            bundleFormat = "apks",
+            abis = listOf("armeabi-v7a"),
+            source = "apkpure",
+            signerSha256 = rotatedKey,
+            minSdk = 26,
+            signerSha256s = setOf(rotatedKey, oldKey)
+        )
+        val calPkg = AuroraStoreCatalog.AuroraPackage(
+            packageName = "com.google.android.calendar",
+            title = "Calendario",
+            versionCode = 2018388406L,
+            versionName = "2026.45.1",
+            status = AuroraStoreCatalog.STATUS_READY,
+            error = null,
+            updatedAt = 1L,
+            hasObb = false,
+            variants = mapOf("armeabi_v7a" to calendarVariant),
+            primarySource = "apkpure",
+            latestVersionCode = 2018388406L,
+            latestVersionName = "2026.45.1"
+        )
+        // En Android 11 (API 30), PackageManager reporta oldKey (v2/v3) mientras el server incluye ambos en signerSha256s
+        val installedApi30 = inst("com.google.android.calendar", "Calendario", vc = 2018364841L, isSystem = true, signer = oldKey)
+        val rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = emptyList(),
+            installedApps = listOf(installedApi30),
+            serverPackages = mapOf("com.google.android.calendar" to calPkg),
+            deviceAbis = listOf("armeabi-v7a", "armeabi"),
+            deviceSdk = 30
+        )
+        val row = rows.single()
+        assertEquals(RowAction.UPDATE_SILENT, row.action)
+        assertEquals(Delivery.SERVER_SILENT, row.delivery)
+        assertFalse(row.signatureMismatch)
+        assertEquals("apkpure", row.source)
+    }
+
+    @Test
     fun buildRows_whenStoreClosed_showsOnlyInstalledNonBlockedAppsAndNoCatalogInstalls() {
         val catalog = listOf(
             PlayStoreCatalog.StoreApp("com.waze", "Waze", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED)

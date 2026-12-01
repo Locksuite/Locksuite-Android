@@ -98,6 +98,115 @@ object PlayButtonFinder {
 
     /** Un botón real ocupa al menos esta fracción del ancho. Descarta íconos. */
     private const val MIN_BUTTON_WIDTH_FRACTION = 0.15f
+    private const val MIN_POSITIONAL_HEIGHT_DP = 28f
+    private const val MAX_POSITIONAL_HEIGHT_DP = 96f
+
+    /** Decisión pura por ciclo de [LockSuiteAccessibilityService.scanAndAct]. */
+    enum class AutoStep {
+        CLICK_DEFINITE_ACTION,
+        CLICK_DIALOG,
+        DISMISS_OVERLAY,
+        WAIT_RENDER,
+        SCROLL,
+        UP_TO_DATE,
+        CLICK_POSITIONAL,
+        RELAUNCH_WRONG_SCREEN,
+        NOT_AVAILABLE,
+        STALLED,
+        WAIT
+    }
+
+    /**
+     * Orden estricto de decisión sobre una pantalla escaneada de Google Play:
+     *   1. Botón explícito de acción ("Actualizar" / "Instalar" / viewId).
+     *   2. Diálogo de confirmación (datos móviles / permiso).
+     *   3. Descarte de BottomSheets/avisos ("Cerrar hoja", "No gracias"), incluso si hay
+     *      contenedores sin texto posicionales (B.139).
+     *   4. Esperar a que termine de dibujar la ficha.
+     *   5. Scroll en pantallas chicas (2,8") ANTES de probar clics posicionales ciegos.
+     *   6. Detección de app ya al día ("Abrir" sin acción).
+     *   7. Clic posicional solo tras agotar descartes y scrolls y esperar estabilidad.
+     *   8. Relanzar ficha si se probó clics y Play se desvió a otra pantalla.
+     *   9. Cierre por botón no disponible o estancamiento.
+     */
+    fun decideNextStep(
+        hasDefiniteAction: Boolean,
+        hasPositionalAction: Boolean,
+        hasDialog: Boolean,
+        hasDismissal: Boolean,
+        hasOpen: Boolean,
+        rendered: Boolean,
+        hasScrollable: Boolean,
+        sawProgress: Boolean,
+        cooledDown: Boolean,
+        candidatesTried: Int,
+        maxCandidates: Int,
+        dismissalsCount: Int,
+        maxDismissals: Int,
+        scrolls: Int,
+        maxScrolls: Int,
+        relaunches: Int,
+        maxRelaunches: Int,
+        waitedForCardMs: Long,
+        renderedForMs: Long,
+        sinceLastClickMs: Long,
+        elapsedMs: Long,
+        cardGiveupMs: Long,
+        cardRenderMs: Long,
+        upToDateGraceMs: Long,
+        stallMs: Long
+    ): AutoStep {
+        if (hasDefiniteAction && cooledDown && candidatesTried < maxCandidates) {
+            return AutoStep.CLICK_DEFINITE_ACTION
+        }
+        if (hasDialog && cooledDown && (candidatesTried > 0 || (!hasDefiniteAction && !hasOpen))) {
+            return AutoStep.CLICK_DIALOG
+        }
+        if (!hasDefiniteAction && !hasDialog && hasDismissal && dismissalsCount < maxDismissals && cooledDown) {
+            return AutoStep.DISMISS_OVERLAY
+        }
+        if (!rendered && waitedForCardMs < cardGiveupMs) {
+            return AutoStep.WAIT_RENDER
+        }
+        if (candidatesTried == 0 && !hasDefiniteAction && !hasOpen && rendered && hasScrollable && scrolls < maxScrolls) {
+            return AutoStep.SCROLL
+        }
+        if (!hasDefiniteAction && hasOpen && rendered && renderedForMs > upToDateGraceMs) {
+            return AutoStep.UP_TO_DATE
+        }
+        if (hasPositionalAction &&
+            !hasOpen &&
+            cooledDown &&
+            candidatesTried < maxCandidates &&
+            rendered &&
+            renderedForMs >= 2_500L &&
+            (!hasScrollable || scrolls >= maxScrolls) &&
+            (!hasDismissal || dismissalsCount >= maxDismissals)
+        ) {
+            return AutoStep.CLICK_POSITIONAL
+        }
+        if (candidatesTried >= 2 &&
+            !hasDefiniteAction &&
+            !hasOpen &&
+            !sawProgress &&
+            sinceLastClickMs >= 6_000L &&
+            relaunches < maxRelaunches
+        ) {
+            return AutoStep.RELAUNCH_WRONG_SCREEN
+        }
+        if (candidatesTried == 0 &&
+            !hasDefiniteAction &&
+            !hasPositionalAction &&
+            !hasOpen &&
+            (renderedForMs > cardRenderMs || waitedForCardMs > cardGiveupMs)
+        ) {
+            return AutoStep.NOT_AVAILABLE
+        }
+        if (elapsedMs > stallMs) {
+            return AutoStep.STALLED
+        }
+        return AutoStep.WAIT
+    }
 
     /**
      * Un texto más largo que esto es prosa (la descripción de la app, las novedades
@@ -159,18 +268,19 @@ object PlayButtonFinder {
      * (por ejemplo, si la hoja es para confirmar la descarga por datos móviles).
      */
     private val DISMISS_WORDS = setOf(
-        "cerrar hoja", "cerrar", "close", "close sheet",
+        "cerrar hoja", "cerrar ventana", "cerrar", "close sheet", "close",
         "no gracias", "no, gracias", "no thanks",
-        "ahora no", "not now", "quizas mas tarde", "maybe later", "mas tarde",
-        "omitir", "skip", "ignorar", "dismiss",
-        "סגור", "לא עכשיו", "לא תודה", "דלג",
+        "ahora no", "not now", "quizas mas tarde", "maybe later", "mas tarde", "later",
+        "omitir", "skip", "ignorar", "dismiss", "entendido", "got it",
+        "סגור", "לא עכשיו", "לא תודה", "דלג", "הבנתי",
         "إغلاق", "ليس الآن", "لا شكرا", "تخطي"
     )
 
     private val DIALOG_WORDS = setOf(
         "continuar", "continue", "aceptar", "ok", "proceder", "descargar",
-        "download", "si", "yes", "reintentar", "retry", "entendido",
-        "usar datos", "datos moviles", "descargar ahora", "cualquier red",
+        "download", "si", "yes", "reintentar", "retry", "volver a intentar", "try again",
+        "usar datos", "datos moviles", "use mobile data", "descargar ahora", "download now",
+        "cualquier red", "download over any network",
         "continuer", "accepter", "telecharger",
         "continua", "accetta", "scarica",
         "weiter", "akzeptieren", "herunterladen",
@@ -462,6 +572,16 @@ object PlayButtonFinder {
 
         val (diagnosis, evidence) = diagnose(notices)
 
+        // Si debugLabels quedó escaso (ej. botones Compose sin texto propio o pantalla de error),
+        // anexar hasta 6 textos cortos visibles para diagnóstico remoto desde el panel.
+        if (labels.size < 8 && notices.isNotEmpty()) {
+            for (n in notices) {
+                if (labels.size >= 14) break
+                val tag = "[txt] ${n.take(36)}"
+                if (!labels.contains(tag)) labels.add(tag)
+            }
+        }
+
         return Result(
             actions = actions.sortedWith(byConfidence),
             opens = opens.sortedWith(byConfidence),
@@ -517,6 +637,8 @@ object PlayButtonFinder {
         val rect = Rect()
 
         private val dp = if (density > 0f) density else 1f
+        val minButtonHeight = (MIN_POSITIONAL_HEIGHT_DP * dp).toInt()
+        val maxButtonHeight = (MAX_POSITIONAL_HEIGHT_DP * dp).toInt()
 
         /** Borde superior: se descarta la barra de estado y la barra de herramientas (toolbar). */
         val bandTop = maxOf(
@@ -560,6 +682,57 @@ object PlayButtonFinder {
         -1
     }
 
+    /**
+     * Recolecta texto visible dentro de hijos de un contenedor clickeable (ej. botón Material 3
+     * en Jetpack Compose donde `Button` tiene `text == ""` y un `Text` hijo no-clickeable).
+     */
+    private fun collectDescendantText(
+        node: AccessibilityNodeInfo?,
+        depth: Int = 0,
+        maxDepth: Int = 3,
+        budget: IntArray = intArrayOf(12)
+    ): String {
+        if (node == null || depth > maxDepth || budget[0] <= 0) return ""
+        val parts = ArrayList<String>(2)
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        for (i in 0 until count) {
+            if (budget[0] <= 0) break
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            try {
+                budget[0]--
+                val t = child.text?.toString()?.trim().orEmpty()
+                val d = child.contentDescription?.toString()?.trim().orEmpty()
+                val piece = t.ifEmpty { d }
+                if (piece.isNotEmpty()) {
+                    parts.add(piece)
+                } else if (depth < maxDepth) {
+                    val nested = collectDescendantText(child, depth + 1, maxDepth, budget)
+                    if (nested.isNotEmpty()) parts.add(nested)
+                }
+            } finally {
+                try { child.recycle() } catch (_: Exception) {}
+            }
+        }
+        return parts.joinToString(" ").trim()
+    }
+
+    /** Etiqueta legible de un nodo (texto propio, contentDescription o texto de sus hijos). */
+    fun describeNode(node: AccessibilityNodeInfo?): String {
+        if (node == null) return "sin texto"
+        val own = try {
+            node.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: node.contentDescription?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+        val resolved = own ?: try {
+            collectDescendantText(node).takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+        return (resolved ?: "sin texto").replace('\n', ' ').take(40)
+    }
+
     private fun walk(
         node: AccessibilityNodeInfo?,
         depth: Int,
@@ -569,7 +742,8 @@ object PlayButtonFinder {
         dialogs: MutableList<Candidate>,
         dismissals: MutableList<Candidate>,
         labels: MutableList<String>,
-        notices: MutableList<String>
+        notices: MutableList<String>,
+        parentMatchedViaDescendant: Boolean = false
     ) {
         if (node == null || depth > MAX_DEPTH || state.nodes >= MAX_NODES) return
         state.nodes++
@@ -584,11 +758,13 @@ object PlayButtonFinder {
         val rawText = node.text?.toString()?.trim() ?: ""
         val rawDesc = node.contentDescription?.toString()?.trim() ?: ""
         val viewId = node.viewIdResourceName ?: ""
+        val clickable = node.isClickable || className.endsWith("Button")
 
         node.getBoundsInScreen(state.rect)
         val top = state.rect.top
         val left = state.rect.left
         val width = state.rect.width()
+        val height = state.rect.height()
         val onScreen = !state.rect.isEmpty && top >= 0 && top < state.screenHeight
         val inPreferred = onScreen && top >= state.bandTop && top <= state.preferredBottom
         val inBand = onScreen && top >= state.bandTop && top <= state.bandBottom
@@ -597,40 +773,40 @@ object PlayButtonFinder {
             if (state.bandProgressPct < 0) state.bandProgressPct = rangePercent(node)
         }
 
-        val probe = fold(if (rawText.isNotEmpty()) rawText else rawDesc)
-        if (probe.isNotEmpty()) state.textNodes++
+        val ownProbe = fold(if (rawText.isNotEmpty()) rawText else rawDesc)
+        val descendantText = if (ownProbe.isEmpty() && clickable) collectDescendantText(node) else ""
+        val descendantProbe = if (descendantText.isNotEmpty()) fold(descendantText) else ""
+        val usedDescendant = ownProbe.isEmpty() && descendantProbe.isNotEmpty()
+        val probe = if (ownProbe.isNotEmpty()) ownProbe else descendantProbe
+
+        if (ownProbe.isNotEmpty()) state.textNodes++
 
         // Texto candidato a mensaje de la tienda. Solo textos cortos: un párrafo de
         // la descripción de la app no puede disparar un diagnóstico.
-        if (probe.isNotEmpty() && probe.length <= MAX_NOTICE_LEN && notices.size < 40) {
-            notices.add(probe)
+        if (ownProbe.isNotEmpty() && ownProbe.length <= MAX_NOTICE_LEN && notices.size < 40) {
+            notices.add(ownProbe)
         }
         // El contentDescription y el texto pueden decir cosas distintas (Compose
         // suele poner el mensaje en uno y el título en el otro): se miran los dos.
         if (rawText.isNotEmpty() && rawDesc.isNotEmpty() && notices.size < 40) {
             val alt = fold(rawDesc)
-            if (alt.length <= MAX_NOTICE_LEN && alt != probe) notices.add(alt)
+            if (alt.length <= MAX_NOTICE_LEN && alt != ownProbe) notices.add(alt)
         }
 
         val forbidden = probe.isNotEmpty() &&
             (FORBIDDEN_WORDS.any { containsWord(probe, it) } || isExcludedActionMetadata(probe))
-        val clickable = node.isClickable || className.endsWith("Button")
 
-        // Diagnóstico: etiquetas de lo clickeable, de TODA la pantalla.
-        //
-        // 3/9/2026: antes se exigía `inBand`. En el equipo donde la franja fallaba
-        // —el único donde estas etiquetas hacen falta— llegaban vacías al panel.
-        // Ahora se anota además la posición en dp desde arriba, que es el dato que
-        // permite ver desde el panel si la franja está bien calibrada.
         if (clickable && probe.isNotEmpty() && probe.length <= MAX_LABEL_LEN && labels.size < 20) {
             val where = if (inPreferred) "" else if (inBand) " @${top}px" else " @${top}px!"
+            val star = if (usedDescendant) "*" else ""
             val tag = if (viewId.isNotEmpty())
-                "$probe [${viewId.substringAfterLast('/')}]$where"
-            else "$probe$where"
+                "$probe$star [${viewId.substringAfterLast('/')}]$where"
+            else "$probe$star$where"
             if (!labels.contains(tag)) labels.add(tag)
         }
 
-        if (!forbidden) {
+        var matchedContainerViaDescendant = false
+        if (!forbidden && !parentMatchedViaDescendant) {
             var addedToPrimaryList = false
             // 1. Por ID de vista — lo más confiable donde existe (excluyendo barra de toolbar).
             if (viewId in ACTION_VIEW_IDS && onScreen && top >= state.bandTop) {
@@ -643,10 +819,6 @@ object PlayButtonFinder {
                 if (probe.length <= maxAllowedLen) {
                     when {
                         isActionWord -> {
-                            // Un botón que dice explícitamente "Instalar" o "Actualizar":
-                            // Si está en la franja preferida: score 80.
-                            // Si está en la franja tolerada (hasta 480dp): score 70.
-                            // Si está más abajo en pantalla (pero antes del 85% para evitar sugerencias al pie): score 60.
                             val onScreenNotBottom = onScreen && top >= state.bandTop && top <= (state.screenHeight * 0.85f).toInt()
                             if (inBand || onScreenNotBottom) {
                                 val score = when {
@@ -656,43 +828,41 @@ object PlayButtonFinder {
                                 }
                                 actions.add(Candidate(AccessibilityNodeInfo.obtain(node), score, "texto='$probe'", top, left))
                                 addedToPrimaryList = true
+                                if (usedDescendant) matchedContainerViaDescendant = true
                             }
                         }
                         OPEN_WORDS.any { containsWord(probe, it) } -> {
-                            // Para que sea "Abrir", debe estar dentro de la franja y NO puede ser
-                            // el título/marca de la tienda ("Google Play", "Play Store", etc.)
                             val isStoreBranding = probe.contains("google play") || probe.contains("play store") ||
                                 probe.contains("play pass") || probe.contains("play juegos")
                             if (inBand && !isStoreBranding) {
                                 opens.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "texto='$probe'", top, left))
                                 addedToPrimaryList = true
+                                if (usedDescendant) matchedContainerViaDescendant = true
                             }
                         }
                         DIALOG_WORDS.any { containsWord(probe, it) } ->
-                            // Los diálogos y confirmaciones aparecen abajo o al centro
-                            if (clickable) dialogs.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "dialogo='$probe'", top, left))
+                            if (clickable) {
+                                dialogs.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "dialogo='$probe'", top, left))
+                                if (usedDescendant) matchedContainerViaDescendant = true
+                            }
                         DISMISS_WORDS.any { containsWord(probe, it) } ->
-                            // Hojas emergentes y banners publicitarios (ej. "Cerrar hoja", "No gracias")
                             if (clickable) {
                                 dismissals.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "descartar='$probe'", top, left))
                                 addedToPrimaryList = true
+                                if (usedDescendant) matchedContainerViaDescendant = true
                             }
                     }
                 }
             }
 
-            // 3. Por posición — la red que salva un idioma que nadie previó.
-            //    Cualquier botón ancho de la franja es candidato; el orden y la
-            //    verificación posterior deciden cuál es. Fuera de la franja
-            //    preferida entra igual pero con menos puntaje, así que solo se
-            //    prueba cuando no hay nada mejor.
-            //    Excluimos explícitamente cualquier cosa en la toolbar (top < bandTop),
-            //    así como botones de descarte o apertura ya reconocidos.
-            if (inBand && clickable && width >= state.minWidth && top >= state.bandTop &&
+            // 3. Por posición — solo botones habilitados con geometría real de botón (no tarjetas enteras ni filas de texto).
+            val positionalShapeOk = height in state.minButtonHeight..state.maxButtonHeight &&
+                node.isEnabled && node.isVisibleToUser
+            if (inBand && clickable && positionalShapeOk && width >= state.minWidth && top >= state.bandTop &&
                 !addedToPrimaryList
             ) {
                 val score = if (inPreferred) SCORE_POSITION else SCORE_POSITION_WIDE
-                actions.add(Candidate(AccessibilityNodeInfo.obtain(node), score, "posicion top=$top", top, left))
+                actions.add(Candidate(AccessibilityNodeInfo.obtain(node), score, "posicion top=$top h=$height", top, left))
             }
         }
 
@@ -700,7 +870,10 @@ object PlayButtonFinder {
         for (i in 0 until childCount) {
             val child = node.getChild(i) ?: continue
             try {
-                walk(child, depth + 1, state, actions, opens, dialogs, dismissals, labels, notices)
+                walk(
+                    child, depth + 1, state, actions, opens, dialogs, dismissals, labels, notices,
+                    parentMatchedViaDescendant = parentMatchedViaDescendant || matchedContainerViaDescendant
+                )
             } finally {
                 child.recycle()
             }

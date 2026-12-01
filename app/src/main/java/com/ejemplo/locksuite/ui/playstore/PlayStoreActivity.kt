@@ -581,10 +581,10 @@ class PlayStoreActivity : Activity() {
                 null,
                 Build.VERSION.SDK_INT
             )
-            val signer = if (!isBlocked && !isStub && serverLatestForSdk > vc) {
-                ApkSignatureVerifier.installedSignerSha256(ctx, pkg)
+            val signers = if (!isBlocked && !isStub && serverLatestForSdk > vc) {
+                ApkSignatureVerifier.installedSignerSha256s(ctx, pkg)
             } else {
-                null
+                emptySet()
             }
 
             out.add(
@@ -598,7 +598,8 @@ class PlayStoreActivity : Activity() {
                     isBlocked = isBlocked,
                     isCritical = isCritical,
                     isStub = isStub,
-                    signerSha256 = signer
+                    signerSha256 = signers.firstOrNull(),
+                    signerSha256s = signers
                 )
             )
         }
@@ -925,8 +926,21 @@ class PlayStoreActivity : Activity() {
         if (enabled) {
             button.background = buttonBackground(fill)
             button.setOnClickListener {
+                val isDownloadAction = row.action == RowAction.INSTALL_SILENT ||
+                    row.action == RowAction.UPDATE_SILENT ||
+                    row.action == RowAction.INSTALL_PLAY ||
+                    row.action == RowAction.UPDATE_PLAY
+                if (isDownloadAction &&
+                    (StoreInstallManager.isBusy() || com.ejemplo.locksuite.util.UpdateFlowManager.hasLiveFlow(applicationContext))
+                ) {
+                    Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.BUSY_INSTALLING, lang), Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
                 button.isEnabled = false
                 button.isClickable = false
+                if (row.action == RowAction.INSTALL_PLAY || row.action == RowAction.UPDATE_PLAY) {
+                    button.text = "…"
+                }
                 onAction(row)
             }
         } else {
@@ -975,7 +989,7 @@ class PlayStoreActivity : Activity() {
             scheduleRefresh(100L)
             return
         }
-        if (row.signatureMismatch) {
+        if (row.signatureMismatch && row.variant != null && row.variant.signerSha256s.isNotEmpty()) {
             showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall)
             return
         }
@@ -988,20 +1002,21 @@ class PlayStoreActivity : Activity() {
         try {
             exec.execute {
                 val ensured = AuroraStoreManager.ensureCompatibleVariantFromServer(ctx, row.packageName)
-                val installedSigner = if (!isInstall && ensured is AuroraStoreManager.EnsureVariantResult.Ready) {
-                    ApkSignatureVerifier.installedSignerSha256(ctx, row.packageName)
+                val installedSigners = if (!isInstall && ensured is AuroraStoreManager.EnsureVariantResult.Ready) {
+                    ApkSignatureVerifier.installedSignerSha256s(ctx, row.packageName)
                 } else {
-                    null
+                    emptySet()
                 }
                 ui.post {
                     if (isFinishing || isDestroyed) return@post
                     when (ensured) {
                         is AuroraStoreManager.EnsureVariantResult.Ready -> {
                             val v = ensured.variant
+                            val variantSigners = v.allSigners()
                             val sigDiff = !isInstall &&
-                                !v.signerSha256.isNullOrBlank() &&
-                                !installedSigner.isNullOrBlank() &&
-                                !v.signerSha256.equals(installedSigner, ignoreCase = true)
+                                variantSigners.isNotEmpty() &&
+                                installedSigners.isNotEmpty() &&
+                                !ApkSignatureVerifier.signersCompatible(variantSigners, installedSigners)
                             if (sigDiff) {
                                 showPlayFallbackDialog(row.packageName, row.label, isInstall = false)
                                 return@post

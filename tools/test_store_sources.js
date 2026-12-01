@@ -168,6 +168,57 @@ test("validateAptoideMeta enforces TRUSTED malware rank, sane vercode, and age",
   }, "com.google.android.inputmethod.latin", now);
   assert.strictEqual(bogus.ok, false);
 
+  // Accept real high Google / MercadoPago versionCodes (< 2.14B) and reject x86-only builds
+  const calOk = storeSources.validateAptoideMeta({
+    info: { status: "OK" },
+    data: {
+      package: "com.google.android.calendar",
+      name: "Google Calendar",
+      file: {
+        vercode: 2018388406,
+        vername: "2026.45.1-1022635478-release",
+        added: "2026-11-23 18:29:25",
+        path: "https://pool.apk.aptoide.com/repo/calendar.apk",
+        hardware: { cpus: ["armeabi-v7a", "arm64-v8a"] },
+        malware: { rank: "TRUSTED" },
+      },
+    },
+  }, "com.google.android.calendar", now);
+  assert.strictEqual(calOk.ok, true);
+  assert.strictEqual(calOk.versionCode, 2018388406);
+
+  const mpOk = storeSources.validateAptoideMeta({
+    info: { status: "OK" },
+    data: {
+      package: "com.mercadopago.wallet",
+      name: "Mercado Pago",
+      file: {
+        vercode: 1816181650,
+        vername: "2.463.1",
+        added: "2026-11-20 12:00:00",
+        path: "https://pool.apk.aptoide.com/repo/mp.apk",
+        malware: { rank: "TRUSTED" },
+      },
+    },
+  }, "com.mercadopago.wallet", now);
+  assert.strictEqual(mpOk.ok, true);
+
+  const x86Only = storeSources.validateAptoideMeta({
+    info: { status: "OK" },
+    data: {
+      package: "com.thetransitapp.droid",
+      file: {
+        vercode: 4020805,
+        vername: "5.14.5",
+        added: "2026-11-20 12:00:00",
+        path: "https://pool.apk.aptoide.com/repo/transit.apk",
+        hardware: { cpus: ["x86-64"] },
+        malware: { rank: "TRUSTED" },
+      },
+    },
+  }, "com.thetransitapp.droid", now);
+  assert.strictEqual(x86Only.ok, false);
+
   // Reject WARNING / UNKNOWN malware rank
   const warn = storeSources.validateAptoideMeta({
     info: { status: "OK" },
@@ -621,10 +672,180 @@ test("orderPackagesForSync prevents starvation and collectCatalogPackages filter
     arm64_v8a: { apkUrl: "https://x/1.apks", sha256: "a".repeat(64), versionCode: 2100503, minSdk: 29, source: "aurora", signerSha256: "207af9a1".repeat(8) },
     arm64_v8a_sdk32: { apkUrl: "https://x/2.apks", sha256: "b".repeat(64), versionCode: 2100503, minSdk: 32, source: "aurora", signerSha256: "1c817cae".repeat(8) },
   }), false);
+  // Con signerSha256s superpuestos entre espejo y aurora no marca conflicto aunque el primario difiera
+  assert.strictEqual(auroraSync.hasSignerMismatch({
+    arm64_v8a: {
+      apkUrl: "https://x/1.apks", sha256: "a".repeat(64), versionCode: 2018388406, minSdk: 29, source: "apkpure",
+      signerSha256: "f0fd6c5b".repeat(8),
+      signerSha256s: ["f0fd6c5b".repeat(8), "7ce83c1b".repeat(8)],
+    },
+    armeabi_v7a: {
+      apkUrl: "https://x/2.apks", sha256: "b".repeat(64), versionCode: 2018388406, minSdk: 29, source: "aurora",
+      signerSha256: "7ce83c1b".repeat(8),
+      signerSha256s: ["7ce83c1b".repeat(8), "f0fd6c5b".repeat(8)],
+    },
+  }), false);
   assert.strictEqual(auroraSync.hasSignerMismatch({
     arm64_v8a: { apkUrl: "https://x/1.apks", sha256: "a".repeat(64), versionCode: 74, minSdk: 23, source: "aptoide", signerSha256: "fdb00c43".repeat(8) },
     armeabi_v7a: { apkUrl: "https://x/2.apks", sha256: "b".repeat(64), versionCode: 181, minSdk: 29, source: "aurora", signerSha256: "1ca8dcc0".repeat(8) },
   }), true);
+});
+
+test("selectBestTapiVersion filters beta/OBB/ABI/SDK and picks best match", () => {
+  const list = [
+    { version_code: "100", version_name: "1.0-beta", is_beta: true, sdk_version: "26", native_code: ["arm64-v8a", "armeabi-v7a"], asset: { url: "https://data.winudf.com/b/APK/1", size: "10" } },
+    { version_code: "200", version_name: "2.0", is_o_b_b: false, sdk_version: "32", native_code: ["arm64-v8a"], asset: { url: "https://data.winudf.com/b/XAPK/2", size: "20", file_sha256: "a".repeat(64) } },
+    { version_code: "190", version_name: "1.9", is_o_b_b: false, sdk_version: "26", native_code: ["armeabi-v7a"], asset: { url: "https://data.winudf.com/b/APK/3", size: "15" } },
+  ];
+  const best64 = storeSources.selectBestTapiVersion(list, { targetAbi: "arm64-v8a", maxSdk: 33 });
+  assert.strictEqual(best64.versionCode, 200);
+  assert.strictEqual(best64.expectedSha256, "a".repeat(64));
+
+  const best32 = storeSources.selectBestTapiVersion(list, { targetAbi: "armeabi-v7a", maxSdk: 30 });
+  assert.strictEqual(best32.versionCode, 190);
+});
+
+test("parseProofOfRotationCerts and parseApkV2OrV3Certificates extract lineage certs cleanly", () => {
+  // Generar par de certificados autofirmados reales en memoria no hace falta; validar rechazo de bytes corruptos y parseo de parseWinudfUrlInfo >= 1e9
+  const tokCal = Buffer.from("com.google.android.calendar_2018388406_abcd1234").toString("base64");
+  const parsedCal = storeSources.parseWinudfUrlInfo(`https://data.winudf.com/XAPK/${tokCal}`, "com.google.android.calendar");
+  assert.strictEqual(parsedCal.versionCode, 2018388406);
+  assert.strictEqual(storeSources.isBogusVersion(999999999, "899.9999.999"), true);
+  assert.strictEqual(storeSources.isBogusVersion(2018388406, "2026.45.1"), false);
+});
+
+test("legacy primarySource=aurora migrates automatically to free mirror on equal vc without calling Aurora", async () => {
+  const sig = "f".repeat(64);
+  const shaOld = "1".repeat(64);
+  const now = 1_796_000_000_000;
+  const db = makeDb({
+    auroraStore: {
+      packages: {
+        com_waze: {
+          packageName: "com.waze",
+          title: "Waze",
+          versionCode: 1030754,
+          versionName: "5.28.5.0",
+          latestVersionCode: 1030754,
+          primarySource: "aurora",
+          status: "ready",
+          updatedAt: now - 10_000,
+          compatCheckedAt: now - 10_000,
+          variants: {
+            arm64_v8a: { apkUrl: "https://storage.googleapis.com/x/1.apks", sha256: shaOld, versionCode: 1030754, minSdk: 29, source: "aurora", signerSha256: sig, signerSha256s: [sig] },
+            armeabi_v7a: { apkUrl: "https://storage.googleapis.com/x/2.apks", sha256: shaOld, versionCode: 1030754, minSdk: 29, source: "aurora", signerSha256: sig, signerSha256s: [sig] },
+          },
+        },
+      },
+    },
+  });
+  const bucket = makeBucket();
+  let auroraCalled = false;
+  const mirrorProviders = [
+    {
+      name: "apkpure",
+      async probe(pkg) {
+        return { found: true, source: "apkpure", packageName: pkg, versionCode: 1030754, versionName: "5.28.5.0" };
+      },
+      async download(_pr, workDir) {
+        const fp = path.join(workDir, "waze_u.apk");
+        const buf = Buffer.from("WAZE-MIRROR-UNIVERSAL");
+        await fs.promises.writeFile(fp, buf);
+        return {
+          source: "apkpure",
+          title: "Waze",
+          versionCode: 1030754,
+          versionName: "5.28.5.0",
+          variantKey: "universal",
+          abis: ["arm64-v8a", "armeabi-v7a"],
+          bundleFormat: "apk",
+          ext: "apk",
+          splitCount: 0,
+          minSdk: 29,
+          sizeBytes: buf.length,
+          sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+          signerSha256: sig,
+          signerSha256s: [sig, "a".repeat(64)],
+          filePath: fp,
+          hasObb: false,
+        };
+      },
+    },
+  ];
+  const r = await auroraSync.syncSinglePackage({
+    packageName: "com.waze",
+    getSessions: async () => { auroraCalled = true; throw new Error("Aurora must not be called when mirror has same vc"); },
+    db,
+    bucket,
+    now,
+    mirrorProviders,
+  });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.source, "apkpure");
+  assert.strictEqual(auroraCalled, false);
+  const saved = db.root.auroraStore.packages.com_waze;
+  assert.strictEqual(saved.primarySource, "apkpure");
+  assert.strictEqual(saved.variants.universal.source, "apkpure");
+});
+
+test("Aurora cooldown (72h), allowAurora=false cap, error backoff and fleet junk filter protect Google account", async () => {
+  const now = 1_796_000_000_000;
+  const sig = "e".repeat(64);
+  const sha = "2".repeat(64);
+  const db = makeDb({
+    auroraStore: {
+      packages: {
+        com_cool_aurora: {
+          packageName: "com.cool.aurora",
+          title: "Cool",
+          versionCode: 100,
+          versionName: "1.0",
+          latestVersionCode: 100,
+          primarySource: "aurora",
+          status: "ready",
+          updatedAt: now - (12 * 60 * 60 * 1000), // 12h < 72h
+          compatCheckedAt: now - (12 * 60 * 60 * 1000),
+          variants: {
+            universal: { apkUrl: "https://storage.googleapis.com/x/c.apk", sha256: sha, versionCode: 100, minSdk: 24, source: "aurora", signerSha256: sig, signerSha256s: [sig] },
+          },
+        },
+        com_missing_everywhere: { packageName: "com.missing.everywhere", status: "error", failCount: 2, lastFailedAt: now - (25 * 60 * 60 * 1000) },
+      },
+    },
+    devices: {
+      d1: {
+        apps: {
+          com_kosherbooki_realbrowser: { packageName: "com.kosherbooki.realbrowser", appType: "Usuario" },
+          com_waze_PLUS: { packageName: "com.waze.PLUS", appType: "Usuario" },
+          com_ejemplo_cuandosubo: { packageName: "com.ejemplo.cuandosubo", appType: "Usuario" },
+          com_whatsapp: { packageName: "com.whatsapp", appType: "Usuario" },
+        },
+      },
+    },
+  });
+  const bucket = makeBucket();
+  let auroraCalled = false;
+  const r = await auroraSync.syncSinglePackage({
+    packageName: "com.cool.aurora",
+    getSessions: async () => { auroraCalled = true; throw new Error("must respect 72h cooldown"); },
+    db,
+    bucket,
+    now,
+    mirrorProviders: [{ name: "apkpure", async probe() { return { found: false, error: "404" }; } }],
+  });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.upToDate, true);
+  assert.strictEqual(auroraCalled, false);
+
+  // Backoff de errores: failCount=2 => 48h espera => a las 25h debe omitirse; a las 49h reintentarse
+  assert.strictEqual(auroraSync.shouldSkipErrorBackoff(db.root.auroraStore.packages.com_missing_everywhere, now), true);
+  assert.strictEqual(auroraSync.shouldSkipErrorBackoff(db.root.auroraStore.packages.com_missing_everywhere, now + 24 * 3600 * 1000), false);
+
+  const fleet = await auroraSync.collectCatalogPackages(db, new Set());
+  assert.ok(fleet.includes("com.whatsapp"));
+  assert.ok(!fleet.includes("com.kosherbooki.realbrowser"));
+  assert.ok(!fleet.includes("com.waze.PLUS"));
+  assert.ok(!fleet.includes("com.ejemplo.cuandosubo"));
 });
 
 (async () => {

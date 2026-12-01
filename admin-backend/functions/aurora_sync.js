@@ -28,6 +28,9 @@ const ANDROID_AUTO_PKG = "com.google.android.projection.gearhead";
 const FLEET_COMPAT_SDK = 29;
 const FLEET_COMPAT_FALLBACK_SDK = 30;
 const GCS_OBSOLETE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+const AURORA_RECHECK_INTERVAL_MS = 72 * 60 * 60 * 1000;
+const ERROR_BACKOFF_BASE_MS = 24 * 60 * 60 * 1000;
+const ERROR_BACKOFF_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Apps preinstaladas / del sistema seguras para actualizar desde la tienda
@@ -226,8 +229,11 @@ async function buildVariantArtifact(client, pkg, det, workDir, abiKey, profileKe
   });
 
   let signerSha256 = null;
+  let signerSha256s = [];
   try {
-    signerSha256 = await apkInspect.extractApkSignerSha256(basePath);
+    const sigRes = await apkInspect.extractApkSigners(basePath);
+    signerSha256 = sigRes.signerSha256;
+    signerSha256s = sigRes.signerSha256s || [];
   } catch (_) {}
   const minSdk = await extractBaseApkMinSdk(basePath);
 
@@ -243,6 +249,7 @@ async function buildVariantArtifact(client, pkg, det, workDir, abiKey, profileKe
       sizeBytes: baseDl.sizeBytes,
       sha256: baseDl.sha256,
       signerSha256,
+      signerSha256s,
       minSdk,
       versionCode: delivery.versionCode,
       versionName: det.versionName || "",
@@ -284,6 +291,7 @@ async function buildVariantArtifact(client, pkg, det, workDir, abiKey, profileKe
     sizeBytes: packed.sizeBytes,
     sha256: packed.sha256,
     signerSha256,
+    signerSha256s,
     minSdk,
     versionCode: delivery.versionCode,
     versionName: det.versionName || "",
@@ -358,32 +366,59 @@ function variantCoversSdk(v, targetSdk) {
   return ms <= 0 || ms <= sdk;
 }
 
+function getVariantSigners(v) {
+  const out = new Set();
+  if (!v || typeof v !== "object") return out;
+  const single = typeof v.signerSha256 === "string" ? v.signerSha256.trim().toLowerCase() : "";
+  if (/^[0-9a-f]{64}$/.test(single)) out.add(single);
+  const arr = Array.isArray(v.signerSha256s) ? v.signerSha256s : (v.signerSha256s && typeof v.signerSha256s === "object" ? Object.values(v.signerSha256s) : []);
+  for (const s of arr) {
+    const h = typeof s === "string" ? s.trim().toLowerCase() : "";
+    if (/^[0-9a-f]{64}$/.test(h)) out.add(h);
+  }
+  return out;
+}
+
+function signersCompatible(setA, setB) {
+  if (!setA || !setB || setA.size === 0 || setB.size === 0) return true;
+  for (const h of setA) {
+    if (setB.has(h)) return true;
+  }
+  return false;
+}
+
 function hasSignerMismatch(variants) {
   if (!variants || typeof variants !== "object") return false;
-  const nonAuroraSigners = new Set();
-  const auroraSigners = new Set();
-  const auroraSdkSigners = new Set();
+  const nonAuroraVariantSets = [];
+  const auroraAllSet = new Set();
+  const auroraLoSets = [];
+  const auroraHiSets = [];
   for (const v of Object.values(variants)) {
     if (!hasValidVariantPayload(v)) continue;
-    const sig = typeof v.signerSha256 === "string" ? v.signerSha256.trim().toLowerCase() : "";
-    if (sig.length !== 64) continue;
+    const sSet = getVariantSigners(v);
+    if (sSet.size === 0) continue;
     if ((v.source || "").toLowerCase() === "aurora") {
-      auroraSigners.add(sig);
-      const sdkBucket = Number(v.minSdk || 0) >= 32 ? "hi" : "lo";
-      auroraSdkSigners.add(`${sdkBucket}:${sig}`);
+      for (const h of sSet) auroraAllSet.add(h);
+      if (Number(v.minSdk || 0) >= 32) auroraHiSets.push(sSet);
+      else auroraLoSets.push(sSet);
     } else {
-      nonAuroraSigners.add(sig);
+      nonAuroraVariantSets.push(sSet);
     }
   }
-  if (nonAuroraSigners.size > 1) return true;
-  if (nonAuroraSigners.size === 1 && auroraSigners.size > 0) {
-    const mirrorSig = Array.from(nonAuroraSigners)[0];
-    if (!auroraSigners.has(mirrorSig)) return true;
+  for (let i = 1; i < nonAuroraVariantSets.length; i++) {
+    if (!signersCompatible(nonAuroraVariantSets[0], nonAuroraVariantSets[i])) return true;
+  }
+  if (nonAuroraVariantSets.length > 0 && auroraAllSet.size > 0) {
+    if (!signersCompatible(nonAuroraVariantSets[0], auroraAllSet)) return true;
   }
   // Dentro de Aurora mismo, no marcar rotación v3 entre variantes lo (<32) vs hi (>=32), solo conflictos dentro del mismo rango SDK
-  const loCount = Array.from(auroraSdkSigners).filter((x) => x.startsWith("lo:")).length;
-  const hiCount = Array.from(auroraSdkSigners).filter((x) => x.startsWith("hi:")).length;
-  return loCount > 1 || hiCount > 1;
+  for (let i = 1; i < auroraLoSets.length; i++) {
+    if (!signersCompatible(auroraLoSets[0], auroraLoSets[i])) return true;
+  }
+  for (let i = 1; i < auroraHiSets.length; i++) {
+    if (!signersCompatible(auroraHiSets[0], auroraHiSets[i])) return true;
+  }
+  return false;
 }
 
 function uniformExistingSigner(existing) {
@@ -396,15 +431,30 @@ function uniformExistingSigner(existing) {
   return null;
 }
 
+function existingSignerSet(existing) {
+  const all = new Set();
+  if (!existing || !existing.variants || hasSignerMismatch(existing.variants)) return all;
+  for (const v of Object.values(existing.variants)) {
+    if (!hasValidVariantPayload(v)) continue;
+    for (const h of getVariantSigners(v)) all.add(h);
+  }
+  return all;
+}
+
 function findMatchingExistingVariant(existing, abiGroup, versionCode, requiredSigner = null, maxMinSdk = 0) {
   if (!existing || !existing.variants) return null;
+  const reqSet = requiredSigner instanceof Set
+    ? requiredSigner
+    : typeof requiredSigner === "string" && /^[0-9a-f]{64}$/i.test(requiredSigner.trim())
+      ? new Set([requiredSigner.trim().toLowerCase()])
+      : new Set();
   const list = Object.values(existing.variants).filter(
     (v) =>
       isVariantSchemaComplete(v) &&
       variantCoversAbi(v, abiGroup) &&
       Number(v.versionCode) === Number(versionCode) &&
       (maxMinSdk <= 0 || Number(v.minSdk || 0) <= maxMinSdk) &&
-      (!requiredSigner || !v.signerSha256 || v.signerSha256.toLowerCase() === requiredSigner.toLowerCase())
+      signersCompatible(getVariantSigners(v), reqSet)
   );
   if (!list.length) return null;
   list.sort((a, b) => Number(a.minSdk || 0) - Number(b.minSdk || 0));
@@ -527,16 +577,19 @@ async function materializeVariant(bucket, pkgKeyStr, variantKey, item, fallbackA
   if (item._reusedVariant) {
     const rv = item._reusedVariant;
     const sp = storagePathFromVariant(rv, pkgKeyStr, variantKey);
+    const sigArr = Array.from(getVariantSigners(rv));
     const out = {
       ...rv,
       storagePath: sp,
       minSdk: typeof item.minSdk === "number" ? item.minSdk : (typeof rv.minSdk === "number" ? rv.minSdk : 0),
+      ...(sigArr.length > 0 ? { signerSha256s: sigArr } : {}),
     };
     return { variant: out, keepPath: sp };
   }
   const ext = item.ext || (item.bundleFormat === "apk" ? "apk" : "apks");
   const objectPath = `aurora/${pkgKeyStr}/${item.versionCode}_${variantKey}.${ext}`;
   const apkUrl = await uploadToBucket(bucket, objectPath, item.filePath, ext);
+  const sigArr = Array.from(getVariantSigners(item));
   const out = {
     apkUrl,
     storagePath: objectPath,
@@ -550,6 +603,7 @@ async function materializeVariant(bucket, pkgKeyStr, variantKey, item, fallbackA
     minSdk: typeof item.minSdk === "number" ? item.minSdk : 0,
     source: item.source || "aurora",
     ...(item.signerSha256 ? { signerSha256: item.signerSha256 } : {}),
+    ...(sigArr.length > 0 ? { signerSha256s: sigArr } : {}),
   };
   return { variant: out, keepPath: objectPath };
 }
@@ -579,6 +633,8 @@ async function syncSinglePackage({
   now = Date.now(),
   mirrorProviders = storeSources.DEFAULT_MIRRORS,
   fetchImpl = globalThis.fetch,
+  allowAurora = true,
+  onAuroraUsed = null,
 }) {
   const key = pkgKey(packageName);
   const pkgRef = db.ref(`auroraStore/packages/${key}`);
@@ -602,6 +658,7 @@ async function syncSinglePackage({
   }
   const existingVc = existing && existing.status === "ready" ? Number(existing.versionCode || 0) : 0;
   const existingSigner = uniformExistingSigner(existing);
+  const existingSigners = existingSignerSet(existing);
   const existingSignerConflict = hasSignerMismatch(existing && existing.variants);
   const isLegacyPrimaryAurora = !!(existing && existing.status === "ready" && existing.primarySource === "aurora");
   const requestedSdk = Number(targetSdk || 0) > 0 ? Math.min(40, Math.max(21, Math.floor(Number(targetSdk)))) : 0;
@@ -635,20 +692,28 @@ async function syncSinglePackage({
   const knownMirrorVc = foundProbes.reduce((mx, x) => Math.max(mx, Number(x.probe.versionCode || 0)), 0);
   const knownMirrorVn = (foundProbes.find((x) => Number(x.probe.versionCode || 0) === knownMirrorVc) || {}).probe?.versionName || "";
 
-  // Si un espejo ya cubrió ambas ABIs y compat SDK con firma íntegra y coincide versión (sin ser app Aurora con Play más nuevo), salir sin bajar nada.
-  if (!force && existing && existing.status === "ready" && existingVc > 0 && !isLegacyPrimaryAurora && !existingSignerConflict) {
-    const covers64 = hasCompleteAbiCoverage(existing.variants, "arm64_v8a", 0, 0);
-    const covers32 = hasCompleteAbiCoverage(existing.variants, "armeabi_v7a", 0, 0);
-    const coversFleet =
-      hasCompleteAbiCoverage(existing.variants, "arm64_v8a", 0, FLEET_COMPAT_SDK) &&
-      hasCompleteAbiCoverage(existing.variants, "armeabi_v7a", 0, FLEET_COMPAT_SDK);
-    const coversRequested =
-      requestedSdk <= 0 ||
-      (hasCompleteAbiCoverage(existing.variants, "arm64_v8a", 0, requestedSdk) &&
-        hasCompleteAbiCoverage(existing.variants, "armeabi_v7a", 0, requestedSdk));
-    const compatSettled = coversFleet || Number(existing.compatCheckedAt || 0) > 0;
-    const latestOk = Number(existing.latestVersionCode || 0) <= existingVc;
-    if (covers64 && covers32 && compatSettled && coversRequested && latestOk && mirrors.length > 0 && knownMirrorVc > 0 && knownMirrorVc <= existingVc) {
+  const covers64Now = !!(existing && hasCompleteAbiCoverage(existing.variants, "arm64_v8a", 0, 0));
+  const covers32Now = !!(existing && hasCompleteAbiCoverage(existing.variants, "armeabi_v7a", 0, 0));
+  const coversFleetNow = !!(existing &&
+    hasCompleteAbiCoverage(existing.variants, "arm64_v8a", 0, FLEET_COMPAT_SDK) &&
+    hasCompleteAbiCoverage(existing.variants, "armeabi_v7a", 0, FLEET_COMPAT_SDK));
+  const coversRequestedNow =
+    requestedSdk <= 0 ||
+    !!(existing &&
+      hasCompleteAbiCoverage(existing.variants, "arm64_v8a", 0, requestedSdk) &&
+      hasCompleteAbiCoverage(existing.variants, "armeabi_v7a", 0, requestedSdk));
+  const compatSettledNow = coversFleetNow || Number((existing && existing.compatCheckedAt) || 0) > 0;
+  const latestOkNow = Number((existing && existing.latestVersionCode) || 0) <= existingVc;
+  const fullCoverageNow = !!(existing && existing.status === "ready" && existingVc > 0 && !existingSignerConflict &&
+    covers64Now && covers32Now && compatSettledNow && coversRequestedNow && latestOkNow);
+
+  if (!force && fullCoverageNow) {
+    const mirrorMatchesExisting =
+      (knownMirrorVc > 0 && knownMirrorVc <= existingVc) ||
+      (knownMirrorVc === 0 && knownMirrorVn && existing.versionName && knownMirrorVn === existing.versionName);
+
+    // Si ya viene de un espejo y el espejo está al día, no bajar nada.
+    if (!isLegacyPrimaryAurora && mirrors.length > 0 && mirrorMatchesExisting) {
       return {
         packageName,
         ok: true,
@@ -658,11 +723,27 @@ async function syncSinglePackage({
         versionName: existing.versionName,
       };
     }
+
+    // Si está en Aurora: si un espejo tiene >= existingVc NO salimos acá (para migrar fuera de Aurora!).
+    // Solo salimos en cooldown (72h o sin cuota Aurora) cuando ningún espejo iguala/supera a Aurora.
+    const mirrorCanReplaceAurora = knownMirrorVc > 0 && knownMirrorVc >= existingVc;
+    const withinAuroraCooldown = now - Number(existing.updatedAt || 0) < AURORA_RECHECK_INTERVAL_MS;
+    if (isLegacyPrimaryAurora && mirrors.length > 0 && !mirrorCanReplaceAurora && (!allowAurora || withinAuroraCooldown)) {
+      return {
+        packageName,
+        ok: true,
+        upToDate: true,
+        source: "aurora",
+        versionCode: existing.versionCode,
+        versionName: existing.versionName,
+      };
+    }
   }
 
   const workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "store-sync-"));
   try {
     const built = {};       // universal | arm64_v8a | armeabi_v7a
+    const compatMirrorBuilt = []; // variantes extra de mirrors por ABI/SDK (sin pisar built[abiKey])
     const reused = {};      // variante existente en GCS reutilizable
     let highestMirrorBuiltVc = 0;
 
@@ -670,7 +751,7 @@ async function syncSinglePackage({
       const prVc = Number(cand.probe.versionCode || 0);
       if (highestMirrorBuiltVc > 0 && prVc > 0 && prVc < highestMirrorBuiltVc) continue;
       if (!force && existingVc > 0 && prVc > 0 && prVc < existingVc) continue;
-      if (!force && isLegacyPrimaryAurora && existingVc > 0 && prVc > 0 && prVc <= existingVc) continue;
+      // Si el paquete es de Aurora y estamos migrando a espejo con el mismo vc, permitimos prVc === existingVc
 
       const provName = cand.provider.name;
       try {
@@ -684,8 +765,9 @@ async function syncSinglePackage({
           await fs.promises.unlink(dl.filePath).catch(() => {});
           continue;
         }
-        if (!force && existingSigner && dl.signerSha256 && dl.signerSha256.toLowerCase() !== existingSigner) {
-          errorsBySource[provName] = `Firma (${dl.signerSha256.slice(0, 8)}) distinta a la oficial cacheada (${existingSigner.slice(0, 8)}).`;
+        const dlSigners = getVariantSigners(dl);
+        if (!force && existingSigners.size > 0 && dlSigners.size > 0 && !signersCompatible(dlSigners, existingSigners)) {
+          errorsBySource[provName] = `Firma (${(dl.signerSha256 || "").slice(0, 8)}) distinta a la oficial cacheada (${(existingSigner || "").slice(0, 8)}).`;
           await fs.promises.unlink(dl.filePath).catch(() => {});
           continue;
         }
@@ -706,13 +788,65 @@ async function syncSinglePackage({
       }
     }
 
-    // Reutilizar variante espejo de exactamente la misma versión y firma cuando el espejo solo trajo una ABI.
+    // Intentar completar ABI o compat SDK (<=29/<=30) desde mirrors que aceptan filtro por ABI/SDK (APKPure tapi) ANTES de tocar Aurora.
+    if (!built.universal) {
+      const mirrorExtraQueries = [];
+      for (const abiKey of PROFILE_ORDER) {
+        const targetAbiStr = DEVICE_PROFILES[abiKey].abis[0];
+        if (!built[abiKey]) {
+          mirrorExtraQueries.push({ abiKey, abi: targetAbiStr, maxSdk: 0 });
+        }
+        const curMs = Number((built[abiKey] && built[abiKey].minSdk) || 0);
+        const needSdkTarget = curMs > FLEET_COMPAT_SDK ? FLEET_COMPAT_SDK : (requestedSdk > 0 && curMs > requestedSdk ? requestedSdk : 0);
+        if (!built[abiKey] || needSdkTarget > 0) {
+          mirrorExtraQueries.push({ abiKey, abi: targetAbiStr, maxSdk: needSdkTarget || FLEET_COMPAT_FALLBACK_SDK });
+        }
+      }
+      for (const q of mirrorExtraQueries) {
+        if (q.maxSdk > 0 && built[q.abiKey] && (Number(built[q.abiKey].minSdk || 0) === 0 || Number(built[q.abiKey].minSdk || 0) <= q.maxSdk)) {
+          continue;
+        }
+        for (const prov of mirrors) {
+          if (!prov.supportsAbiQuery) continue;
+          try {
+            const pr = await prov.probe(packageName, fetchImpl, { abi: q.abi, maxSdk: q.maxSdk });
+            if (!pr || !pr.found) continue;
+            const prVc = Number(pr.versionCode || 0);
+            if (q.maxSdk === 0 && !force && existingVc > 0 && prVc > 0 && prVc < existingVc) continue;
+            const alreadyCur = built[q.abiKey];
+            if (alreadyCur && Number(alreadyCur.versionCode) === prVc && Number(alreadyCur.minSdk || 0) <= q.maxSdk) continue;
+            const dl = await prov.download(pr, workDir, fetchImpl);
+            if (!dl || !dl.sha256 || !dl.versionCode) continue;
+            if (!variantCoversAbi(dl, q.abiKey) || (q.maxSdk > 0 && Number(dl.minSdk || 0) > q.maxSdk)) {
+              await fs.promises.unlink(dl.filePath).catch(() => {});
+              continue;
+            }
+            const dlSigners = getVariantSigners(dl);
+            if (!force && existingSigners.size > 0 && dlSigners.size > 0 && !signersCompatible(dlSigners, existingSigners)) {
+              await fs.promises.unlink(dl.filePath).catch(() => {});
+              continue;
+            }
+            if (dl.variantKey === "universal") {
+              if (!built.universal) built.universal = dl;
+              else compatMirrorBuilt.push({ abiKey: q.abiKey, artifact: dl });
+            } else if (!built[q.abiKey]) {
+              built[q.abiKey] = dl;
+            } else {
+              compatMirrorBuilt.push({ abiKey: q.abiKey, artifact: dl });
+            }
+            highestMirrorBuiltVc = Math.max(highestMirrorBuiltVc, dl.versionCode);
+          } catch (_) {}
+        }
+      }
+    }
+
+    // Reutilizar variante existente de exactamente la misma versión y firma compatible cuando un espejo cubrió parte.
     if (!built.universal && highestMirrorBuiltVc > 0) {
       for (const abiKey of PROFILE_ORDER) {
         if (built[abiKey]) continue;
         const other = built.arm64_v8a || built.armeabi_v7a;
-        const reqSigner = (other && other.signerSha256) || existingSigner;
-        const prevV = findMatchingExistingVariant(existing, abiKey, highestMirrorBuiltVc, reqSigner, 0);
+        const reqSigners = other ? getVariantSigners(other) : existingSigners;
+        const prevV = findMatchingExistingVariant(existing, abiKey, highestMirrorBuiltVc, reqSigners, 0);
         if (prevV) {
           reused[abiKey] = prevV;
         }
@@ -729,16 +863,25 @@ async function syncSinglePackage({
       PROFILE_ORDER.some((abi) => {
         const x = built[abi] || reused[abi];
         if (!x) return false;
+        const hasLowerCompat = compatMirrorBuilt.some((c) => c.abiKey === abi && Number(c.artifact.minSdk || 0) <= FLEET_COMPAT_SDK);
+        if (hasLowerCompat) return false;
         const ms = Number(x.minSdk || 0);
         return ms > FLEET_COMPAT_SDK || (requestedSdk > 0 && ms > requestedSdk);
       })
     );
 
+    const auroraCooldownHold =
+      !force &&
+      isLegacyPrimaryAurora &&
+      fullCoverageNow &&
+      (now - Number(existing.updatedAt || 0) < AURORA_RECHECK_INTERVAL_MS);
+
     const needAuroraDetails =
-      mirrors.length === 0 ||
-      missingAbis.length > 0 ||
-      mirrorMinSdkNeedsCompat ||
-      (isLegacyPrimaryAurora && !built.universal && Object.keys(built).length === 0);
+      allowAurora &&
+      (mirrors.length === 0 ||
+        missingAbis.length > 0 ||
+        mirrorMinSdkNeedsCompat ||
+        (isLegacyPrimaryAurora && !built.universal && Object.keys(built).length === 0 && !auroraCooldownHold));
 
     let activeSessions = sessions;
     if (needAuroraDetails && !activeSessions && typeof getSessions === "function") {
@@ -751,6 +894,7 @@ async function syncSinglePackage({
 
     const detailsByAbi = {};
     if (needAuroraDetails && activeSessions) {
+      if (typeof onAuroraUsed === "function") onAuroraUsed(packageName);
       const targetAbis =
         mirrors.length === 0 || (isLegacyPrimaryAurora && !built.universal && Object.keys(built).length === 0)
           ? PROFILE_ORDER
@@ -772,7 +916,7 @@ async function syncSinglePackage({
           detAbis.length > 0 &&
           detAbis.every((abi) => {
             const detVc = Number(detailsByAbi[abi].versionCode || 0);
-            const mv = findMatchingExistingVariant(existing, abi, detVc, existingSigner, 0);
+            const mv = findMatchingExistingVariant(existing, abi, detVc, existingSigners, 0);
             const fleetOk = hasCompleteAbiCoverage(existing.variants, abi, 0, FLEET_COMPAT_SDK) || Number(existing.compatCheckedAt || 0) > 0;
             const reqOk = requestedSdk <= 0 || hasCompleteAbiCoverage(existing.variants, abi, 0, requestedSdk);
             return !!mv && fleetOk && reqOk;
@@ -793,7 +937,7 @@ async function syncSinglePackage({
         if (built[abiKey] && built[abiKey].source !== "aurora") continue;
         const det = detailsByAbi[abiKey];
         if (!force && existing && existing.status === "ready" && !existingSignerConflict) {
-          const mv = findMatchingExistingVariant(existing, abiKey, det.versionCode, existingSigner, 0);
+          const mv = findMatchingExistingVariant(existing, abiKey, det.versionCode, existingSigners, 0);
           if (mv && abiKey !== "universal") {
             reused[abiKey] = mv;
             continue;
@@ -809,17 +953,19 @@ async function syncSinglePackage({
         }
       }
 
-      // Validación cruzada anti-envenenamiento: un espejo NUNCA puede quedar por debajo de Play en versionCode ni con firma distinta.
+      // Validación cruzada anti-envenenamiento: compara firmas por intersección de sets (rotación v3/v3.1) y bloquea Aptoide desactualizado.
       const auroraBuiltList = Object.values(built).filter((b) => b && b.source === "aurora");
       const auroraDetMaxVc = Object.values(detailsByAbi).reduce((mx, d) => Math.max(mx, Number(d.versionCode || 0)), 0);
-      const auroraSigner =
-        (auroraBuiltList.find((b) => b.signerSha256 && b.signerSha256.length === 64)?.signerSha256 || "").toLowerCase() || null;
+      const auroraSignersSet = new Set();
+      for (const b of auroraBuiltList) {
+        for (const h of getVariantSigners(b)) auroraSignersSet.add(h);
+      }
 
-      if (auroraDetMaxVc > 0 || auroraSigner) {
+      if (auroraDetMaxVc > 0 || auroraSignersSet.size > 0) {
         if (built.universal && built.universal.source !== "aurora") {
-          const uSig = (built.universal.signerSha256 || "").toLowerCase();
+          const uSigSet = getVariantSigners(built.universal);
           const uStale = auroraDetMaxVc > 0 && Number(built.universal.versionCode || 0) < auroraDetMaxVc;
-          const uSigBad = !!(auroraSigner && uSig && uSig !== auroraSigner);
+          const uSigBad = auroraSignersSet.size > 0 && uSigSet.size > 0 && !signersCompatible(uSigSet, auroraSignersSet);
           if (uStale || uSigBad) {
             await fs.promises.unlink(built.universal.filePath).catch(() => {});
             delete built.universal;
@@ -828,9 +974,9 @@ async function syncSinglePackage({
         for (const abiKey of PROFILE_ORDER) {
           const curBuilt = built[abiKey];
           if (curBuilt && curBuilt.source !== "aurora") {
-            const cSig = (curBuilt.signerSha256 || "").toLowerCase();
+            const cSigSet = getVariantSigners(curBuilt);
             const cStale = auroraDetMaxVc > 0 && Number(curBuilt.versionCode || 0) < auroraDetMaxVc;
-            const cSigBad = !!(auroraSigner && cSig && cSig !== auroraSigner);
+            const cSigBad = auroraSignersSet.size > 0 && cSigSet.size > 0 && !signersCompatible(cSigSet, auroraSignersSet);
             if (cStale || cSigBad) {
               errorsBySource[curBuilt.source || "mirror"] = cSigBad
                 ? "Firma de espejo no coincide con Google Play."
@@ -841,9 +987,9 @@ async function syncSinglePackage({
           }
           const curReused = reused[abiKey];
           if (curReused && curReused.source !== "aurora") {
-            const rSig = (curReused.signerSha256 || "").toLowerCase();
+            const rSigSet = getVariantSigners(curReused);
             const rStale = auroraDetMaxVc > 0 && Number(curReused.versionCode || 0) < auroraDetMaxVc;
-            const rSigBad = !!(auroraSigner && rSig && rSig !== auroraSigner);
+            const rSigBad = auroraSignersSet.size > 0 && rSigSet.size > 0 && !signersCompatible(rSigSet, auroraSignersSet);
             if (rStale || rSigBad) {
               delete reused[abiKey];
             }
@@ -860,7 +1006,7 @@ async function syncSinglePackage({
               const det = detailsByAbi[abiKey] || (await client.details(packageName));
               detailsByAbi[abiKey] = det;
               if (!force && existing && existing.status === "ready" && !existingSignerConflict) {
-                const mv = findMatchingExistingVariant(existing, abiKey, det.versionCode, auroraSigner || existingSigner, 0);
+                const mv = findMatchingExistingVariant(existing, abiKey, det.versionCode, auroraSignersSet.size > 0 ? auroraSignersSet : existingSigners, 0);
                 if (mv) {
                   reused[abiKey] = mv;
                   continue;
@@ -889,14 +1035,21 @@ async function syncSinglePackage({
         }
       }
     }
+    for (const extra of compatMirrorBuilt) {
+      if (abiPool[extra.abiKey]) {
+        abiPool[extra.abiKey].push(extra.artifact);
+      }
+    }
 
-    // Determinar firma primaria confiable y preservar compat legacy <= 28 existente cuando coincida firma.
-    const primarySigner =
-      (
-        [...abiPool.arm64_v8a, ...abiPool.armeabi_v7a].find((x) => x.signerSha256 && x.signerSha256.length === 64)?.signerSha256 ||
-        (!existingSignerConflict ? existingSigner : null) ||
-        ""
-      ).toLowerCase() || null;
+    // Determinar set confiable de firmas y preservar compat legacy <= 28 existente cuando coincida firma.
+    const primarySignersSet = new Set();
+    for (const x of [...abiPool.arm64_v8a, ...abiPool.armeabi_v7a]) {
+      for (const h of getVariantSigners(x)) primarySignersSet.add(h);
+    }
+    if (primarySignersSet.size === 0 && !existingSignerConflict) {
+      for (const h of existingSigners) primarySignersSet.add(h);
+    }
+    const primarySigner = Array.from(primarySignersSet)[0] || null;
 
     if (!force && existing && existing.variants && !existingSignerConflict) {
       for (const abiKey of PROFILE_ORDER) {
@@ -904,8 +1057,8 @@ async function syncSinglePackage({
           if (!isVariantSchemaComplete(v) || !variantCoversAbi(v, abiKey)) continue;
           const ms = Number(v.minSdk || 0);
           if (ms > 0 && ms < FLEET_COMPAT_SDK) {
-            const vSig = (v.signerSha256 || "").toLowerCase();
-            if (!primarySigner || !vSig || vSig === primarySigner) {
+            const vSigners = getVariantSigners(v);
+            if (signersCompatible(vSigners, primarySignersSet)) {
               abiPool[abiKey].push(wrapReusedVariant(v, abiKey));
             }
           }
@@ -914,7 +1067,7 @@ async function syncSinglePackage({
     }
 
     // Resolver variantes de compatibilidad multi-SDK (ej. minSdk=32 en Play SDK34 -> buscar en SDK29/SDK30/SDK28/SDK24).
-    let compatChecked = false;
+    let compatChecked = !allowAurora;
     let compatHadError = false;
     const compatQueueByAbi = { arm64_v8a: [], armeabi_v7a: [] };
     for (const abiKey of PROFILE_ORDER) {
@@ -936,7 +1089,7 @@ async function syncSinglePackage({
       compatQueueByAbi[abiKey] = Array.from(new Set(wantTargets));
     }
 
-    const needsAnyCompat = PROFILE_ORDER.some((abi) => compatQueueByAbi[abi].length > 0);
+    const needsAnyCompat = allowAurora && PROFILE_ORDER.some((abi) => compatQueueByAbi[abi].length > 0);
     if (needsAnyCompat) {
       if (!activeSessions && typeof getSessions === "function") {
         try {
@@ -946,6 +1099,7 @@ async function syncSinglePackage({
         }
       }
       if (activeSessions) {
+        if (typeof onAuroraUsed === "function") onAuroraUsed(packageName);
         for (const abiKey of PROFILE_ORDER) {
           const targets = compatQueueByAbi[abiKey];
           for (const target of targets) {
@@ -964,7 +1118,7 @@ async function syncSinglePackage({
                     existing,
                     abiKey,
                     cDet.versionCode,
-                    primarySigner,
+                    primarySignersSet,
                     target === FLEET_COMPAT_SDK ? FLEET_COMPAT_FALLBACK_SDK : target
                   );
                   if (reusedCompat && Number(reusedCompat.minSdk || 0) <= target) {
@@ -974,8 +1128,8 @@ async function syncSinglePackage({
                   }
                 }
                 const cArtifact = await buildVariantArtifact(client, packageName, cDet, workDir, abiKey, compatProfileKey);
-                const cSig = (cArtifact.signerSha256 || "").toLowerCase();
-                if (primarySigner && cSig && cSig !== primarySigner && cArtifact.source !== "aurora") {
+                const cSigners = getVariantSigners(cArtifact);
+                if (primarySignersSet.size > 0 && cSigners.size > 0 && !signersCompatible(cSigners, primarySignersSet) && cArtifact.source !== "aurora") {
                   await fs.promises.unlink(cArtifact.filePath).catch(() => {});
                   continue;
                 }
@@ -1002,6 +1156,7 @@ async function syncSinglePackage({
     const cleanPool64 = dedupeAbiCandidates(abiPool.arm64_v8a);
     const cleanPool32 = dedupeAbiCandidates(abiPool.armeabi_v7a);
     if (cleanPool64.length === 0 && cleanPool32.length === 0) {
+      const nextFailCount = Number((existing && existing.failCount) || 0) + 1;
       const errMsg =
         errorsBySource.apkpure ||
         errorsBySource.aptoide ||
@@ -1010,7 +1165,7 @@ async function syncSinglePackage({
         errorsBySource.auroraCompat ||
         "No se pudo descargar el APK desde ningún servidor.";
       if (existing && existing.variants && Object.keys(existing.variants).length > 0) {
-        const upd = { lastSyncError: errMsg, lastSyncAttemptAt: now };
+        const upd = { lastSyncError: errMsg, lastSyncAttemptAt: now, failCount: nextFailCount, lastFailedAt: now };
         if (latestKnownVc > 0) {
           upd.latestVersionCode = latestKnownVc;
           if (latestKnownVn) upd.latestVersionName = latestKnownVn;
@@ -1028,6 +1183,8 @@ async function syncSinglePackage({
           status: "play_fallback",
           error: errMsg,
           updatedAt: now,
+          failCount: nextFailCount,
+          lastFailedAt: now,
         });
       } else {
         await pkgRef.set({
@@ -1036,6 +1193,8 @@ async function syncSinglePackage({
           status: "error",
           error: errMsg,
           updatedAt: now,
+          failCount: nextFailCount,
+          lastFailedAt: now,
         });
       }
       return {
@@ -1164,7 +1323,7 @@ const NON_STORE_USER_PREFIXES = [
   "android.",
   "com.android.",
   "com.sec.android.",
-  "com.samsung.android.app.",
+  "com.samsung.android.",
   "com.mediatek.",
   "com.qualcomm.",
   "com.qti.",
@@ -1175,6 +1334,15 @@ const NON_STORE_USER_PREFIXES = [
   "org.lineageos.",
   "com.topjohnwu.magisk",
   "ax.nd.",
+  "com.ejemplo.",
+  "com.kosherbooki.",
+  "com.lockfox.",
+  "com.kosherview",
+  "com.tripleu.",
+  "com.cybercat.",
+  "com.dl.guard.lock",
+  "com.facelock.guard",
+  "com.waze.PLUS",
 ];
 
 function isNonStoreFleetJunk(pkg) {
@@ -1287,14 +1455,24 @@ async function collectCatalogPackages(
   return primarySorted.concat(fleetExtras);
 }
 
+function shouldSkipErrorBackoff(entry, now = Date.now()) {
+  if (!entry || entry.status === "ready") return false;
+  if (entry.variants && Object.values(entry.variants).some(hasValidVariantPayload)) return false;
+  const failCount = Math.max(1, Number(entry.failCount || 1));
+  const lastFailed = Number(entry.lastFailedAt || entry.updatedAt || 0);
+  if (lastFailed <= 0 || now < lastFailed) return false;
+  const waitMs = Math.min(ERROR_BACKOFF_MAX_MS, ERROR_BACKOFF_BASE_MS * Math.pow(2, Math.min(6, failCount - 1)));
+  return now - lastFailed < waitMs;
+}
+
 function packageSyncPriority(pkg, existingMap, index = 0) {
   const entry = existingMap && existingMap[pkgKey(pkg)];
   if (!entry) {
     return { tier: 0, ts: index };
   }
   if (entry.status !== "ready" || !entry.variants || !Object.values(entry.variants).some(hasValidVariantPayload)) {
-    const attemptAt = Number((entry && (entry.lastSyncAttemptAt || entry.updatedAt)) || 0);
-    return { tier: 2, ts: attemptAt };
+    const attemptAt = Number((entry && (entry.lastFailedAt || entry.lastSyncAttemptAt || entry.updatedAt)) || 0);
+    return { tier: 3, ts: attemptAt };
   }
   const vals = Object.values(entry.variants).filter(hasValidVariantPayload);
   const schemaIncomplete = vals.some((v) => typeof v.minSdk !== "number");
@@ -1306,13 +1484,16 @@ function packageSyncPriority(pkg, existingMap, index = 0) {
   if (schemaIncomplete || signerConflict || needsFleetCompat) {
     return { tier: 1, ts: Number(entry.updatedAt || 0) };
   }
-  return { tier: 3, ts: Number(entry.updatedAt || 0) };
+  // Dar prioridad a apps en Aurora para migrarlas a espejos gratuitos cuanto antes
+  if (entry.primarySource === "aurora") {
+    return { tier: 2, ts: Number(entry.updatedAt || 0) };
+  }
+  return { tier: 4, ts: Number(entry.updatedAt || 0) };
 }
 
 /**
- * Ordena paquetes anti-inanición: primero nunca sincronizados (en orden de catálogo/popularidad),
- * luego reparación multi-SDK/firma, luego reintentos de fallos previos, y finalmente los ya sanos
- * del más antiguo al más reciente (`updatedAt`).
+ * Ordena paquetes anti-inanición: primero nunca sincronizados, luego reparación multi-SDK/firma,
+ * luego migración Aurora -> espejos, luego reintentos de fallos previos, y finalmente espejos sanos.
  */
 function orderPackagesForSync(pkgs, existingMap = {}) {
   return (pkgs || [])
@@ -1325,6 +1506,66 @@ function orderPackagesForSync(pkgs, existingMap = {}) {
     .map((x) => x.pkg);
 }
 
+/**
+ * Rellena `signerSha256s` inspeccionando directamente los archivos ya guardados en GCS
+ * (sin llamadas externas ni gasto de cuota de Aurora).
+ */
+async function backfillVariantSigners({ db, bucket, limit = 50, onlyMissing = true } = {}) {
+  const snap = await db.ref("auroraStore/packages").once("value");
+  const all = snap.val() || {};
+  const tmpRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sig-backfill-"));
+  const updated = [];
+  const errors = [];
+  let scanned = 0;
+
+  try {
+    for (const [key, pkgObj] of Object.entries(all)) {
+      if (!pkgObj || !pkgObj.variants || typeof pkgObj.variants !== "object") continue;
+      const pkgUpdates = {};
+      for (const [vKey, v] of Object.entries(pkgObj.variants)) {
+        if (!hasValidVariantPayload(v)) continue;
+        if (onlyMissing && Array.isArray(v.signerSha256s) && v.signerSha256s.length > 0) continue;
+        const sp = storagePathFromVariant(v, key, vKey);
+        if (!sp) continue;
+        const localFile = path.join(tmpRoot, `${key}_${vKey}.${v.bundleFormat === "apk" ? "apk" : "apks"}`);
+        try {
+          await bucket.file(sp).download({ destination: localFile });
+          const inspected = await apkInspect.inspectAndRepackArtifact(
+            localFile,
+            pkgObj.packageName || key.replace(/_/g, "."),
+            tmpRoot
+          );
+          if (inspected.filePath && inspected.filePath !== localFile) {
+            await fs.promises.unlink(inspected.filePath).catch(() => {});
+          }
+          const sigs = Array.isArray(inspected.signerSha256s) && inspected.signerSha256s.length > 0
+            ? inspected.signerSha256s
+            : (inspected.signerSha256 ? [inspected.signerSha256] : []);
+          if (sigs.length > 0) {
+            pkgUpdates[`variants/${vKey}/signerSha256s`] = sigs;
+            if (!v.signerSha256 && inspected.signerSha256) {
+              pkgUpdates[`variants/${vKey}/signerSha256`] = inspected.signerSha256;
+            }
+          }
+        } catch (e) {
+          errors.push({ key, vKey, error: e && e.message ? e.message : String(e) });
+        } finally {
+          await fs.promises.unlink(localFile).catch(() => {});
+        }
+      }
+      if (Object.keys(pkgUpdates).length > 0) {
+        await db.ref(`auroraStore/packages/${key}`).update(pkgUpdates);
+        updated.push(key);
+        scanned++;
+        if (limit > 0 && scanned >= limit) break;
+      }
+    }
+  } finally {
+    await fs.promises.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+  }
+  return { updatedCount: updated.length, updated, errors };
+}
+
 module.exports = {
   STORE_APKS_BUCKET,
   PROFILE_ORDER,
@@ -1334,15 +1575,22 @@ module.exports = {
   SYSTEM_EXCLUDE_PACKAGES,
   FLEET_COMPAT_SDK,
   GCS_OBSOLETE_GRACE_MS,
+  AURORA_RECHECK_INTERVAL_MS,
+  ERROR_BACKOFF_BASE_MS,
+  ERROR_BACKOFF_MAX_MS,
   pkgKey,
   sanitizeSplitEntryName,
   maskEmail,
   maskSecretStatus,
   createSessionsForSecret,
   fileSha256,
+  getVariantSigners,
+  signersCompatible,
   hasSignerMismatch,
+  shouldSkipErrorBackoff,
   syncSinglePackage,
   deletePackageArtifacts,
   collectCatalogPackages,
   orderPackagesForSync,
+  backfillVariantSigners,
 };

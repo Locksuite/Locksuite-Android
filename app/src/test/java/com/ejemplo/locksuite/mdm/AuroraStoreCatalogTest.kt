@@ -226,7 +226,9 @@ class AuroraStoreCatalogTest {
                     "splitCount": 3,
                     "bundleFormat": "apks",
                     "abis": ["arm64-v8a"],
-                    "minSdk": 29
+                    "minSdk": 29,
+                    "signerSha256": "${"c".repeat(64)}",
+                    "signerSha256s": ["${"c".repeat(64)}", "${"d".repeat(64)}"]
                   },
                   "arm64_v8a_sdk32": {
                     "apkUrl": "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_google_android_inputmethod_latin/176072158_arm64_v8a_sdk32.apks",
@@ -265,5 +267,8 @@ class AuroraStoreCatalogTest {
         // API 28 no tiene variante compatible; lowestRequiredSdkForAbis devuelve 29
         assertNull(AuroraStoreCatalog.selectVariant(gboard, listOf("arm64-v8a"), deviceSdk = 28))
         assertEquals(29, AuroraStoreCatalog.lowestRequiredSdkForAbis(gboard, listOf("arm64-v8a")))
+
+        // Rotación v3.1 parseada en signerSha256s
+        assertEquals(setOf("c".repeat(64), "d".repeat(64)), vApi30.allSigners())
     }
 }

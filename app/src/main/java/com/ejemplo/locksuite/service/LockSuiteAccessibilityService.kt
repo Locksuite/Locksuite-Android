@@ -4577,15 +4577,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     /** El texto de un nodo para el registro ("Actualizar", "Update"…), corto. */
-    private fun nodeLabel(node: AccessibilityNodeInfo?): String {
-        val t = try {
-            node?.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
-                ?: node?.contentDescription?.toString()?.trim()
-        } catch (e: Exception) {
-            null
-        }
-        return (t ?: "sin texto").replace('\n', ' ').take(40)
-    }
+    private fun nodeLabel(node: AccessibilityNodeInfo?): String =
+        PlayButtonFinder.describeNode(node)
 
     /**
      * Anota en el registro de la actualización que se volvió a abrir Play Store (B.97),
@@ -4740,7 +4733,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      */
     private fun candidateKey(c: PlayButtonFinder.Candidate): String {
         val id = c.node.viewIdResourceName ?: ""
-        val txt = c.node.text?.toString() ?: c.node.contentDescription?.toString() ?: ""
+        val txt = PlayButtonFinder.describeNode(c.node)
         return "$id|${c.top}|${c.left}|$txt"
     }
 
@@ -5097,7 +5090,10 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     updateSessionAbsenceWhy = null
                 }
 
-                val hasDefiniteUpdate = scan.actions.any { it.score >= PlayButtonFinder.SCORE_WORD }
+                val hasDefiniteUpdate = scan.actions.any { it.score >= PlayButtonFinder.SCORE_WORD - 20 }
+                val hasPositionalAction = scan.actions.any {
+                    it.score < PlayButtonFinder.SCORE_WORD - 20 && candidateKey(it) !in updateSessionTriedKeys
+                }
                 val hasOpenButton = scan.opens.isNotEmpty()
 
                 // ── 3-ter. ¿Google Play está descargando? (corregido el 26/10/2026, B.97) ──
@@ -5223,209 +5219,194 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 }
 
                 val cooledDown = now - updateSessionLastClickAt > CANDIDATE_WAIT_MS
-
-                // ── 4. Diálogo de confirmación ──
-                if (updateSessionCandidatesTried > 0 && scan.dialogs.isNotEmpty() && cooledDown) {
-                    val d = scan.dialogs.first()
-                    UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_CONFIRMING,
-                        "Confirmando descarga...")
-                    if (performClickOnNode(d.node)) {
-                        updateSessionLastClickAt = now
-                        Log.i(TAG, "Clic en diálogo: ${d.reason}")
-                        UpdateFlowManager.step(ctx, UpdateStepLog.ACT, "Confirmé el diálogo de Google Play: «${nodeLabel(d.node)}» (${d.reason}).")
-                    } else {
-                        UpdateFlowManager.step(ctx, UpdateStepLog.WARN, "No pude apretar el botón del diálogo «${nodeLabel(d.node)}».")
-                    }
-                    return
-                }
-
-                // ── 4b. Descartar avisos u hojas emergentes que tapan la ficha ──
-                // (ej. Asistente de IA, Google Play Points, etc. en Play Store v53+)
-                if (scan.actions.isEmpty() && scan.dialogs.isEmpty() && scan.dismissals.isNotEmpty() &&
-                    updateSessionDismissalsCount < MAX_DISMISSALS && cooledDown
-                ) {
-                    val d = scan.dismissals.first()
-                    if (performClickOnNode(d.node)) {
-                        updateSessionDismissalsCount++
-                        updateSessionLastClickAt = now
-                        Log.i(TAG, "Cerrando aviso emergente de Google Play: ${d.reason}")
-                        UpdateFlowManager.step(
-                            ctx, UpdateStepLog.ACT,
-                            "Cerré aviso emergente de Google Play: «${nodeLabel(d.node)}» (${d.reason})."
-                        )
-                        return
-                    } else {
-                        UpdateFlowManager.step(
-                            ctx, UpdateStepLog.WARN,
-                            "No pude cerrar aviso emergente «${nodeLabel(d.node)}»."
-                        )
-                    }
-                }
-
-                // ── 5. Probar el próximo candidato a "Actualizar" ──
-                //
-                // Nunca probar candidatos posicionales (`score < SCORE_WORD`) cuando ya hay
-                // un botón "Abrir" visible en pantalla (`hasOpenButton && !hasDefiniteUpdate`).
-                if (cooledDown && updateSessionCandidatesTried < MAX_CANDIDATES && !(hasOpenButton && !hasDefiniteUpdate)) {
-                    val next = scan.actions.firstOrNull {
-                        PlayButtonFinder.shouldAllowCandidateWhenOpenVisible(it.score, hasOpenButton) &&
-                            candidateKey(it) !in updateSessionTriedKeys
-                    }
-                    if (next != null) {
-                        updateSessionTriedKeys.add(candidateKey(next))
-                        updateSessionCandidatesTried++
-                        UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_LOOKING_BUTTON,
-                            "Iniciando descarga...")
-                        if (performClickOnNode(next.node)) {
-                            updateSessionLastClickAt = now
-                            Log.i(TAG, "Candidato ${updateSessionCandidatesTried}/${MAX_CANDIDATES}: ${next.reason}")
-                            UpdateFlowManager.step(
-                                ctx, UpdateStepLog.ACT,
-                                "Apreté «${nodeLabel(next.node)}» (intento $updateSessionCandidatesTried de $MAX_CANDIDATES: ${next.reason})."
-                            )
-                        } else {
-                            UpdateFlowManager.step(
-                                ctx, UpdateStepLog.WARN,
-                                "No pude apretar «${nodeLabel(next.node)}» (intento $updateSessionCandidatesTried de $MAX_CANDIDATES)."
-                            )
-                        }
-                        return
-                    }
-                }
-
-                // ── 6. La ficha todavía no terminó de dibujarse ──
-                //
-                // ⚠️ ESTA ES LA CORRECCIÓN CENTRAL DEL 3/9/2026.
-                //
-                // Antes, las dos salidas de "ya estaba al día" se disparaban a los 1,5 s y
-                // a los 3,5 s contados desde que aparecía la VENTANA de Play Store. Pero la
-                // ventana existe apenas arranca la Activity, cuando la ficha todavía está
-                // en blanco. En un Snapdragon 215 con 2 GB de RAM, la ficha tarda entre 4 y
-                // 8 s en tener botones: el flujo concluía "no hay ningún botón" sobre una
-                // pantalla vacía y cerraba diciendo "la app ya está actualizada". El equipo
-                // volvía al inicio, sin actualizar y sin ningún error. Es exactamente el
-                // síntoma reportado, y explica por qué en un teléfono rápido funcionaba.
-                //
-                // Ahora no se saca NINGUNA conclusión sobre una pantalla que no terminó de
-                // dibujarse: hacen falta contenido dibujado Y tiempo transcurrido.
                 val renderedFor = if (updateSessionRenderedAt > 0L) now - updateSessionRenderedAt else 0L
                 val waitedForCard = now - updateSessionTreeSeenAt
-                if (!scan.rendered && waitedForCard < UPDATE_CARD_GIVEUP_MS) {
-                    UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_WAITING_STORE,
-                        "Esperando a Google Play...")
-                    return
-                }
+                val sinceLastClick = if (updateSessionLastClickAt > 0L) now - updateSessionLastClickAt else 0L
 
-                // ── 7. Bajar la pantalla: en un equipo chico el botón puede estar abajo ──
-                //
-                // Android no instancia en el árbol de accesibilidad lo que no está
-                // dibujado. En una pantalla de 2,8" la fila [Desinstalar] [Actualizar]
-                // puede quedar debajo del borde visible, y entonces para nosotros no
-                // existe. Un par de desplazamientos cortos la traen. Tope bajo a propósito:
-                // seguir bajando lleva a los carruseles de "apps similares", que es el bug
-                // 4 de B.9 (apretar el "Instalar" de OTRA app).
-                //
-                // Solo mientras NO se haya apretado nada todavía: después de un clic, la
-                // fila de botones se convierte en una fila de progreso y quedaría igual de
-                // "sin candidatos", pero ahí desplazar sería moverle la pantalla a una
-                // descarga que ya arrancó.
-                if (updateSessionCandidatesTried == 0 &&
-                    !hasDefiniteUpdate && !hasOpenButton && scan.rendered &&
-                    updateSessionScrolls < MAX_UPDATE_SCROLLS &&
-                    now - updateSessionLastScrollAt > SCROLL_COOLDOWN_MS
-                ) {
-                    val scrollable = scan.scrollable
-                    if (scrollable != null) {
-                        updateSessionScrolls++
-                        updateSessionLastScrollAt = now
-                        UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_LOOKING_BUTTON,
-                            if (UpdateFlowManager.isInstallMode(ctx)) "Buscando el botón Instalar..." else "Buscando actualización...")
-                        try {
-                            scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                            Log.i(TAG, "Desplazando la ficha ($updateSessionScrolls/$MAX_UPDATE_SCROLLS) para encontrar el botón")
+                val nextStep = PlayButtonFinder.decideNextStep(
+                    hasDefiniteAction = hasDefiniteUpdate,
+                    hasPositionalAction = hasPositionalAction,
+                    hasDialog = scan.dialogs.isNotEmpty(),
+                    hasDismissal = scan.dismissals.isNotEmpty(),
+                    hasOpen = hasOpenButton,
+                    rendered = scan.rendered,
+                    hasScrollable = scan.scrollable != null,
+                    sawProgress = scan.sawProgressBar,
+                    cooledDown = cooledDown,
+                    candidatesTried = updateSessionCandidatesTried,
+                    maxCandidates = MAX_CANDIDATES,
+                    dismissalsCount = updateSessionDismissalsCount,
+                    maxDismissals = MAX_DISMISSALS,
+                    scrolls = updateSessionScrolls,
+                    maxScrolls = MAX_UPDATE_SCROLLS,
+                    relaunches = updateSessionRelaunches,
+                    maxRelaunches = 3,
+                    waitedForCardMs = waitedForCard,
+                    renderedForMs = renderedFor,
+                    sinceLastClickMs = sinceLastClick,
+                    elapsedMs = now - updateSessionStartTime,
+                    cardGiveupMs = UPDATE_CARD_GIVEUP_MS,
+                    cardRenderMs = UPDATE_CARD_RENDER_MS,
+                    upToDateGraceMs = UPDATE_UP_TO_DATE_GRACE_MS,
+                    stallMs = UPDATE_STALL_MS
+                )
+
+                when (nextStep) {
+                    PlayButtonFinder.AutoStep.CLICK_DIALOG -> {
+                        val d = scan.dialogs.first()
+                        UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_CONFIRMING, "Confirmando descarga...")
+                        if (performClickOnNode(d.node)) {
+                            updateSessionLastClickAt = now
+                            Log.i(TAG, "Clic en diálogo: ${d.reason}")
+                            UpdateFlowManager.step(ctx, UpdateStepLog.ACT, "Confirmé el diálogo de Google Play: «${nodeLabel(d.node)}» (${d.reason}).")
+                        } else {
+                            updateSessionLastClickAt = now - CANDIDATE_WAIT_MS + 1_200L
+                            UpdateFlowManager.step(ctx, UpdateStepLog.WARN, "No pude apretar el botón del diálogo «${nodeLabel(d.node)}».")
+                        }
+                        return
+                    }
+                    PlayButtonFinder.AutoStep.DISMISS_OVERLAY -> {
+                        val d = scan.dismissals.first()
+                        updateSessionDismissalsCount++
+                        if (performClickOnNode(d.node)) {
+                            updateSessionLastClickAt = now
+                            Log.i(TAG, "Cerrando aviso emergente de Google Play: ${d.reason}")
                             UpdateFlowManager.step(
                                 ctx, UpdateStepLog.ACT,
-                                "No veo el botón: bajé la ficha para buscarlo ($updateSessionScrolls de $MAX_UPDATE_SCROLLS)."
+                                "Cerré aviso emergente de Google Play: «${nodeLabel(d.node)}» (${d.reason})."
                             )
-                        } catch (e: Exception) {
-                            Log.w(TAG, "No se pudo desplazar la ficha: ${e.message}")
+                            return
+                        } else {
+                            updateSessionLastClickAt = now - CANDIDATE_WAIT_MS + 1_200L
+                            UpdateFlowManager.step(
+                                ctx, UpdateStepLog.WARN,
+                                "No pude cerrar aviso emergente «${nodeLabel(d.node)}»."
+                            )
                         }
-                        return
                     }
-                }
-
-                // ── 8. ¿Ya estaba al día? ──
-                //
-                // Solo se afirma con la ficha DIBUJADA y estable. "Abrir" sin "Actualizar"
-                // en una ficha completa es la señal legítima de que no hay actualización.
-                if (!hasDefiniteUpdate && hasOpenButton &&
-                    updateSessionRenderedAt > 0L && renderedFor > UPDATE_UP_TO_DATE_GRACE_MS
-                ) {
-                    val label = UpdateFlowManager.appLabel(ctx, updatingPkg)
-                    if (UpdateFlowManager.isInstallMode(ctx)) {
-                        // B.101 / B.110 — instalando: si la ficha dice "Abrir", Google Play cree que la app
-                        // YA está instalada. Si el sistema también la ve instalada, el paso 1 ya
-                        // habría cerrado el flujo con éxito; si llegamos acá, el sistema NO la ve
-                        // (por ejemplo, está oculta por una regla del administrador).
-                        // Pero si ya se habían probado candidatos (pudo haberse navegado a otra pantalla
-                        // por error) y aún no se relanzó la tienda, reabrimos la ficha antes de fallar.
-                        if (updateSessionCandidatesTried > 0 && updateSessionRelaunches < 2) {
-                            noteStoreRelaunch("pantalla con 'Abrir' tras intentos de clic en modo instalación")
-                            UpdateFlowManager.openStore(ctx, updatingPkg)
-                            updateSessionTreeSeenAt = now
-                            updateSessionRenderedAt = 0L
+                    PlayButtonFinder.AutoStep.CLICK_DEFINITE_ACTION,
+                    PlayButtonFinder.AutoStep.CLICK_POSITIONAL -> {
+                        val minScore = if (nextStep == PlayButtonFinder.AutoStep.CLICK_DEFINITE_ACTION) {
+                            PlayButtonFinder.SCORE_WORD - 20
+                        } else {
+                            0
+                        }
+                        val next = scan.actions.firstOrNull {
+                            it.score >= minScore &&
+                                PlayButtonFinder.shouldAllowCandidateWhenOpenVisible(it.score, hasOpenButton) &&
+                                candidateKey(it) !in updateSessionTriedKeys
+                        }
+                        if (next != null) {
+                            updateSessionTriedKeys.add(candidateKey(next))
+                            updateSessionCandidatesTried++
+                            UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_LOOKING_BUTTON, "Iniciando descarga...")
+                            if (performClickOnNode(next.node)) {
+                                updateSessionLastClickAt = now
+                                Log.i(TAG, "Candidato ${updateSessionCandidatesTried}/${MAX_CANDIDATES}: ${next.reason}")
+                                UpdateFlowManager.step(
+                                    ctx, UpdateStepLog.ACT,
+                                    "Apreté «${nodeLabel(next.node)}» (intento $updateSessionCandidatesTried de $MAX_CANDIDATES: ${next.reason})."
+                                )
+                            } else {
+                                updateSessionLastClickAt = now - CANDIDATE_WAIT_MS + 1_200L
+                                UpdateFlowManager.step(
+                                    ctx, UpdateStepLog.WARN,
+                                    "No pude apretar «${nodeLabel(next.node)}» (intento $updateSessionCandidatesTried de $MAX_CANDIDATES)."
+                                )
+                            }
                             return
                         }
-                        Log.w(TAG, "Instalando $updatingPkg: Google Play muestra 'Abrir' pero el sistema no ve el paquete")
-                        UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_FINISHING)
-                        UpdateFlowManager.finish(ctx, UpdateFlowManager.RESULT_ERROR,
-                            "Google Play dice que $label ya está instalada, pero el sistema no la encuentra (puede estar oculta por una regla).",
-                            "Ficha con 'Abrir' y paquete no visible para el sistema")
+                    }
+                    PlayButtonFinder.AutoStep.WAIT_RENDER -> {
+                        UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_WAITING_STORE, "Esperando a Google Play...")
                         return
                     }
-                    Log.i(TAG, "App $updatingPkg ya está al día (botón Abrir visible, sin Actualizar)")
-                    UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_FINISHING)
-                    UpdateFlowManager.finish(ctx, UpdateFlowManager.RESULT_UP_TO_DATE,
-                        "$label ya está actualizada.", "Ficha con 'Abrir' y sin 'Actualizar'")
-                    return
-                }
-
-                // ── 9. La ficha se dibujó y no hay NINGÚN botón que reconozcamos ──
-                //
-                // Esto ya NO se informa como "ya está actualizada". Una ficha dibujada sin
-                // ningún botón no es una app al día: es una pantalla que no entendimos. Se
-                // cierra con un error honesto y con las etiquetas de lo que sí se vio, que
-                // es lo que permite agregar el idioma o el caso que falte sin pedir un ADB.
-                // La condición `candidatesTried == 0` es esencial: si ya se apretó algo, la
-                // fila de botones es ahora una fila de progreso y también se ve "sin
-                // candidatos" — cerrar acá abortaría una descarga que arrancó bien. Ese
-                // caso lo cubre el freno por estancamiento del paso 10, que sí espera.
-                if (updateSessionCandidatesTried == 0 && scan.actions.isEmpty() && !hasOpenButton &&
-                    (renderedFor > UPDATE_CARD_RENDER_MS || waitedForCard > UPDATE_CARD_GIVEUP_MS)
-                ) {
-                    Log.w(TAG, "Ficha de $updatingPkg sin botones reconocibles. Labels: ${scan.debugLabels}")
-                    finishUpdateWithBestReason(
-                        ctx, updatingPkg, scan,
-                        UpdateFlowManager.RESULT_NOT_AVAILABLE,
-                        if (UpdateFlowManager.isInstallMode(ctx))
-                            "No se encontró el botón Instalar de ${UpdateFlowManager.appLabel(ctx, updatingPkg)} en Google Play."
-                        else
-                            "No se encontró el botón de actualizar de ${UpdateFlowManager.appLabel(ctx, updatingPkg)} en Google Play.",
-                        "Ficha dibujada (${scan.renderedNodes} nodos con texto) sin candidatos reconocibles"
-                    )
-                    return
-                }
-
-                // ── 10. Freno por estancamiento ──
-                if (now - updateSessionStartTime > UPDATE_STALL_MS) {
-                    Log.w(TAG, "Actualización estancada para $updatingPkg. Labels: ${scan.debugLabels}")
-                    finishUpdateWithBestReason(
-                        ctx, updatingPkg, scan,
-                        UpdateFlowManager.RESULT_ERROR,
-                        "No se pudo ${UpdateFlowManager.verb(ctx)} ${UpdateFlowManager.appLabel(ctx, updatingPkg)}.",
-                        "Estancado ${UPDATE_STALL_MS / 1000}s tras probar $updateSessionCandidatesTried candidatos"
-                    )
-                    return
+                    PlayButtonFinder.AutoStep.SCROLL -> {
+                        if (now - updateSessionLastScrollAt > SCROLL_COOLDOWN_MS) {
+                            val scrollable = scan.scrollable
+                            if (scrollable != null) {
+                                updateSessionScrolls++
+                                updateSessionLastScrollAt = now
+                                UpdateFlowManager.setStage(
+                                    ctx, UpdateFlowManager.STAGE_LOOKING_BUTTON,
+                                    if (UpdateFlowManager.isInstallMode(ctx)) "Buscando el botón Instalar..." else "Buscando actualización..."
+                                )
+                                try {
+                                    scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                                    Log.i(TAG, "Desplazando la ficha ($updateSessionScrolls/$MAX_UPDATE_SCROLLS) para encontrar el botón")
+                                    UpdateFlowManager.step(
+                                        ctx, UpdateStepLog.ACT,
+                                        "No veo el botón: bajé la ficha para buscarlo ($updateSessionScrolls de $MAX_UPDATE_SCROLLS)."
+                                    )
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "No se pudo desplazar la ficha: ${e.message}")
+                                }
+                                return
+                            }
+                        }
+                    }
+                    PlayButtonFinder.AutoStep.UP_TO_DATE -> {
+                        val label = UpdateFlowManager.appLabel(ctx, updatingPkg)
+                        if (UpdateFlowManager.isInstallMode(ctx)) {
+                            if (updateSessionCandidatesTried > 0 && updateSessionRelaunches < 2) {
+                                noteStoreRelaunch("pantalla con 'Abrir' tras intentos de clic en modo instalación")
+                                UpdateFlowManager.openStore(ctx, updatingPkg)
+                                updateSessionTreeSeenAt = now
+                                updateSessionRenderedAt = 0L
+                                return
+                            }
+                            Log.w(TAG, "Instalando $updatingPkg: Google Play muestra 'Abrir' pero el sistema no ve el paquete")
+                            UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_FINISHING)
+                            UpdateFlowManager.finish(
+                                ctx, UpdateFlowManager.RESULT_ERROR,
+                                "Google Play dice que $label ya está instalada, pero el sistema no la encuentra (puede estar oculta por una regla).",
+                                "Ficha con 'Abrir' y paquete no visible para el sistema"
+                            )
+                            return
+                        }
+                        Log.i(TAG, "App $updatingPkg ya está al día (botón Abrir visible, sin Actualizar)")
+                        UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_FINISHING)
+                        UpdateFlowManager.finish(
+                            ctx, UpdateFlowManager.RESULT_UP_TO_DATE,
+                            "$label ya está actualizada.", "Ficha con 'Abrir' y sin 'Actualizar'"
+                        )
+                        return
+                    }
+                    PlayButtonFinder.AutoStep.RELAUNCH_WRONG_SCREEN -> {
+                        noteStoreRelaunch("sin progreso tras probar botones; reabro la ficha")
+                        updateSessionTriedKeys.clear()
+                        updateSessionCandidatesTried = 0
+                        updateSessionScrolls = 0
+                        updateSessionTreeSeenAt = now
+                        updateSessionRenderedAt = 0L
+                        updateSessionLastClickAt = now
+                        UpdateFlowManager.openStore(ctx, updatingPkg)
+                        return
+                    }
+                    PlayButtonFinder.AutoStep.NOT_AVAILABLE -> {
+                        Log.w(TAG, "Ficha de $updatingPkg sin botones reconocibles. Labels: ${scan.debugLabels}")
+                        finishUpdateWithBestReason(
+                            ctx, updatingPkg, scan,
+                            UpdateFlowManager.RESULT_NOT_AVAILABLE,
+                            if (UpdateFlowManager.isInstallMode(ctx))
+                                "No se encontró el botón Instalar de ${UpdateFlowManager.appLabel(ctx, updatingPkg)} en Google Play."
+                            else
+                                "No se encontró el botón de actualizar de ${UpdateFlowManager.appLabel(ctx, updatingPkg)} en Google Play.",
+                            "Ficha dibujada (${scan.renderedNodes} nodos con texto) sin candidatos reconocibles"
+                        )
+                        return
+                    }
+                    PlayButtonFinder.AutoStep.STALLED -> {
+                        Log.w(TAG, "Actualización estancada para $updatingPkg. Labels: ${scan.debugLabels}")
+                        finishUpdateWithBestReason(
+                            ctx, updatingPkg, scan,
+                            UpdateFlowManager.RESULT_ERROR,
+                            "No se pudo ${UpdateFlowManager.verb(ctx)} ${UpdateFlowManager.appLabel(ctx, updatingPkg)}.",
+                            "Estancado ${UPDATE_STALL_MS / 1000}s tras probar $updateSessionCandidatesTried candidatos"
+                        )
+                        return
+                    }
+                    PlayButtonFinder.AutoStep.WAIT -> Unit
                 }
 
                 UpdateFlowManager.setStage(ctx, UpdateFlowManager.STAGE_LOOKING_BUTTON,
@@ -5519,20 +5500,23 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (node == null) return false
         var current: AccessibilityNodeInfo? = null
         try {
-            if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            try { node.refresh() } catch (_: Exception) {}
+            if (node.isClickable && node.isEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
 
             current = node.parent
             var level = 0
             while (current != null && level < CLICK_PARENT_DEPTH) {
-                if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                if (current.isClickable && current.isEnabled && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
                 val next = current.parent
                 current.recycle()
                 current = next
                 level++
             }
 
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            if (node.isEnabled) {
+                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error en performClickOnNode: ${e.message}")
         } finally {

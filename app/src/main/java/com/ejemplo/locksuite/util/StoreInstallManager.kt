@@ -51,6 +51,8 @@ object StoreInstallManager {
     /** Último fallo de descarga/instalación silenciosa para ofrecer respaldo vía Google Play. */
     val lastFailure: StateFlow<InstallFailure?> get() = _lastFailure
 
+    fun isBusy(): Boolean = core.state.value.key != null
+
     fun clearFailure(id: Long) {
         if (_lastFailure.value?.id == id) {
             _lastFailure.value = null
@@ -191,6 +193,14 @@ object StoreInstallManager {
         error != null && (error.contains("requiere Android con API", ignoreCase = true) ||
             error.contains("OLDER_SDK", ignoreCase = true))
 
+    private fun isRecoverableServerVariantError(error: String?): Boolean =
+        error != null && (SelfUpdater.isHttpNotFoundMessage(error) ||
+            SelfUpdater.isChecksumFailureMessage(error) ||
+            isApiRequirementError(error) ||
+            error.contains("NO_MATCHING_ABIS", ignoreCase = true) ||
+            error.contains("sin splits de arquitectura", ignoreCase = true) ||
+            error.contains("incompatible con la arquitectura", ignoreCase = true))
+
     private suspend fun downloadAuroraWithSelfHeal(
         app: Context,
         initialUrl: String,
@@ -216,7 +226,7 @@ object StoreInstallManager {
             reportProgress(app, progress)
         }
         if (err1 == null) return null
-        if (!SelfUpdater.isHttpNotFoundMessage(err1) && !SelfUpdater.isChecksumFailureMessage(err1)) {
+        if (!isRecoverableServerVariantError(err1)) {
             return err1
         }
 

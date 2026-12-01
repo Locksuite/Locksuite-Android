@@ -3284,7 +3284,7 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   2. **`SelfUpdater.kt`:** `openDownloadConnection` amplía `readTimeout` de `20_000` ms a **`60_000` ms** para tolerar micro-pausas sobre datos móviles en bundles grandes (~370–450 MB).
   3. **`StoreInstallManager.kt` y `PackageInstallStatusReceiver.kt`:** agregado registro `DiagLog` (`tag = "store"`) al iniciar, fallar o enviar a `PackageInstaller` una instalación/actualización silenciosa de la tienda (`installStoreApp`, `installAuroraApp`, `installAuroraBatch`) y al recibir el resultado asíncrono del sistema (`STATUS_SUCCESS` o rechazo).
 
-### B.139 — PENDIENTE (no corregido aún): bloqueo en Google Play v53+ con hoja `"cerrar hoja @36px!"` trabado por candidato posicional `sin texto` (`89df415c8949c8fc`, 27/11/2026)
+### B.139 — Bloqueo en Google Play v53+ con hoja `"cerrar hoja @36px!"` trabado por candidato posicional `sin texto` (`89df415c8949c8fc`, 27/11/2026 — arreglo aplicado en `0.7.8` / `171`, pendiente de confirmación en equipo real)
 
 - **Incidente observado en `devices/89df415c8949c8fc/updateFlow` + `updateFlowSteps` (27/11/2026, `16:04:57` – `16:06:13`, `v0.7.2`, Google Play `v53.8.11-29`, instalando `com.didiglobal.passenger`):**
   1. Tocó `«Instalar»` (`intento 2 de 6: texto='instalar'`), apareció la barra de progreso (*«Google Play está preparando la descarga»*) y el espacio libre bajó de `7247 MB` a `6633 MB` (luego recuperado a `7079 MB` a las `18:20:32`).
@@ -3294,6 +3294,8 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   - El `debugLabels` no guarda los textos informativos (`notices`) de la hoja emergente (no sabemos si esa hoja era promocional o un aviso obligatorio de Play Store), y flexibilizar el paso `4b` con palabras amplias de `DISMISS_WORDS` (`"cerrar"`, `"omitir"`) tiene riesgo de regresión funcional en otros modelos/idiomas de Play Store (como ya ocurrió en `B.110`) si cae un botón real solo por posición.
 - **Dirección recomendada para resolverlo después con pruebas en equipo real:**
   - En el paso `4b` de `LockSuiteAccessibilityService.kt`, evaluar si conviene priorizar cierres explícitos de hoja (`"cerrar hoja"` / `"close sheet"`) cuando `!hasDefiniteUpdate && scan.dialogs.isEmpty()` —ignorando únicamente candidatos posicionales `score < SCORE_WORD`—, y evitar quemar múltiples clics `sin texto` cuando `scan.dismissals.isNotEmpty()`, validándolo físicamente en Play Store v53+ (pantalla chica tipo S22 Flip y pantalla normal).
+- **Arreglo aplicado en `0.7.8` (`171`) — ver también B.142 (pendiente de prueba física para tachar):**
+  - Extraída la máquina de decisión pura `PlayButtonFinder.decideNextStep()` + lectura de texto descendiente en contenedores clickeables Compose (`describeNode` / `collectDescendantText`), priorizando descarte de hojas (`DISMISS_OVERLAY`) y desplazamientos en pantallas chicas (`SCROLL`) **antes** de probar candidatos posicionales sin texto (`CLICK_POSITIONAL`).
 
 ### B.140 — Tienda única resiliente multi-API/multi-arquitectura, anti-envenenamiento de espejos, descarga reanudable con `Range`, retención GCS 7 días y sincronización bajo demanda (`0.7.7` / `170`, 30/11/2026) — implementado, compilado, desplegado y verificado en nube (pendiente de confirmación en equipo real)
 
@@ -3325,23 +3327,43 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 - **Verificación en vivo:** `node --check` OK, `check_command_sync.py` / `check_panel_commands.py` OK, y `firebase deploy --only hosting` desplegado; los cuatro endpoints `https://locksuite-nueva.web.app/api/{sendCommand,checkPlayApps,classicStoreApk,auroraStore}` respondieron `HTTP 401` (alcanzando las Cloud Functions reales y rechazando por falta de token).
 - **Pendiente para tachar B.141:** confirmar con Eli Cohen (detrás de Techloq) que valida el PIN y envía comandos en `locksuite-nueva.web.app` sin errores `Failed to fetch` (tras recargar con Ctrl+F5).
 
+### B.142 — Tienda multi-fuente (espejos gratuitos primero, Aurora protegido), rotación de firma APK v3.1 (`signerSha256s`) y automatización Play Store Compose (`0.7.8` / `171`, 1/12/2026) — implementado, probado en PC, Funciones/backfill desplegados, pendiente confirmación en equipo real
+
+- **Causas raíz verificadas en producción (`7073099b55af5fd6` y `89df415c8949c8fc` + inspección RTDB/GCS):**
+  1. **Por qué Waze y Transit salían desde Aurora y 0/136 apps usaban APKPure:** `d.apkpure.com` devolvió `HTTP 403` (Cloudflare) a las IPs de Cloud Functions `us-central1`; `MAX_BOGUS_VERCODE = 900_000_000` en `store_sources.js` rechazaba apps reales con `versionCode >= 900M` (Google Calendar `2018388406`, Mercado Pago `1816181650`, DiDi `1407071204`, RedLink `1010000043`); `isLegacyPrimaryAurora` en `aurora_sync.js` impedía migrar apps de vuelta a espejos con igual `versionCode` y golpeaba Aurora cada 12h; y 24 apps OEM/privadas con error saturaban el presupuesto (`budgetHit: true`). En contraste, `tapi.pureapk.com/v3/get_app_his_version` entrega JSON completo con ABIs (64 y 32 bits), `minSdk`, `file_sha256` y URLs directas `data.winudf.com`.
+  2. **Por qué `89df415c8949c8fc` (Android 11 API 30) mandaba Google Calendar (y otras apps Google) directo a Google Play:** el APK de Calendar en GCS usa **rotación de firma APK v3.1 (`minSdk=33`)**: certificado `v2/v3` `f0fd6c5b...` (el único visible para Android ≤ 12) y certificado rotado `v3.1` `7ce83c1b...` (Android 13+). `apk_inspect_node.js` guardaba únicamente `v31Certs`, produciendo un falso `signatureMismatch` → `RowAction.UPDATE_PLAY` en Android ≤ 12.
+  3. **Por qué falló Play Store fallback en `89df415c8949c8fc`:** `updateFlowSteps` mostró 2 clics `«sin texto» (posicion top=544/186)` seguidos de 4 fallos en 1,2s y `debugLabels` vacío. En Play Store v53+ (Compose), los botones son contenedores clickeables sin texto propio con `Text` hijo no-clickeable; los contenedores vacíos entraban como `SCORE_POSITION`, bloqueando el scroll (`Step 7`) y el descarte de hojas emergentes (`Step 4b` / `B.139`).
+- **Correcciones implementadas:**
+  1. **Backend (`apk_inspect_node.js`, `store_sources.js`, `aurora_sync.js`, `index.js`, `public/tienda_aurora.js`):**
+     - `apk_inspect_node.js`: extracción de **todos** los certificados en v3.1, v3, v2, atributo de linaje `PROOF_OF_ROTATION_ATTR_ID` (`0x3ba06f8c`, separado para no alterar `signerSetDigestHex`) y v1 hacia `signerSha256s` junto a `signerSha256` compatible hacia atrás.
+     - `store_sources.js`: reemplazo de `900_000_000` por `isBogusVersion` (`MAX_VALID_VERCODE = 2_140_000_000`, manteniendo rechazo de `999999999` / `899.999` / x86-only); APKPure primario vía `tapi.pureapk.com` (`selectBestTapiVersion` por ABI y `maxSdk`, con verificación SHA-256 + fallback a `d.apkpure.{com,net}` / `d.cdnpure.com`); F-Droid + IzzyOnDroid (`izzyondroid`); fallback `listAppVersions` en Aptoide.
+     - `aurora_sync.js` + `index.js`: comparación de firmas por intersección de sets (`getVariantSigners`, `signersCompatible`); eliminada la trampa `isLegacyPrimaryAurora` para migrar apps a espejos cuando tengan `vc >= existingVc`; consultas `supportsAbiQuery` por ABI/SDK antes de llamar a Aurora (validando `variantCoversAbi` real); cooldown de 72h (`AURORA_RECHECK_INTERVAL_MS`), tope `MAX_AURORA_PER_SCHEDULED_RUN = 10` por cron, pausa `700 ms` tras llamadas Aurora, filtro `isNonStoreFleetJunk` ampliado (`com.ejemplo.*`, `com.kosherbooki.*`, `com.lockfox.*`, `com.samsung.android.*`, `com.waze.PLUS`, etc.), backoff exponencial (`failCount`/`lastFailedAt`) y `backfillVariantSigners` (también acción admin `backfillSigners` en `auroraStore`).
+  2. **Cliente Android (`FirebaseDeviceSync.kt`, `AuroraStoreCatalog.kt`, `ApkSignatureVerifier.kt`, `UnifiedStoreLogic.kt`, `PlayStoreText.kt`, `PlayStoreActivity.kt`, `StoreInstallManager.kt`, `AuroraStoreManager.kt`):**
+     - Lectura y propagación de `signerSha256s`, `ApkSignatureVerifier.installedSignerSha256s()` (incluyendo `signingCertificateHistory` API 28+) y `signersCompatible()`, autorreparación en errores ABI/SDK, bloqueo seguro de doble descarga (`BUSY_INSTALLING` en ES/EN/HE) y re-consulta a Firebase si la variante local aún no tenía `signerSha256s` antes de enviar a Play.
+  3. **Automatización Play Store (`PlayButtonFinder.kt`, `LockSuiteAccessibilityService.kt`):**
+     - Lectura de texto descendiente en botones Compose (`collectDescendantText`/`describeNode`), enriquecimiento de `debugLabels` (`*` y `[txt]`), filtro de geometría/estado (`isEnabled && isVisibleToUser` y altura de botón real en `SCORE_POSITION`), orden estricto en `PlayButtonFinder.decideNextStep()` (`CLICK_DEFINITE_ACTION` → `CLICK_DIALOG` → `DISMISS_OVERLAY` sin bloquearse por posicionales → `WAIT_RENDER` → `SCROLL` previo a `CLICK_POSITIONAL` → `UP_TO_DATE` → `RELAUNCH_WRONG_SCREEN`), validación `isEnabled` en `performClickOnNode` y espera de 1,2s entre reintentos fallidos.
+- **Qué falta confirmar en equipo real antes de tachar B.142 (y B.139):**
+  1. Actualizar `7073099b55af5fd6` (API 33) y `89df415c8949c8fc` (API 30, 32-bit) a `0.7.8` (`171`), recargar la Tienda (`↻`) y confirmar actualización silenciosa de Google Calendar en `89df415c8949c8fc` sin salto a Play Store.
+  2. Sincronizar Waze y Transit desde `tienda.html` (o tras próxima corrida de `auroraSyncCatalogScheduled`) y verificar en RTDB + logs de Cloud Functions que migran a `apkpure` (`tapi.pureapk.com`) sin HTTP 403 desde `us-central1` ni llamadas innecesarias a Aurora.
+  3. Probar la automatización de Google Play en un equipo real como último recurso (p. ej. una app solo-Play) verificando cierre de hojas emergentes (`B.139`) y scroll en pantalla de 2,8".
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**1/12 — Rewrites `/api/*` en Firebase Hosting para evitar bloqueo de Techloq sobre `*.run.app` (`B.141`).**
+**1/12 — Tienda única multi-fuente (espejos primero, Aurora último), soporte de rotación de firma APK v3.1 y automatización robusta de Google Play (`0.7.8` / `171`, `B.142` + avance `B.139`).**
 
-- **Qué se hizo:**
-  - En `admin-backend/firebase.json` se configuraron `rewrites` de Hosting hacia las 4 Cloud Functions v2 de administración (`us-central1`): `/api/sendCommand` → `sendCommandV8`, `/api/checkPlayApps` → `checkPlayApps`, `/api/classicStoreApk` → `classicStoreApk` y `/api/auroraStore` → `auroraStore`.
-  - En `admin-backend/public/app.js`, `comun.js` y `tienda_aurora.js` se reemplazaron las URLs directas `*.run.app` por rutas relativas `/api/*` (con `limit: 1` por lote en Tienda Aurora y manejo de HTTP 504 ante el tope de 60 s de Hosting), y se actualizaron los cache-busters en `index.html` (`app.js?v=58`), `celular.html` (`comun.js?v=14`) y `tienda.html` (`comun.js?v=14`, `tienda_aurora.js?v=4`), además de `tools/panel_render/fake-function.js`.
-  - Se desplegó Firebase Hosting (`firebase deploy --only hosting`) y se verificó en vivo que los 4 endpoints `/api/*` en `locksuite-nueva.web.app` responden `HTTP 401` desde las Cloud Functions reales.
-- **Verificado tras los cambios:**
-  - `node --check` sobre `app.js`, `comun.js` y `fake-function.js`: OK.
-  - `python tools/check_command_sync.py` y `python tools/check_panel_commands.py`: OK.
-  - Sonda HTTPS POST a `https://locksuite-nueva.web.app/api/{sendCommand,checkPlayApps,classicStoreApk,auroraStore}`: todos `401`.
-  - Pendiente confirmación de Eli Cohen detrás de Techloq (no se tocó código Android ni se recompiló APK).
+- **Diagnóstico confirmado sobre equipos reales (`7073099b55af5fd6` y `89df415c8949c8fc`):**
+  - Transit/Waze salían desde Aurora porque `d.apkpure.com` devolvía HTTP 403 a GCP, `MAX_BOGUS_VERCODE = 900M` rompía apps con `versionCode` alto en espejos, y `isLegacyPrimaryAurora` impedía migrar a espejos con igual versión y forzaba llamadas Aurora cada 12h.
+  - Google Calendar y apps de Google caían directo a Google Play en `89df415c8949c8fc` (Android 11 API 30) porque `apk_inspect_node.js` guardaba únicamente la firma rotada `v3.1` (`minSdk=33`, `7ce83c1b...`), ignorando el certificado `v2/v3` (`f0fd6c5b...`) que ve Android 11.
+  - El respaldo de Google Play falló en Calendar por botones Compose Material 3 sin texto en el contenedor (`«sin texto»`), cuyos nodos posicionales bloqueaban `Step 4b` (`B.139`) y el `scroll` previo (`Step 7`).
+- **Qué se cambió y verificó en esta sesión:**
+  - **Backend (`admin-backend/functions/{apk_inspect_node,store_sources,aurora_sync,index}.js`, `public/tienda_aurora.js`):** extracción completa de firmas v2/v3/v3.1 + linaje en `signerSha256s`; `isBogusVersion` hasta `2_140_000_000`; `tapi.pureapk.com` + `IzzyOnDroid` + Aptoide `listAppVersions` + filtro x86-only; comparación por intersección de firmas; migración automática Aurora→espejos y protección estricta de cuota Aurora (cooldown 72h, tope 10 por cron, backoff exponencial de errores, filtro OEM); backfill GCS de `signerSha256s` sobre el catálogo existente.
+  - **Android (`AuroraStoreCatalog`, `ApkSignatureVerifier`, `UnifiedStoreLogic`, `FirebaseDeviceSync`, `PlayStoreActivity`, `PlayStoreText`, `StoreInstallManager`, `AuroraStoreManager`, `PlayButtonFinder`, `LockSuiteAccessibilityService`):** intersección de `signerSha256s` e `installedSignerSha256s()`, autorreparación en errores ABI/SDK, bloqueo `BUSY_INSTALLING`, lectura descendiente Compose y máquina de decisión `PlayButtonFinder.decideNextStep()`.
+  - **Pruebas verdes tras últimos cambios:** `test_store_sources.js` (14), `test_aurora_gplay.js` (7), `test_functions_index.js` (35), `test_tienda_logic.js` (48), `test_apk_reader.js`, los 7 cheques Python de sincronización (`check_*` / `gen_* --check`), y `.\gradlew.bat :app:testDebugUnitTest --no-daemon` (`BUILD SUCCESSFUL`, incluyendo `PlayButtonFinderTest`).
+  - **Pendiente de confirmación en equipo físico:** validar en `89df415c8949c8fc` y `7073099b55af5fd6` actualizados a `0.7.8` (`171`), confirmar migración de Waze/Transit desde Cloud Functions hacia `tapi.pureapk.com` sin 403 desde `us-central1`, y probar fallback de Play Store en pantalla chica.
 
 
 
