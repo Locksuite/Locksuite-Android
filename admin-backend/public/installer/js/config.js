@@ -16,6 +16,7 @@ export const CONFIG = {
         "../locksuite-latest.apk",
         "../LockSuite_MDM.apk",
         "/locksuite-latest.apk",
+        "https://ota.locksuite.download/locksuite-latest.apk",
         "https://locksuite-nueva.web.app/locksuite-latest.apk"
     ]
 };

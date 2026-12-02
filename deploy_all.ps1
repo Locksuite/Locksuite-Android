@@ -199,6 +199,18 @@ if (Test-Path "tools/sync_ota_r2.py") {
     }
 }
 
+# 6c. Sincronizar panel web completo e instalador en Cloudflare R2 (panel.locksuite.download)
+$panelR2Ok = $false
+if (Test-Path "tools/sync_panel_r2.py") {
+    Write-Host "Sincronizando panel web e instalador en Cloudflare R2 (panel.locksuite.download)..." -ForegroundColor Yellow
+    try {
+        Invoke-NativeChecked "sync_panel_r2.py" { python tools/sync_panel_r2.py --prune --verify-https }
+        $panelR2Ok = $true
+    } catch {
+        Write-Warning "Fallo la sincronizacion de panel.locksuite.download (R2): $_. Firebase sigue publicado."
+    }
+}
+
 # 7. Commit, tag y push doble (GitHub + GitLab)
 $releaseTag = "v$VersionName"
 $githubOk = $false
@@ -253,6 +265,7 @@ Write-Host "================ RESUMEN DEL DESPLIEGUE ($VersionName / $newCode) ==
 Write-Host ("  Firebase Hosting/DB : OK") -ForegroundColor Green
 Write-Host ("  Firebase Functions  : " + $(if ($functionsOk) { "OK" } else { "CON ADVERTENCIA (ver arriba)" })) -ForegroundColor $(if ($functionsOk) { "Green" } else { "Yellow" })
 Write-Host ("  Cloudflare OTA R2   : " + $(if ($otaR2Ok) { "OK (ota.locksuite.download)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($otaR2Ok) { "Green" } else { "Yellow" })
+Write-Host ("  Cloudflare Panel R2 : " + $(if ($panelR2Ok) { "OK (panel.locksuite.download)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($panelR2Ok) { "Green" } else { "Yellow" })
 Write-Host ("  GitHub (origin)     : " + $(if ($githubOk) { "OK (main + $releaseTag)" } else { "FALLA" })) -ForegroundColor $(if ($githubOk) { "Green" } else { "Red" })
 Write-Host ("  GitLab (gitlab)     : " + $(if ($gitlabOk) { "OK (main + $releaseTag)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($gitlabOk) { "Green" } else { "Yellow" })
 Write-Host ("  Respaldo R2 + Local : " + $(if ($backupOk) { "OK" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($backupOk) { "Green" } else { "Yellow" })

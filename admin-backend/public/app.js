@@ -4290,7 +4290,7 @@ async function syncStoreAllowedPackage(pkg, permitir) {
 // `signatureChecksum` (ver ApkSignatureVerifier.checksumDeFirmaParaQr). El primer
 // equipo se da de alta por ADB como siempre, y desde ahí el panel ya tiene el dato.
 
-const QR_APK_URL = "https://locksuite-nueva.web.app/locksuite-latest.apk";
+const QR_APK_URL = ((typeof location !== "undefined" && /^https:\/\/(panel\.locksuite\.download|locksuite-nueva\.(web\.app|firebaseapp\.com))$/.test(location.origin)) ? location.origin : "https://locksuite-nueva.web.app") + "/locksuite-latest.apk";
 const QR_COMPONENTE = "com.ejemplo.locksuite/com.ejemplo.locksuite.receiver.DeviceAdminReceiver";
 // ⚠️ Tiene que coincidir EXACTA con DeviceAdminReceiver.EXTRA_NIVEL_PERFIL. Una clave
 // desalineada no da error: el equipo se enrola y queda sin configurar (bug de B.28).

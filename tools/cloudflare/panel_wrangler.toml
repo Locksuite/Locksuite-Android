@@ -1,0 +1,11 @@
+name = "locksuite-panel"
+main = "panel_worker.js"
+compatibility_date = "2025-11-01"
+
+routes = [
+  { pattern = "panel.locksuite.download", custom_domain = true }
+]
+
+[[r2_buckets]]
+binding = "PANEL_BUCKET"
+bucket_name = "locksuite-panel"
