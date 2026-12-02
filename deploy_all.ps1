@@ -1,5 +1,7 @@
 ﻿param(
-    [string]$VersionName
+    [string]$VersionName,
+    [switch]$SkipTests,
+    [switch]$SkipBackup
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,6 +11,24 @@ $projectRoot = Get-Location
 $gradleFile = Join-Path $projectRoot "app/build.gradle.kts"
 $versionJsonFile = Join-Path $projectRoot "admin-backend/public/version.json"
 $serviceAccountKey = Join-Path $projectRoot "admin-backend\locksuite-nueva-firebase-adminsdk-fbsvc-dac7996bff.json"
+
+function Invoke-NativeChecked {
+    param(
+        [string]$Description,
+        [scriptblock]$Command
+    )
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Command
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($code -ne 0) {
+        throw "Fallo '$Description' (codigo de salida: $code)."
+    }
+}
 
 Write-Host "=== Iniciando automatizacion de despliegue para Lock Suite ===" -ForegroundColor Cyan
 
@@ -43,17 +63,51 @@ if ([string]::IsNullOrEmpty($VersionName)) {
 Write-Host "Version actual: $currentName (Codigo: $currentCode)"
 Write-Host "Nueva version a aplicar: $VersionName (Codigo: $newCode)" -ForegroundColor Green
 
-# 2. Actualizar build.gradle.kts
+# 1b. Verificaciones previas ANTES de tocar versionCode en build.gradle.kts
+if (-not $SkipTests) {
+    Write-Host "Ejecutando chequeos de sincronia, JS y pruebas unitarias..." -ForegroundColor Yellow
+    $pyChecks = @(
+        @("tools/check_command_sync.py"),
+        @("tools/check_panel_commands.py"),
+        @("tools/check_profile_sync.py"),
+        @("tools/check_whitelist_sync.py"),
+        @("tools/check_store_sync.py"),
+        @("tools/check_diag_sync.py"),
+        @("tools/gen_policies_js.py", "--check"),
+        @("tools/gen_catalog_js.py", "--check"),
+        @("tools/gen_default_whitelist_js.py", "--check")
+    )
+    foreach ($argsList in $pyChecks) {
+        $scriptPath = $argsList[0]
+        if (Test-Path $scriptPath) {
+            Invoke-NativeChecked "Python check $($argsList -join ' ')" { python @argsList }
+        }
+    }
+
+    $jsChecks = @(
+        "admin-backend/functions/index.js",
+        "admin-backend/public/app.js",
+        "admin-backend/public/celular.js",
+        "admin-backend/public/comun.js"
+    )
+    foreach ($jsFile in $jsChecks) {
+        if (Test-Path $jsFile) {
+            Invoke-NativeChecked "node --check $jsFile" { node --check $jsFile }
+        }
+    }
+
+    Invoke-NativeChecked "Gradle :app:testDebugUnitTest" { cmd.exe /c .\gradlew.bat :app:testDebugUnitTest --no-daemon }
+    Write-Host "Pruebas unitarias y chequeos de sincronia OK." -ForegroundColor Green
+}
+
+# 2. Actualizar build.gradle.kts (recien despues de pasar las pruebas)
 $gradleContent = $gradleContent -replace 'versionCode\s*=\s*\d+', "versionCode = $newCode"
 $gradleContent = $gradleContent -replace 'versionName\s*=\s*"[^"]+"', "versionName = `"$VersionName`""
-Set-Content $gradleFile $gradleContent
+[System.IO.File]::WriteAllText($gradleFile, $gradleContent, [System.Text.UTF8Encoding]::new($false))
 
 # 3. Compilar APK limpiando cache previamente (antes de actualizar version.json para calcular sha256)
 Write-Host "Compilando release APK (clean + assembleRelease)..." -ForegroundColor Yellow
-cmd.exe /c .\gradlew.bat clean assembleRelease --no-daemon
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Fallo la compilacion Gradle (clean assembleRelease)."
-}
+Invoke-NativeChecked "Gradle clean assembleRelease" { cmd.exe /c .\gradlew.bat clean assembleRelease --no-daemon }
 
 # 4. Copiar APKs y calcular SHA-256 oficial para verificacion OTA
 $apkSource = Join-Path $projectRoot "app/build/outputs/apk/release/app-release.apk"
@@ -74,7 +128,7 @@ if (Test-Path $apkSource) {
     Write-Error "No se encontro el APK compilado en $apkSource"
 }
 
-# 5. Actualizar version.json con version y sha256 verificable
+# 5. Actualizar version.json con version y sha256 verificable (UTF-8 sin BOM)
 if (Test-Path $versionJsonFile) {
     $timestamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     $jsonContent = Get-Content $versionJsonFile -Raw | ConvertFrom-Json
@@ -86,7 +140,8 @@ if (Test-Path $versionJsonFile) {
     } else {
         $jsonContent | Add-Member -NotePropertyName "sha256" -NotePropertyValue $apkSha256
     }
-    $jsonContent | ConvertTo-Json -Depth 10 | Set-Content $versionJsonFile
+    $jsonText = $jsonContent | ConvertTo-Json -Depth 10
+    [System.IO.File]::WriteAllText($versionJsonFile, $jsonText, [System.Text.UTF8Encoding]::new($false))
     Write-Host "version.json actualizado con sha256." -ForegroundColor Green
 } else {
     Write-Warning "No se encontro version.json para actualizar."
@@ -100,33 +155,83 @@ if (-not (Test-Path $serviceAccountKey)) {
 
 $env:GOOGLE_APPLICATION_CREDENTIALS = $serviceAccountKey
 $env:FUNCTIONS_DISCOVERY_TIMEOUT = "120"
+$functionsOk = $false
 Push-Location (Join-Path $projectRoot "admin-backend")
 try {
     # IMPORTANTE: Desplegar Hosting y Database primero. Si las Funciones fallan
     # (ej: error 409 por bloqueo de cola en Google Cloud), Hosting (version.json y APK)
-    # DEBE quedar publicado de todas formas para no trabar la auto-actualización OTA de los celulares.
+    # DEBE quedar publicado de todas formas para no trabar la auto-actualizacion OTA de los celulares.
     Write-Host "Desplegando Hosting y Database..." -ForegroundColor Yellow
-    cmd.exe /c firebase deploy --only hosting,database
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Fallo el despliegue de Hosting y Database."
-    }
+    Invoke-NativeChecked "firebase deploy --only hosting,database" { cmd.exe /c firebase deploy --only hosting,database }
     Write-Host "Hosting y Database desplegados con exito." -ForegroundColor Green
 
     # Luego desplegar funciones de forma independiente
     try {
         Write-Host "Desplegando Cloud Functions..." -ForegroundColor Yellow
-        cmd.exe /c firebase deploy --only functions
+        Invoke-NativeChecked "firebase deploy --only functions" { cmd.exe /c firebase deploy --only functions }
+        $functionsOk = $true
         Write-Host "Cloud Functions desplegadas con exito." -ForegroundColor Green
     } catch {
-        Write-Warning "Fallo el despliegue de Cloud Functions. Las funciones de Firebase no se actualizaron, pero los archivos de Hosting (versiones de la app) ya estan live en la web."
+        Write-Warning "Fallo el despliegue de Cloud Functions: $_. Hosting y Database ya estan live."
     }
 } finally {
     Pop-Location
 }
 
-# 7. Subir a GitHub
-Write-Host "Subiendo cambios a GitHub..." -ForegroundColor Yellow
-git add .
-git commit -m "Actualizacion automatica a version $VersionName (Codigo $newCode)"
-git push -u origin main
-Write-Host "Despliegue y actualizacion completados con exito a GitHub y Firebase!" -ForegroundColor Green
+# 7. Commit, tag y push doble (GitHub + GitLab)
+$releaseTag = "v$VersionName"
+$githubOk = $false
+$gitlabOk = $false
+
+Write-Host "Confirmando cambios en Git ($releaseTag)..." -ForegroundColor Yellow
+Invoke-NativeChecked "git add ." { git add . }
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+git diff --cached --quiet
+$hasStaged = ($LASTEXITCODE -ne 0)
+$ErrorActionPreference = $prevEap
+
+if ($hasStaged) {
+    Invoke-NativeChecked "git commit" { git commit -m "Actualizacion automatica a version $VersionName (Codigo $newCode)" }
+}
+Invoke-NativeChecked "git tag" { git tag -f $releaseTag }
+
+Write-Host "Subiendo cambios a GitHub (origin)..." -ForegroundColor Yellow
+Invoke-NativeChecked "git push origin main" { git push -u origin main }
+Invoke-NativeChecked "git push origin tag $releaseTag" { git push -f origin $releaseTag }
+$githubOk = $true
+
+if (git remote | Select-String -Quiet "^gitlab$") {
+    Write-Host "Subiendo espejo a GitLab (gitlab)..." -ForegroundColor Yellow
+    try {
+        Invoke-NativeChecked "git push gitlab main" { git push -u gitlab main }
+        Invoke-NativeChecked "git push gitlab tag $releaseTag" { git push -f gitlab $releaseTag }
+        $gitlabOk = $true
+        Write-Host "Espejo en GitLab actualizado con exito." -ForegroundColor Green
+    } catch {
+        Write-Warning "No se pudo subir a GitLab: $_. GitHub y Firebase si quedaron actualizados."
+    }
+}
+
+# 8. Respaldo automatico (RTDB cifrada + codigo fuente + secretos cifrados + assets -> local y Cloudflare R2)
+$backupOk = $false
+if (-not $SkipBackup -and (Test-Path "tools/backup_locksuite.py")) {
+    Write-Host "Ejecutando respaldo automatico (local + Cloudflare R2)..." -ForegroundColor Yellow
+    try {
+        Invoke-NativeChecked "backup_locksuite.py" { python tools/backup_locksuite.py }
+        $backupOk = $true
+    } catch {
+        Write-Warning "Fallo el respaldo automatico: $_"
+    }
+} elseif ($SkipBackup) {
+    Write-Warning "Respaldo omitido por parametro -SkipBackup."
+}
+
+Write-Host ""
+Write-Host "================ RESUMEN DEL DESPLIEGUE ($VersionName / $newCode) ================" -ForegroundColor Cyan
+Write-Host ("  Firebase Hosting/DB : OK") -ForegroundColor Green
+Write-Host ("  Firebase Functions  : " + $(if ($functionsOk) { "OK" } else { "CON ADVERTENCIA (ver arriba)" })) -ForegroundColor $(if ($functionsOk) { "Green" } else { "Yellow" })
+Write-Host ("  GitHub (origin)     : " + $(if ($githubOk) { "OK (main + $releaseTag)" } else { "FALLA" })) -ForegroundColor $(if ($githubOk) { "Green" } else { "Red" })
+Write-Host ("  GitLab (gitlab)     : " + $(if ($gitlabOk) { "OK (main + $releaseTag)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($gitlabOk) { "Green" } else { "Yellow" })
+Write-Host ("  Respaldo R2 + Local : " + $(if ($backupOk) { "OK" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($backupOk) { "Green" } else { "Yellow" })
+Write-Host "========================================================================" -ForegroundColor Cyan

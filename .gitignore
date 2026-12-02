@@ -56,3 +56,11 @@ admin-backend/public/FoxSearch.apk
 release-apk/com.lockfox.messages*.apk
 release-apk/com.locksuite.maps*.apk
 
+# Configuracion local de backups R2 y archivos cifrados
+.r2_backup_config.json
+*.enc
+__pycache__/
+*.pyc
+
+
+
