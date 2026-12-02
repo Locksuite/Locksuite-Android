@@ -1,8 +1,8 @@
 {
-    "versionCode":  172,
-    "versionName":  "0.7.9",
+    "versionCode":  173,
+    "versionName":  "0.7.10",
     "url":  "https://locksuite-nueva.web.app/locksuite-latest.apk",
-    "updatedAt":  "2026-12-02T05:07:54Z",
+    "updatedAt":  "2026-12-02T14:08:46Z",
     "installerBat":  "https://locksuite-nueva.web.app/instalar_locksuite.bat",
-    "sha256":  "039b2af57f3b9d87a5213395f6dcb32567dffc8b6bba9f06677fd2193c28805e"
+    "sha256":  "c22d834a0224bf7db9cae3b8c6825cbff5c209398ad18985dcf0ff617dddf941"
 }
