@@ -1697,6 +1697,7 @@ object FirebaseDeviceSync {
     const val STORE_BG_SYNC_INTERVAL_MS = 6L * 60L * 60L * 1000L
     const val KEY_STORE_LAST_BG_SYNC_AT = "store_last_bg_sync_at"
     private const val URL_AURORA_STORE = "https://aurorastore-5i52mt6h3q-uc.a.run.app"
+    private const val URL_AURORA_STORE_HOSTING = "https://locksuite-nueva.web.app/api/auroraStore"
     @Volatile private var storeStalePullInFlight = false
 
     fun isStoreBgSyncDue(lastSyncAtMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
@@ -1773,18 +1774,7 @@ object FirebaseDeviceSync {
         val error: String?
     )
 
-    /**
-     * Pide a la Cloud Function (`auroraStore` -> `deviceSyncPackage`) que sincronice o genere
-     * variantes compatibles bajo demanda para este dispositivo (ABI + `deviceSdk`).
-     */
-    fun requestServerSyncPackage(
-        context: Context,
-        packageName: String,
-        deviceAbis: List<String>,
-        deviceSdk: Int,
-        failedUrl: String? = null
-    ): ServerSyncResponse {
-        val ctx = context.applicationContext
+    private fun getBlockingIdToken(): String? {
         var token: String? = null
         val authLatch = java.util.concurrent.CountDownLatch(1)
         withAuth {
@@ -1803,25 +1793,21 @@ object FirebaseDeviceSync {
             }
         }
         authLatch.await(12L, java.util.concurrent.TimeUnit.SECONDS)
-        val idToken = token
-        if (idToken.isNullOrBlank()) {
-            return ServerSyncResponse(null, "Sin sesión Firebase del dispositivo para sincronizar.")
-        }
+        return token?.takeIf { it.isNotBlank() }
+    }
 
+    private fun postAuroraStoreSingleUrl(
+        endpointUrl: String,
+        idToken: String,
+        reqJson: org.json.JSONObject,
+        readTimeoutMs: Int
+    ): Pair<Int, org.json.JSONObject> {
         var conn: java.net.HttpURLConnection? = null
         return try {
-            val reqJson = org.json.JSONObject().apply {
-                put("action", "deviceSyncPackage")
-                put("deviceId", deviceId(ctx))
-                put("packageName", packageName)
-                put("deviceSdk", deviceSdk)
-                put("abis", org.json.JSONArray(deviceAbis))
-                if (!failedUrl.isNullOrBlank()) put("failedUrl", failedUrl)
-            }
-            conn = (java.net.URL(URL_AURORA_STORE).openConnection() as java.net.HttpURLConnection).apply {
+            conn = (java.net.URL(endpointUrl).openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15_000
-                readTimeout = 180_000
+                readTimeout = readTimeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Authorization", "Bearer $idToken")
@@ -1832,7 +1818,62 @@ object FirebaseDeviceSync {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
             val bodyText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            val resp = if (bodyText.isNotBlank()) org.json.JSONObject(bodyText) else org.json.JSONObject()
+            val trimmed = bodyText.trim()
+            if (trimmed.isEmpty()) {
+                code to org.json.JSONObject()
+            } else {
+                if (!trimmed.startsWith("{")) {
+                    throw java.io.IOException("Respuesta no JSON desde $endpointUrl (HTTP $code)")
+                }
+                code to org.json.JSONObject(trimmed)
+            }
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Envía POST JSON a `auroraStore` probando primero Cloud Run directo (180 s) y cayendo a
+     * Hosting `/api/auroraStore` (65 s) si un filtro de red (ej. Techloq) bloquea `*.run.app`.
+     */
+    private fun postAuroraStoreJson(
+        idToken: String,
+        reqJson: org.json.JSONObject,
+        directReadTimeoutMs: Int = 180_000
+    ): Pair<Int, org.json.JSONObject> {
+        return try {
+            postAuroraStoreSingleUrl(URL_AURORA_STORE, idToken, reqJson, directReadTimeoutMs)
+        } catch (e: Exception) {
+            android.util.Log.w("FirebaseDeviceSync", "auroraStore directo falló (${e.message}); reintentando vía Hosting")
+            postAuroraStoreSingleUrl(URL_AURORA_STORE_HOSTING, idToken, reqJson, minOf(directReadTimeoutMs, 65_000))
+        }
+    }
+
+    /**
+     * Pide a la Cloud Function (`auroraStore` -> `deviceSyncPackage`) que sincronice o genere
+     * variantes compatibles bajo demanda para este dispositivo (ABI + `deviceSdk`).
+     */
+    fun requestServerSyncPackage(
+        context: Context,
+        packageName: String,
+        deviceAbis: List<String>,
+        deviceSdk: Int,
+        failedUrl: String? = null
+    ): ServerSyncResponse {
+        val ctx = context.applicationContext
+        val idToken = getBlockingIdToken()
+            ?: return ServerSyncResponse(null, "Sin sesión Firebase del dispositivo para sincronizar.")
+
+        return try {
+            val reqJson = org.json.JSONObject().apply {
+                put("action", "deviceSyncPackage")
+                put("deviceId", deviceId(ctx))
+                put("packageName", packageName)
+                put("deviceSdk", deviceSdk)
+                put("abis", org.json.JSONArray(deviceAbis))
+                if (!failedUrl.isNullOrBlank()) put("failedUrl", failedUrl)
+            }
+            val (code, resp) = postAuroraStoreJson(idToken, reqJson, directReadTimeoutMs = 180_000)
             val pkgJson = resp.optJSONObject("packageData")
             val parsed = if (pkgJson != null) {
                 com.ejemplo.locksuite.mdm.AuroraStoreManager.upsertSinglePackage(ctx, pkgJson)
@@ -1849,8 +1890,49 @@ object FirebaseDeviceSync {
         } catch (e: Exception) {
             android.util.Log.w("FirebaseDeviceSync", "requestServerSyncPackage($packageName): ${e.message}")
             ServerSyncResponse(null, e.message ?: "Error de red sincronizando con el servidor.")
-        } finally {
-            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Pide al servidor (`deviceSyncMissing`, solo espejos gratuitos) que resuelva bajo demanda
+     * paquetes instalados del usuario que aún no tienen variante en `auroraStore/packages`.
+     * @return cantidad de paquetes actualizados en caché local.
+     */
+    fun requestServerSyncMissing(
+        context: Context,
+        packages: List<String>,
+        deviceAbis: List<String>,
+        deviceSdk: Int
+    ): Int {
+        if (packages.isEmpty()) return 0
+        val ctx = context.applicationContext
+        val idToken = getBlockingIdToken() ?: return 0
+        return try {
+            val reqJson = org.json.JSONObject().apply {
+                put("action", "deviceSyncMissing")
+                put("deviceId", deviceId(ctx))
+                put("packages", org.json.JSONArray(packages))
+                put("deviceSdk", deviceSdk)
+                put("abis", org.json.JSONArray(deviceAbis))
+            }
+            val (code, resp) = postAuroraStoreJson(idToken, reqJson, directReadTimeoutMs = 55_000)
+            if (code !in 200..299 || !resp.optBoolean("success", false)) {
+                return 0
+            }
+            val syncedObj = resp.optJSONObject("synced") ?: return 0
+            var updated = 0
+            val keys = syncedObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val pkgJson = syncedObj.optJSONObject(k) ?: continue
+                if (com.ejemplo.locksuite.mdm.AuroraStoreManager.upsertSinglePackage(ctx, pkgJson) != null) {
+                    updated++
+                }
+            }
+            updated
+        } catch (e: Exception) {
+            android.util.Log.w("FirebaseDeviceSync", "requestServerSyncMissing: ${e.message}")
+            0
         }
     }
 

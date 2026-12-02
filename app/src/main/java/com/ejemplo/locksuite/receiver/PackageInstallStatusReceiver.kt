@@ -81,6 +81,11 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             }
 
+            try {
+                com.ejemplo.locksuite.util.SelfUpdater.onPackageInstallStatus(packageName, status, message)
+            } catch (_: Exception) {
+            }
+
             if (status == PackageInstaller.STATUS_SUCCESS) {
                 Log.i("PackageInstallStatus", "Instalación exitosa de $packageName")
                 com.ejemplo.locksuite.diag.DiagLog.i(

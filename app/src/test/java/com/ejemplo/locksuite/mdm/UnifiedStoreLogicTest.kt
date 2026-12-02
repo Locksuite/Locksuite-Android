@@ -317,4 +317,78 @@ class UnifiedStoreLogicTest {
         )
         assertEquals(29, api28Rows.single().requiredMinSdk)
     }
+
+    @Test
+    fun buildRows_supportsQueuedOrderInstallingPhaseAndTotalBytes() {
+        val catalog = listOf(
+            PlayStoreCatalog.StoreApp("com.waze", "Waze", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED)
+        )
+        val installed = listOf(
+            inst("com.whatsapp", "WhatsApp", vc = 100L),
+            inst("com.app.b", "App B", vc = 10L),
+            inst("com.app.c", "App C", vc = 10L)
+        )
+        val server = mapOf(
+            "com.waze" to serverPkg("com.waze", 500L),
+            "com.whatsapp" to serverPkg("com.whatsapp", 300L),
+            "com.app.b" to serverPkg("com.app.b", 20L),
+            "com.app.c" to serverPkg("com.app.c", 20L)
+        )
+
+        val rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = catalog,
+            installedApps = installed,
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            activeSilentPkg = "com.whatsapp",
+            activeSilentProgress = 65,
+            activeSilentInstalling = true,
+            queuedPackages = listOf("com.waze", "com.app.b")
+        ).associateBy { it.packageName }
+
+        assertEquals(RowAction.INSTALLING, rows["com.whatsapp"]!!.action)
+        assertTrue(rows["com.whatsapp"]!!.installingPhase)
+        assertEquals(RowAction.QUEUED, rows["com.waze"]!!.action)
+        assertEquals(1, rows["com.waze"]!!.queuePosition)
+        assertEquals(RowAction.QUEUED, rows["com.app.b"]!!.action)
+        assertEquals(2, rows["com.app.b"]!!.queuePosition)
+        assertEquals(RowAction.UPDATE_SILENT, rows["com.app.c"]!!.action)
+        assertEquals(12_000_000L, UnifiedStoreLogic.totalSilentUpdateBytes(rows.values.toList()))
+    }
+
+    @Test
+    fun missingServerPackages_filtersReadyErrorsStubsAndRespectsMaxCount() {
+        val installed = listOf(
+            inst("com.ready.app", "Ready", vc = 10L),
+            inst("com.error.app", "ErrorApp", vc = 10L),
+            inst("com.miss.one", "Miss 1", vc = 10L),
+            inst("com.miss.two", "Miss 2", vc = 10L),
+            inst("com.miss.three", "Miss 3", vc = 10L)
+        )
+        val server = mapOf(
+            "com.ready.app" to serverPkg("com.ready.app", 10L),
+            "com.error.app" to serverPkg("com.error.app", 10L, withVariant = false)
+        )
+        val rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = emptyList(),
+            installedApps = installed,
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            deviceSdk = 30
+        )
+
+        val missing = UnifiedStoreLogic.missingServerPackages(
+            rows = rows,
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            deviceSdk = 30,
+            maxCount = 2
+        )
+        assertEquals(2, missing.size)
+        assertFalse("com.ready.app" in missing)
+        assertFalse("com.error.app" in missing)
+        assertTrue(missing.all { it.startsWith("com.miss.") })
+    }
 }

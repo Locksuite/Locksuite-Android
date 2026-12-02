@@ -1442,6 +1442,160 @@ exports.auroraStore = onRequest(
         return;
       }
 
+      if (action === "deviceSyncMissing") {
+        const { deviceId, dev } = await verifyDeviceSyncCaller(req, db, body);
+        const rawPkgs = Array.isArray(body.packages) ? body.packages : [];
+        const uniquePkgs = [];
+        const seenReq = new Set();
+        for (const raw of rawPkgs) {
+          if (typeof raw !== "string") continue;
+          const p = raw.trim();
+          if (!p || p.length > 200 || !CLASSIC_PKG_RE.test(p) || seenReq.has(p)) continue;
+          seenReq.add(p);
+          uniquePkgs.push(p);
+          if (uniquePkgs.length >= 30) break;
+        }
+
+        if (uniquePkgs.length === 0) {
+          res.json({ success: true, synced: {}, checked: 0, remaining: 0 });
+          return;
+        }
+
+        const deviceSdkRaw = Number(body.deviceSdk || 0);
+        const deviceSdk = Number.isFinite(deviceSdkRaw) && deviceSdkRaw >= 21 && deviceSdkRaw <= 40
+          ? Math.floor(deviceSdkRaw)
+          : 0;
+        const deviceAbis = Array.isArray(body.abis)
+          ? body.abis.filter((x) => typeof x === "string" && x.length <= 24).slice(0, 6)
+          : [];
+
+        const [globalAppsSnap, globalWlSnap, auroraPkgsSnap] = await Promise.all([
+          db.ref("globalSettings/playStore/apps").once("value"),
+          db.ref("globalSettings/whitelist/customApps").once("value"),
+          db.ref("auroraStore/packages").once("value"),
+        ]);
+        const globalApps = globalAppsSnap.val() || {};
+        const globalWl = globalWlSnap.val() || {};
+        const auroraPkgs = auroraPkgsSnap.val() || {};
+
+        const now = Date.now();
+        const toSync = [];
+
+        for (const pkg of uniquePkgs) {
+          if (
+            CLASSIC_NEVER_OFFERED.has(pkg) ||
+            auroraSync.ANDROID_AUTO_STUB_PACKAGES.has(pkg) ||
+            auroraSync.SYSTEM_EXCLUDE_PACKAGES.has(pkg) ||
+            pkg.startsWith("com.google.android.trichromelibrary") ||
+            auroraSync.isNonStoreFleetJunk(pkg)
+          ) {
+            continue;
+          }
+
+          const key = auroraSync.pkgKey(pkg);
+          const gApp = globalApps[key];
+          const gWl = globalWl[key];
+          const devExtra = dev.playStoreExtras && dev.playStoreExtras[key];
+          const devApp = dev.apps && dev.apps[key];
+          const devWl = dev.whitelist && dev.whitelist[key];
+
+          const gAppStatus = String((gApp && gApp.status) || "").trim().toLowerCase();
+          const extraStatus = String((devExtra && devExtra.status) || "").trim().toLowerCase();
+          const isBlocked =
+            gAppStatus === "blocked" ||
+            extraStatus === "blocked" ||
+            (gWl && gWl.state === "block") ||
+            (devWl && devWl.state === "block") ||
+            (devApp && (devApp.isHidden || devApp.isSuspended || devApp.isCritical));
+          if (isBlocked) continue;
+
+          const eligible =
+            (devApp && devApp.appType === "Usuario") ||
+            auroraSync.UPDATABLE_SYSTEM_ALLOWLIST.has(pkg) ||
+            pkg === auroraSync.ANDROID_AUTO_PKG ||
+            (gApp && gAppStatus !== "blocked") ||
+            (devExtra && extraStatus !== "blocked");
+          if (!eligible) continue;
+
+          const existing = auroraPkgs[key] || null;
+          if (existing) {
+            if (existing.status === "ready" && existing.primarySource === "custom") continue;
+            if (
+              (existing.status === "error" || existing.status === "play_fallback") &&
+              now - Number(existing.updatedAt || 0) < 6 * 3600_000
+            ) {
+              continue;
+            }
+            const hasMatch =
+              existing.status === "ready" &&
+              existing.variants &&
+              !auroraSync.hasSignerMismatch(existing.variants) &&
+              Object.values(existing.variants).some((v) =>
+                variantMatchesDeviceRequest(v, deviceAbis, deviceSdk)
+              );
+            if (hasMatch) continue;
+          }
+
+          toSync.push(pkg);
+        }
+
+        if (toSync.length === 0) {
+          res.json({ success: true, synced: {}, checked: 0, remaining: 0 });
+          return;
+        }
+
+        const rateRef = db.ref(`auroraStore/deviceMissingSyncLimits/${deviceId}`);
+        const rateSnap = await rateRef.once("value");
+        const rawStamps = rateSnap.val();
+        const stampsList = Array.isArray(rawStamps)
+          ? rawStamps
+          : (rawStamps && typeof rawStamps === "object" ? Object.values(rawStamps) : []);
+        const recentStamps = stampsList
+          .map(Number)
+          .filter((t) => Number.isFinite(t) && now - t < 3600_000);
+        if (recentStamps.length >= 6) {
+          res.status(429).json({ error: "Límite horario de búsqueda automática alcanzado. Probá más tarde." });
+          return;
+        }
+        recentStamps.push(now);
+        await rateRef.set(recentStamps);
+
+        const MAX_PER_CALL = 4;
+        const BUDGET_MS = 40_000;
+        const startedAt = Date.now();
+        const synced = {};
+        let processed = 0;
+
+        for (const pkg of toSync) {
+          if (processed >= MAX_PER_CALL || Date.now() - startedAt >= BUDGET_MS) break;
+          processed++;
+          const key = auroraSync.pkgKey(pkg);
+          try {
+            await auroraSync.syncSinglePackage({
+              packageName: pkg,
+              targetSdk: deviceSdk,
+              db,
+              bucket,
+              allowAurora: false,
+            });
+            const savedSnap = await db.ref(`auroraStore/packages/${key}`).once("value");
+            if (savedSnap.exists()) {
+              synced[key] = savedSnap.val();
+            }
+          } catch (_) {
+            // Seguir con el siguiente paquete aunque uno falle.
+          }
+        }
+
+        res.json({
+          success: true,
+          synced,
+          checked: processed,
+          remaining: Math.max(0, toSync.length - processed),
+        });
+        return;
+      }
+
       await verifyAdminToken(req);
 
       if (action === "getStatus") {

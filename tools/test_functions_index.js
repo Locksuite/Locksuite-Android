@@ -40,6 +40,7 @@ function resetWorld() {
 const TOKENS = {
   "tok-admin": () => ({ uid: "adm1", email: "dueno@example.com" }),
   "tok-admin2": () => ({ uid: "adm2", email: "otro@example.com" }),
+  "tok-dev": () => ({ uid: "dev-uid" }),
   "tok-intruso": () => ({ uid: "intruso" }),
   "tok-revocado": () => { throw Object.assign(new Error("The Firebase ID token has been revoked."), { code: "auth/id-token-revoked" }); },
   "tok-vencido": () => { throw Object.assign(new Error("Firebase ID token has expired. Get a fresh ID token"), { code: "auth/id-token-expired" }); },
@@ -686,6 +687,118 @@ test("INSTALL_APP exige PIN, valida paquete/fuente SHA-256, respeta super-admin 
   assert.strictEqual(Number(msg.data.expiresAt) - Number(msg.data.timestamp), 24 * 60 * 60 * 1000);
   const logEntries = Object.values(state.db.commandLog[DEV] || {});
   assert.ok(logEntries.some((x) => x.command === "INSTALL_APP" && x.sentBy === "adm1"));
+});
+
+test("deviceSyncMissing autentica equipo, filtra bloqueadas/junk/listas, usa solo espejos (tope 4) y aplica rate limit", async () => {
+  seedWorld();
+  state.db.devices[DEV].ownerUid = "dev-uid";
+  state.db.devices[DEV].apps = {
+    com_app_one: { packageName: "com.app.one", appType: "Usuario" },
+    com_app_two: { packageName: "com.app.two", appType: "Usuario" },
+    com_app_three: { packageName: "com.app.three", appType: "Usuario" },
+    com_app_four: { packageName: "com.app.four", appType: "Usuario" },
+    com_app_five: { packageName: "com.app.five", appType: "Usuario" },
+    com_blocked_user: { packageName: "com.blocked.user", appType: "Usuario", isHidden: true },
+    com_ejemplo_custom: { packageName: "com.ejemplo.custom", appType: "Usuario" },
+    com_already_ready: { packageName: "com.already.ready", appType: "Usuario" },
+  };
+  state.db.auroraStore = {
+    packages: {
+      com_already_ready: {
+        packageName: "com.already.ready",
+        status: "ready",
+        updatedAt: state.now,
+        variants: {
+          arm64_v8a: {
+            apkUrl: "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_already_ready/1.apk",
+            sha256: "b".repeat(64),
+            versionCode: 10,
+            minSdk: 24,
+            abis: ["arm64-v8a"],
+          },
+        },
+      },
+    },
+  };
+
+  // Sin token o intruso -> 401 / 403
+  assert.strictEqual((await call(fn.auroraStore, { body: { action: "deviceSyncMissing", deviceId: DEV, packages: ["com.app.one"] } })).statusCode, 401);
+  assert.strictEqual((await call(fn.auroraStore, {
+    headers: { authorization: "Bearer tok-intruso" },
+    body: { action: "deviceSyncMissing", deviceId: DEV, packages: ["com.app.one"] },
+  })).statusCode, 403);
+
+  const auroraSync = require(path.join(FN_DIR, "aurora_sync.js"));
+  const origSyncSingle = auroraSync.syncSinglePackage;
+  const syncCalls = [];
+  auroraSync.syncSinglePackage = async (opts) => {
+    syncCalls.push({ packageName: opts.packageName, allowAurora: opts.allowAurora, targetSdk: opts.targetSdk });
+    const k = auroraSync.pkgKey(opts.packageName);
+    setAt(state.db, `auroraStore/packages/${k}`, {
+      packageName: opts.packageName,
+      status: "ready",
+      versionCode: 99,
+      updatedAt: state.now,
+      variants: {
+        arm64_v8a: {
+          apkUrl: `https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/${k}/99.apk`,
+          sha256: "c".repeat(64),
+          versionCode: 99,
+          minSdk: 24,
+          abis: ["arm64-v8a"],
+        },
+      },
+    });
+    return { ok: true };
+  };
+
+  try {
+    const r = await call(fn.auroraStore, {
+      headers: { authorization: "Bearer tok-dev" },
+      body: {
+        action: "deviceSyncMissing",
+        deviceId: DEV,
+        deviceSdk: 30,
+        abis: ["arm64-v8a"],
+        packages: [
+          "com.android.vending",
+          "com.blocked.user",
+          "com.ejemplo.custom",
+          "com.already.ready",
+          "com.app.one",
+          "com.app.two",
+          "com.app.three",
+          "com.app.four",
+          "com.app.five",
+        ],
+      },
+    });
+    assert.strictEqual(r.statusCode, 200, JSON.stringify(r.body));
+    assert.strictEqual(r.body.success, true);
+    assert.strictEqual(r.body.checked, 4);
+    assert.strictEqual(r.body.remaining, 1);
+    assert.deepStrictEqual(syncCalls.map((c) => c.packageName), ["com.app.one", "com.app.two", "com.app.three", "com.app.four"]);
+    assert.ok(syncCalls.every((c) => c.allowAurora === false && c.targetSdk === 30));
+    assert.strictEqual(Object.keys(r.body.synced).length, 4);
+
+    // Las siguientes 5 llamadas agotan el límite de 6/hora; la 7ª da 429.
+    for (let i = 0; i < 5; i++) {
+      const okNext = await call(fn.auroraStore, {
+        headers: { authorization: "Bearer tok-dev" },
+        body: { action: "deviceSyncMissing", deviceId: DEV, deviceSdk: 30, abis: ["arm64-v8a"], packages: ["com.app.five"] },
+      });
+      assert.strictEqual(okNext.statusCode, 200);
+      // Resetear app.five como faltante para seguir probando rate limit
+      setAt(state.db, "auroraStore/packages/com_app_five", null);
+    }
+    const limited = await call(fn.auroraStore, {
+      headers: { authorization: "Bearer tok-dev" },
+      body: { action: "deviceSyncMissing", deviceId: DEV, deviceSdk: 30, abis: ["arm64-v8a"], packages: ["com.app.five"] },
+    });
+    assert.strictEqual(limited.statusCode, 429);
+  } finally {
+    auroraSync.syncSinglePackage = origSyncSingle;
+  }
 });
 
 (async () => {

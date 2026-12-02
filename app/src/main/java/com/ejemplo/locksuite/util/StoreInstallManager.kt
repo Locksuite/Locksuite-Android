@@ -9,9 +9,8 @@ import com.google.firebase.database.FirebaseDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
@@ -51,7 +50,34 @@ object StoreInstallManager {
     /** Último fallo de descarga/instalación silenciosa para ofrecer respaldo vía Google Play. */
     val lastFailure: StateFlow<InstallFailure?> get() = _lastFailure
 
-    fun isBusy(): Boolean = core.state.value.key != null
+    fun isBusy(): Boolean = core.isBusy()
+
+    fun cancelPackage(packageName: String): Boolean {
+        if (packageName == SELF_KEY || packageName.isBlank()) return false
+        val st = core.state.value
+        if (st.key == packageName && st.phase == StoreInstallCore.Phase.INSTALLING) {
+            return false
+        }
+        return core.cancel(packageName)
+    }
+
+    fun cancelCurrent(): Boolean {
+        val st = core.state.value
+        if (st.key == SELF_KEY || st.phase == StoreInstallCore.Phase.INSTALLING) return false
+        return core.cancelCurrent()
+    }
+
+    fun cancelAll(): Int {
+        val st = core.state.value
+        if (st.key == SELF_KEY || st.phase == StoreInstallCore.Phase.INSTALLING) {
+            var count = 0
+            for (k in st.queuedKeys) {
+                if (core.cancel(k)) count++
+            }
+            return count
+        }
+        return core.cancelAll()
+    }
 
     fun clearFailure(id: Long) {
         if (_lastFailure.value?.id == id) {
@@ -98,17 +124,31 @@ object StoreInstallManager {
         packageName: String,
         label: String,
         sha256: String?,
+        isCancelled: () -> Boolean,
+        onPhase: (StoreInstallCore.Phase) -> Unit,
         report: (Int) -> Unit
     ): String? {
-        val err1 = SelfUpdater.downloadAndInstallApk(app, apkUrl, packageName, label, sha256) { progress ->
+        val err1 = SelfUpdater.downloadAndInstallApk(
+            context = app,
+            apkUrl = apkUrl,
+            packageName = packageName,
+            label = label,
+            sha256 = sha256,
+            isCancelled = isCancelled,
+            awaitSystemInstall = true,
+            onPhaseChange = { phase ->
+                if (phase == "installing") onPhase(StoreInstallCore.Phase.INSTALLING)
+            }
+        ) { progress ->
             report(progress)
             reportProgress(app, progress)
         }
-        if (err1 == null || !SelfUpdater.isHttpNotFoundMessage(err1)) {
+        if (err1 == null || isCancelled() || !SelfUpdater.isHttpNotFoundMessage(err1)) {
             return err1
         }
         DiagLog.i("store", "Tienda clásica HTTP 404 para $packageName; intentando respaldo verificado Aurora")
         val ensured = com.ejemplo.locksuite.mdm.AuroraStoreManager.ensureCompatibleVariantFromServer(app, packageName, apkUrl)
+        if (isCancelled()) return "Actualización cancelada"
         if (ensured is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.Ready) {
             val v = ensured.variant
             if (v.apkUrl.startsWith(com.ejemplo.locksuite.mdm.AuroraStoreCatalog.ALLOWED_APK_PREFIX) &&
@@ -116,7 +156,18 @@ object StoreInstallManager {
                 v.apkUrl != apkUrl
             ) {
                 report(0)
-                return SelfUpdater.downloadAndInstallApk(app, v.apkUrl, packageName, label, v.sha256) { progress ->
+                return SelfUpdater.downloadAndInstallApk(
+                    context = app,
+                    apkUrl = v.apkUrl,
+                    packageName = packageName,
+                    label = label,
+                    sha256 = v.sha256,
+                    isCancelled = isCancelled,
+                    awaitSystemInstall = true,
+                    onPhaseChange = { phase ->
+                        if (phase == "installing") onPhase(StoreInstallCore.Phase.INSTALLING)
+                    }
+                ) { progress ->
                     report(progress)
                     reportProgress(app, progress)
                 }
@@ -125,7 +176,7 @@ object StoreInstallManager {
         return err1
     }
 
-    /** Instala una app de la tienda clásica. false si ya hay una instalación en curso. */
+    /** Instala o encola una app de la tienda clásica. false si se rechazó o duplicó. */
     fun installStoreApp(
         context: Context,
         apkUrl: String,
@@ -136,29 +187,36 @@ object StoreInstallManager {
         blockInternet: Boolean
     ): Boolean {
         val app = context.applicationContext ?: context
-        DiagLog.i("store", "Iniciando descarga clásica ($packageName)")
-        return core.start(
+        DiagLog.i("store", "Solicitando descarga clásica ($packageName)")
+        val res = core.enqueue(
             key = packageName,
-            work = { report ->
-                downloadClassicWithFallback(app, apkUrl, packageName, label, sha256, report)
+            work = { report, reportPhase, isCancelled ->
+                downloadClassicWithFallback(app, apkUrl, packageName, label, sha256, isCancelled, reportPhase, report)
             },
-            onFinished = { err ->
+            onCancel = { SelfUpdater.abortActiveDownload(packageName) },
+            onFinished = { err, cancelled ->
                 clearProgress(app)
-                logStoreResult("clásica", packageName, err)
-                if (err != null) {
-                    toast(app, err)
+                if (cancelled) {
+                    DiagLog.i("store", "Descarga clásica cancelada ($packageName)")
+                    toast(app, "Descarga cancelada")
                 } else {
-                    try {
-                        com.ejemplo.locksuite.mdm.ClassicStorePolicyManager.applyOnInstall(
-                            app, packageName, blockWebView, blockInternet
-                        )
-                    } catch (t: Throwable) {
-                        Safe.report("StoreInstallManager.applyOnInstall", t)
+                    logStoreResult("clásica", packageName, err)
+                    if (err != null) {
+                        toast(app, err)
+                    } else {
+                        try {
+                            com.ejemplo.locksuite.mdm.ClassicStorePolicyManager.applyOnInstall(
+                                app, packageName, blockWebView, blockInternet
+                            )
+                        } catch (t: Throwable) {
+                            Safe.report("StoreInstallManager.applyOnInstall", t)
+                        }
+                        toast(app, "$label instalada con éxito")
                     }
-                    toast(app, "Instalación de $label en curso…")
                 }
             }
         )
+        return res == StoreInstallCore.EnqueueResult.STARTED || res == StoreInstallCore.EnqueueResult.QUEUED
     }
 
     data class AuroraBatchItem(
@@ -209,6 +267,8 @@ object StoreInstallManager {
         initialSha256: String,
         isUpdate: Boolean,
         quiet: Boolean = false,
+        isCancelled: () -> Boolean,
+        onPhase: (StoreInstallCore.Phase) -> Unit,
         report: (Int) -> Unit
     ): String? {
         val err1 = SelfUpdater.downloadAndInstallApk(
@@ -218,14 +278,19 @@ object StoreInstallManager {
             label = label,
             sha256 = initialSha256,
             quiet = quiet,
+            isCancelled = isCancelled,
             preInstallCheck = { file ->
                 if (isUpdate) verifyAuroraUpdateSignature(app, file, packageName) else null
+            },
+            awaitSystemInstall = true,
+            onPhaseChange = { phase ->
+                if (phase == "installing") onPhase(StoreInstallCore.Phase.INSTALLING)
             }
         ) { progress ->
             report(progress)
             reportProgress(app, progress)
         }
-        if (err1 == null) return null
+        if (err1 == null || isCancelled()) return err1
         if (!isRecoverableServerVariantError(err1)) {
             return err1
         }
@@ -233,6 +298,7 @@ object StoreInstallManager {
         DiagLog.i("store", "Autorreparando URL de $packageName tras fallo: $err1")
         return when (val ensured = com.ejemplo.locksuite.mdm.AuroraStoreManager.ensureCompatibleVariantFromServer(app, packageName, initialUrl)) {
             is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.Ready -> {
+                if (isCancelled()) return "Actualización cancelada"
                 val fresh = ensured.variant
                 if (fresh.apkUrl == initialUrl && fresh.sha256.equals(initialSha256, ignoreCase = true)) {
                     err1
@@ -245,8 +311,13 @@ object StoreInstallManager {
                         label = label,
                         sha256 = fresh.sha256,
                         quiet = quiet,
+                        isCancelled = isCancelled,
                         preInstallCheck = { file ->
                             if (isUpdate) verifyAuroraUpdateSignature(app, file, packageName) else null
+                        },
+                        awaitSystemInstall = true,
+                        onPhaseChange = { phase ->
+                            if (phase == "installing") onPhase(StoreInstallCore.Phase.INSTALLING)
                         }
                     ) { progress ->
                         report(progress)
@@ -262,8 +333,68 @@ object StoreInstallManager {
     }
 
     /**
+     * Encola o inicia la instalación/actualización silenciosa de una app (con SHA-256 obligatorio).
+     */
+    fun enqueueAuroraApp(
+        context: Context,
+        apkUrl: String,
+        packageName: String,
+        label: String,
+        sha256: String,
+        isUpdate: Boolean
+    ): StoreInstallCore.EnqueueResult {
+        val app = context.applicationContext ?: context
+        val modeLabel = if (isUpdate) "actualización" else "instalación"
+        DiagLog.i("store", "Encolando $modeLabel silenciosa ($packageName)")
+        return core.enqueue(
+            key = packageName,
+            work = { report, reportPhase, isCancelled ->
+                downloadAuroraWithSelfHeal(
+                    app = app,
+                    initialUrl = apkUrl,
+                    packageName = packageName,
+                    label = label,
+                    initialSha256 = sha256,
+                    isUpdate = isUpdate,
+                    quiet = false,
+                    isCancelled = isCancelled,
+                    onPhase = reportPhase,
+                    report = report
+                )
+            },
+            onCancel = { SelfUpdater.abortActiveDownload(packageName) },
+            onFinished = { err, cancelled ->
+                clearProgress(app)
+                if (cancelled) {
+                    com.ejemplo.locksuite.mdm.AuroraStoreManager.clearPendingClaim(app, packageName)
+                    DiagLog.i("store", "Cancelada ($packageName)")
+                    toast(app, "Descarga cancelada")
+                } else {
+                    logStoreResult("silenciosa", packageName, err)
+                    if (err != null) {
+                        com.ejemplo.locksuite.mdm.AuroraStoreManager.clearPendingClaim(app, packageName)
+                        _lastFailure.value = InstallFailure(
+                            id = failureSeq.incrementAndGet(),
+                            packageName = packageName,
+                            label = label,
+                            isUpdate = isUpdate,
+                            error = err,
+                            allowPlayFallback = !com.ejemplo.locksuite.mdm.UpdateRoutePlanner.isNoSpaceMessage(err) &&
+                                !isApiRequirementError(err)
+                        )
+                        toast(app, err)
+                    } else {
+                        val msg = if (isUpdate) "$label actualizada con éxito" else "$label instalada con éxito"
+                        toast(app, msg)
+                    }
+                }
+            }
+        )
+    }
+
+    /**
      * Instala o actualiza en silencio una app de Tienda Aurora (con SHA-256 obligatorio).
-     * @return false si ya hay una instalación en curso.
+     * @return true si arrancó o quedó en cola; false si ya estaba en cola o la cola está llena.
      */
     fun installAuroraApp(
         context: Context,
@@ -273,92 +404,33 @@ object StoreInstallManager {
         sha256: String,
         isUpdate: Boolean
     ): Boolean {
-        val app = context.applicationContext ?: context
-        val modeLabel = if (isUpdate) "actualización" else "instalación"
-        DiagLog.i("store", "Iniciando $modeLabel silenciosa ($packageName)")
-        return core.start(
-            key = packageName,
-            work = { report ->
-                downloadAuroraWithSelfHeal(
-                    app = app,
-                    initialUrl = apkUrl,
-                    packageName = packageName,
-                    label = label,
-                    initialSha256 = sha256,
-                    isUpdate = isUpdate,
-                    quiet = false,
-                    report = report
-                )
-            },
-            onFinished = { err ->
-                clearProgress(app)
-                logStoreResult("silenciosa", packageName, err)
-                if (err != null) {
-                    com.ejemplo.locksuite.mdm.AuroraStoreManager.clearPendingClaim(app, packageName)
-                    _lastFailure.value = InstallFailure(
-                        id = failureSeq.incrementAndGet(),
-                        packageName = packageName,
-                        label = label,
-                        isUpdate = isUpdate,
-                        error = err,
-                        allowPlayFallback = !com.ejemplo.locksuite.mdm.UpdateRoutePlanner.isNoSpaceMessage(err) &&
-                            !isApiRequirementError(err)
-                    )
-                    toast(app, err)
-                } else {
-                    val verb = if (isUpdate) "Actualización de $label" else "Instalación de $label"
-                    toast(app, "$verb en curso…")
-                }
-            }
-        )
+        val res = enqueueAuroraApp(context, apkUrl, packageName, label, sha256, isUpdate)
+        return res == StoreInstallCore.EnqueueResult.STARTED || res == StoreInstallCore.EnqueueResult.QUEUED
     }
 
     /**
-     * Encola actualizaciones secuenciales de Tienda Aurora en segundo plano.
+     * Encola actualizaciones secuenciales de Tienda Aurora en la cola FIFO del proceso.
      */
     fun installAuroraBatch(context: Context, items: List<AuroraBatchItem>): Boolean {
-        if (items.isEmpty() || core.isBusy()) return false
+        if (items.isEmpty()) return false
         val app = context.applicationContext ?: context
-        if (items.size == 1) {
-            val one = items[0]
-            return installAuroraApp(app, one.apkUrl, one.packageName, one.label, one.sha256, one.isUpdate)
-        }
-        DiagLog.i("store", "Iniciando lote silencioso (${items.size} apps)")
-        scope.launch {
-            for (item in items) {
-                var guard = 0
-                while (core.isBusy() && guard < 180) {
-                    kotlinx.coroutines.delay(500L)
-                    guard++
-                }
-                if (core.isBusy()) break
-                val latch = java.util.concurrent.CountDownLatch(1)
-                DiagLog.i("store", "Lote silencioso: iniciando ${item.packageName}")
-                val started = core.start(
-                    key = item.packageName,
-                    work = { report ->
-                        downloadAuroraWithSelfHeal(
-                            app = app,
-                            initialUrl = item.apkUrl,
-                            packageName = item.packageName,
-                            label = item.label,
-                            initialSha256 = item.sha256,
-                            isUpdate = item.isUpdate,
-                            quiet = false,
-                            report = report
-                        )
-                    },
-                    onFinished = { err ->
-                        clearProgress(app)
-                        logStoreResult("lote silencioso", item.packageName, err)
-                        if (err != null) toast(app, "${item.label}: $err")
-                        latch.countDown()
-                    }
-                )
-                if (started) latch.await()
+        var enqueued = 0
+        for (item in items) {
+            val res = enqueueAuroraApp(
+                context = app,
+                apkUrl = item.apkUrl,
+                packageName = item.packageName,
+                label = item.label,
+                sha256 = item.sha256,
+                isUpdate = item.isUpdate
+            )
+            if (res == StoreInstallCore.EnqueueResult.STARTED || res == StoreInstallCore.EnqueueResult.QUEUED) {
+                enqueued++
+            } else if (res == StoreInstallCore.EnqueueResult.REJECTED) {
+                break
             }
         }
-        return true
+        return enqueued > 0
     }
 
     /**

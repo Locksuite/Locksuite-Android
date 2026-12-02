@@ -3,6 +3,10 @@ package com.ejemplo.locksuite.ui.playstore
 import com.ejemplo.locksuite.mdm.AppRequestManager
 import com.ejemplo.locksuite.mdm.AppRequestManager.Solicitud
 import com.ejemplo.locksuite.mdm.PlayStoreCatalog
+import com.ejemplo.locksuite.mdm.UnifiedStoreLogic
+import com.ejemplo.locksuite.mdm.UnifiedStoreLogic.Delivery
+import com.ejemplo.locksuite.mdm.UnifiedStoreLogic.RowAction
+import com.ejemplo.locksuite.mdm.UnifiedStoreLogic.StoreRowModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -266,5 +270,50 @@ class PlayStoreUiLogicTest {
         assertTrue(PlayStoreRows.isRequested(todas, "b.b"))
         assertFalse(PlayStoreRows.isRequested(todas, "c.c"))
         assertFalse(PlayStoreRows.isRequested(todas, "z.z"))
+    }
+
+    @Test
+    fun versionAndDownloadSizeFormatting_handlesUpdatesHotfixesProgressAndQueue() {
+        assertEquals("v1.2 → v1.3", PlayStoreRows.formatVersionTransition("1.2", 12L, "1.3", 13L))
+        assertEquals("v1.3 (#100 → #105)", PlayStoreRows.formatVersionTransition("1.3", 100L, "1.3", 105L))
+        assertEquals("v2.0", PlayStoreRows.formatVersionTransition("", -1L, "2.0", 20L))
+
+        val tenMb = 10L * 1024L * 1024L
+        assertEquals("5.0 / 10.0 MB", PlayStoreRows.formatDownloadProgressBytes(tenMb, 50))
+        assertEquals("10.0 MB", PlayStoreRows.formatDownloadProgressBytes(tenMb, null))
+
+        val updateRow = StoreRowModel(
+            packageName = "com.waze",
+            label = "Waze",
+            installed = true,
+            installedVersionCode = 100L,
+            installedVersionName = "4.9",
+            availableVersionCode = 120L,
+            availableVersionName = "5.0",
+            sizeBytes = tenMb,
+            source = "apkpure",
+            delivery = Delivery.SERVER_SILENT,
+            action = RowAction.UPDATE_SILENT,
+            access = PlayStoreCatalog.ACCESS_NO_WEB,
+            catalogStatus = PlayStoreCatalog.STATUS_ENABLED,
+            iconUrl = null,
+            variant = null,
+            pausedByStore = false,
+            progressPct = null,
+            signatureMismatch = false
+        )
+        assertEquals("v4.9 → v5.0 · 10.0 MB · APKPure · Sin web", PlayStoreRows.formatRowSubtitle(updateRow, "es"))
+
+        val downloadingRow = updateRow.copy(action = RowAction.INSTALLING, progressPct = 50, installingPhase = false)
+        assertEquals("v4.9 → v5.0 · 5.0 / 10.0 MB · Descargando 50% · Sin web", PlayStoreRows.formatRowSubtitle(downloadingRow, "es"))
+
+        val installingRow = updateRow.copy(action = RowAction.INSTALLING, progressPct = 100, installingPhase = true)
+        assertEquals("v4.9 → v5.0 · 10.0 MB · Instalando en el equipo… · Sin web", PlayStoreRows.formatRowSubtitle(installingRow, "es"))
+
+        val queuedRow = updateRow.copy(action = RowAction.QUEUED, queuePosition = 2)
+        assertEquals("v4.9 → v5.0 · 10.0 MB · En cola #2 · Sin web", PlayStoreRows.formatRowSubtitle(queuedRow, "es"))
+
+        val upToDateRow = updateRow.copy(action = RowAction.OPEN_UP_TO_DATE, access = PlayStoreCatalog.ACCESS_FULL)
+        assertEquals("v4.9 · Sin actualizaciones", PlayStoreRows.formatRowSubtitle(upToDateRow, "es"))
     }
 }

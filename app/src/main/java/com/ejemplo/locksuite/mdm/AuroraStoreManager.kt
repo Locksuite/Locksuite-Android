@@ -7,6 +7,7 @@ import android.util.Log
 import com.ejemplo.locksuite.mdm.AuroraStoreCatalog.AuroraPackage
 import com.ejemplo.locksuite.mdm.AuroraStoreCatalog.AuroraVariant
 import com.ejemplo.locksuite.util.PrefsHelper
+import com.ejemplo.locksuite.util.StoreInstallCore
 import com.ejemplo.locksuite.util.StoreInstallManager
 
 /**
@@ -192,22 +193,20 @@ object AuroraStoreManager {
         prefs(context).getStringSet("play_store_paused", emptySet()) ?: emptySet()
 
     /**
-     * Inicia instalación o actualización silenciosa para [packageName] después de re-verificar
+     * Inicia o encola instalación o actualización silenciosa para [packageName] después de re-verificar
      * que la tienda está abierta, la app está ofrecida en el perfil actual y existe un
      * artefacto compatible en GCS con SHA-256 válido.
-     *
-     * @return `null` si comenzó la descarga/instalación en segundo plano; mensaje de error si no.
      */
-    fun startInstallOrUpdate(context: Context, packageName: String): String? {
+    fun enqueueInstallOrUpdate(context: Context, packageName: String): Pair<StoreInstallCore.EnqueueResult, String?> {
         val ctx = context.applicationContext
         if (!PlayStoreManager.isOpen(ctx)) {
-            return "La tienda está cerrada en este equipo."
+            return StoreInstallCore.EnqueueResult.REJECTED to "La tienda está cerrada en este equipo."
         }
         val offeredApp = PlayStoreManager.offered(ctx).firstOrNull { it.packageName == packageName }
-            ?: return "Esta aplicación no está habilitada para este equipo."
+            ?: return StoreInstallCore.EnqueueResult.REJECTED to "Esta aplicación no está habilitada para este equipo."
 
         val variant = variantForDevice(ctx, packageName)
-            ?: return "Esta app todavía no se descargó en el servidor directo."
+            ?: return StoreInstallCore.EnqueueResult.REJECTED to "Esta app todavía no se descargó en el servidor directo."
 
         val installedVc = installedVersionCode(ctx, packageName)
         val isUpdate = installedVc >= 0L
@@ -220,7 +219,7 @@ object AuroraStoreManager {
         if (!isUpdate) {
             markPendingClaim(ctx, packageName)
         }
-        val started = StoreInstallManager.installAuroraApp(
+        val res = StoreInstallManager.enqueueAuroraApp(
             context = ctx,
             apkUrl = variant.apkUrl,
             packageName = packageName,
@@ -228,43 +227,56 @@ object AuroraStoreManager {
             sha256 = variant.sha256,
             isUpdate = isUpdate
         )
-        if (!started) {
-            if (!isUpdate) clearPendingClaim(ctx, packageName)
-            return "Ya hay otra instalación o actualización en curso. Esperá a que termine."
+        return when (res) {
+            StoreInstallCore.EnqueueResult.STARTED,
+            StoreInstallCore.EnqueueResult.QUEUED -> res to null
+            StoreInstallCore.EnqueueResult.ALREADY_ACTIVE_OR_QUEUED ->
+                res to "Esta aplicación ya se está descargando o está en cola."
+            StoreInstallCore.EnqueueResult.REJECTED -> {
+                if (!isUpdate) clearPendingClaim(ctx, packageName)
+                res to "La cola de descargas está llena. Esperá a que termine alguna."
+            }
         }
-        return null
     }
 
     /**
-     * Inicia una actualización silenciosa para cualquier app NO bloqueada instalada en el equipo
+     * Inicia instalación o actualización silenciosa para [packageName].
+     *
+     * @return `null` si comenzó o quedó en cola; mensaje de error si no.
+     */
+    fun startInstallOrUpdate(context: Context, packageName: String): String? =
+        enqueueInstallOrUpdate(context, packageName).second
+
+    /**
+     * Inicia o encola una actualización silenciosa para cualquier app NO bloqueada instalada en el equipo
      * (catálogo, app de usuario de la flota o app de sistema permitida como Android Auto/Gboard).
      */
-    fun startSilentUpdate(
+    fun enqueueSilentUpdate(
         context: Context,
         packageName: String,
         variant: AuroraVariant? = null,
         labelOverride: String? = null
-    ): String? {
+    ): Pair<StoreInstallCore.EnqueueResult, String?> {
         val ctx = context.applicationContext
         if (packageName in PlayStoreCatalog.NEVER_OFFERED || packageName in AndroidAutoStubs.PACKAGES) {
-            return "Esta aplicación del sistema no se puede actualizar desde la tienda."
+            return StoreInstallCore.EnqueueResult.REJECTED to "Esta aplicación del sistema no se puede actualizar desde la tienda."
         }
         val installedVc = installedVersionCode(ctx, packageName)
         if (installedVc <= 0L) {
-            return "La aplicación no está instalada en este equipo."
+            return StoreInstallCore.EnqueueResult.REJECTED to "La aplicación no está instalada en este equipo."
         }
         val selected = variant ?: variantForDevice(ctx, packageName)
-            ?: return "No hay versión compatible en el servidor para este equipo."
+            ?: return StoreInstallCore.EnqueueResult.REJECTED to "No hay versión compatible en el servidor para este equipo."
         if (!selected.apkUrl.startsWith(AuroraStoreCatalog.ALLOWED_APK_PREFIX) || selected.sha256.length != 64) {
-            return "La copia del servidor no tiene huella SHA-256 válida."
+            return StoreInstallCore.EnqueueResult.REJECTED to "La copia del servidor no tiene huella SHA-256 válida."
         }
         if (selected.versionCode <= installedVc) {
-            return "La aplicación ya está actualizada."
+            return StoreInstallCore.EnqueueResult.REJECTED to "La aplicación ya está actualizada."
         }
         val label = labelOverride?.takeIf { it.isNotBlank() }
             ?: PlayStoreManager.installedLabel(ctx, packageName)
             ?: packageName
-        val started = StoreInstallManager.installAuroraApp(
+        val res = StoreInstallManager.enqueueAuroraApp(
             context = ctx,
             apkUrl = selected.apkUrl,
             packageName = packageName,
@@ -272,8 +284,22 @@ object AuroraStoreManager {
             sha256 = selected.sha256,
             isUpdate = true
         )
-        return if (started) null else "Ya hay otra instalación o actualización en curso. Esperá a que termine."
+        return when (res) {
+            StoreInstallCore.EnqueueResult.STARTED,
+            StoreInstallCore.EnqueueResult.QUEUED -> res to null
+            StoreInstallCore.EnqueueResult.ALREADY_ACTIVE_OR_QUEUED ->
+                res to "Esta aplicación ya se está descargando o está en cola."
+            StoreInstallCore.EnqueueResult.REJECTED ->
+                res to "La cola de descargas está llena. Esperá a que termine alguna."
+        }
     }
+
+    fun startSilentUpdate(
+        context: Context,
+        packageName: String,
+        variant: AuroraVariant? = null,
+        labelOverride: String? = null
+    ): String? = enqueueSilentUpdate(context, packageName, variant, labelOverride).second
 
     /**
      * Actualiza en secuencia las filas elegibles de la Tienda unificada.

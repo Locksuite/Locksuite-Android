@@ -57,7 +57,14 @@ object PlayStoreText {
         MODE_KOSHER_DETAIL,
         MODE_WORK_DETAIL,
         MODE_LITE_DETAIL,
-        BUSY_INSTALLING
+        BUSY_INSTALLING,
+        QUEUED_FMT,
+        ADDED_TO_QUEUE,
+        DOWNLOAD_CANCELLED,
+        CANCEL_ALL_QUEUE_FMT,
+        CHECKING_INSTALLED,
+        DOWNLOADING_FMT,
+        INSTALLING_SYSTEM
     }
 
     const val LANG_ES = "es"
@@ -129,6 +136,13 @@ object PlayStoreText {
         Key.MODE_WORK_DETAIL -> "Más apps: nivel 1 + nivel 2."
         Key.MODE_LITE_DETAIL -> "Toda la tienda: niveles 1, 2 y 3."
         Key.BUSY_INSTALLING -> "Esperá a que termine la descarga actual…"
+        Key.QUEUED_FMT -> "En cola #%d"
+        Key.ADDED_TO_QUEUE -> "Agregada a la cola"
+        Key.DOWNLOAD_CANCELLED -> "Descarga cancelada"
+        Key.CANCEL_ALL_QUEUE_FMT -> "Cancelar cola (%d)"
+        Key.CHECKING_INSTALLED -> "Buscando actualizaciones de tus apps…"
+        Key.DOWNLOADING_FMT -> "Descargando %d%%"
+        Key.INSTALLING_SYSTEM -> "Instalando en el equipo…"
     }
 
     private fun english(key: Key): String = when (key) {
@@ -179,6 +193,13 @@ object PlayStoreText {
         Key.MODE_WORK_DETAIL -> "More apps: level 1 + level 2."
         Key.MODE_LITE_DETAIL -> "The whole store: levels 1, 2 and 3."
         Key.BUSY_INSTALLING -> "Please wait for the current download to finish…"
+        Key.QUEUED_FMT -> "Queued #%d"
+        Key.ADDED_TO_QUEUE -> "Added to queue"
+        Key.DOWNLOAD_CANCELLED -> "Download cancelled"
+        Key.CANCEL_ALL_QUEUE_FMT -> "Cancel queue (%d)"
+        Key.CHECKING_INSTALLED -> "Checking updates for your apps…"
+        Key.DOWNLOADING_FMT -> "Downloading %d%%"
+        Key.INSTALLING_SYSTEM -> "Installing on device…"
     }
 
     private fun hebrew(key: Key): String = when (key) {
@@ -229,5 +250,12 @@ object PlayStoreText {
         Key.MODE_WORK_DETAIL -> "יותר אפליקציות: רמה 1 + רמה 2."
         Key.MODE_LITE_DETAIL -> "כל החנות: רמות 1, 2 ו-3."
         Key.BUSY_INSTALLING -> "המתן לסיום ההורדה הנוכחית…"
+        Key.QUEUED_FMT -> "בתור #%d"
+        Key.ADDED_TO_QUEUE -> "נוסף לתור"
+        Key.DOWNLOAD_CANCELLED -> "ההורדה בוטלה"
+        Key.CANCEL_ALL_QUEUE_FMT -> "בטל תור (%d)"
+        Key.CHECKING_INSTALLED -> "בודק עדכונים לאפליקציות שלך…"
+        Key.DOWNLOADING_FMT -> "מוריד %d%%"
+        Key.INSTALLING_SYSTEM -> "מתקין במכשיר…"
     }
 }

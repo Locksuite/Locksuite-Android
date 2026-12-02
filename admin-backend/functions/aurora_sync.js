@@ -1590,6 +1590,7 @@ module.exports = {
   shouldSkipErrorBackoff,
   syncSinglePackage,
   deletePackageArtifacts,
+  isNonStoreFleetJunk,
   collectCatalogPackages,
   orderPackagesForSync,
   backfillVariantSigners,

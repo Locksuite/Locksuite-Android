@@ -1,7 +1,11 @@
 package com.ejemplo.locksuite.ui.playstore
 
 import com.ejemplo.locksuite.mdm.AppRequestManager
+import com.ejemplo.locksuite.mdm.AuroraStoreCatalog
 import com.ejemplo.locksuite.mdm.PlayStoreCatalog
+import com.ejemplo.locksuite.mdm.UnifiedStoreLogic
+import com.ejemplo.locksuite.mdm.UnifiedStoreLogic.RowAction
+import java.util.Locale
 
 /**
  * La parte de la pantalla de la Tienda Play que NO es Android (29/10/2026, B.101): qué
@@ -110,4 +114,148 @@ object PlayStoreRows {
             it.packageName == packageName &&
                 (it.estado == AppRequestManager.PENDIENTE || it.estado == AppRequestManager.APROBADA)
         }
+
+    fun formatVersionTransition(
+        installedVn: String,
+        installedVc: Long,
+        availableVn: String,
+        availableVc: Long
+    ): String {
+        val oldVn = installedVn.trim()
+        val newVn = availableVn.trim()
+        if (installedVc > 0L && availableVc > 0L) {
+            return when {
+                oldVn.isNotEmpty() && newVn.isNotEmpty() && oldVn == newVn && availableVc != installedVc ->
+                    "v$oldVn (#$installedVc → #$availableVc)"
+                oldVn.isNotEmpty() && newVn.isNotEmpty() && oldVn != newVn ->
+                    "v$oldVn → v$newVn"
+                newVn.isNotEmpty() -> "v$newVn"
+                else -> "#$installedVc → #$availableVc"
+            }
+        }
+        return if (newVn.isNotEmpty()) "v$newVn" else ""
+    }
+
+    fun formatDownloadProgressBytes(sizeBytes: Long, pct: Int?): String {
+        if (sizeBytes <= 0L) return ""
+        if (pct == null || pct !in 0..100) return AuroraStoreCatalog.formatSizeMb(sizeBytes)
+        val downloaded = (sizeBytes * pct.toLong()) / 100L
+        return if (sizeBytes < 1024L * 1024L) {
+            val dlKb = (downloaded / 1024L).coerceAtLeast(0L)
+            val totKb = (sizeBytes / 1024L).coerceAtLeast(1L)
+            "$dlKb / $totKb KB"
+        } else {
+            String.format(
+                Locale.US,
+                "%.1f / %.1f MB",
+                downloaded / (1024.0 * 1024.0),
+                sizeBytes / (1024.0 * 1024.0)
+            )
+        }
+    }
+
+    fun formatRowSubtitle(
+        row: UnifiedStoreLogic.StoreRowModel,
+        lang: String?,
+        livePct: Int? = row.progressPct,
+        installingPhase: Boolean = row.installingPhase
+    ): String {
+        val parts = ArrayList<String>(4)
+        when (row.action) {
+            RowAction.UPDATE_SILENT, RowAction.UPDATE_PLAY -> {
+                val ver = formatVersionTransition(
+                    row.installedVersionName,
+                    row.installedVersionCode,
+                    row.availableVersionName,
+                    row.availableVersionCode
+                )
+                if (ver.isNotEmpty()) parts.add(ver)
+                val sizeTxt = AuroraStoreCatalog.formatSizeMb(row.sizeBytes)
+                if (sizeTxt.isNotEmpty()) parts.add(sizeTxt)
+                if (row.action == RowAction.UPDATE_PLAY) {
+                    parts.add(PlayStoreText.t(PlayStoreText.Key.VIA_GOOGLE_PLAY, lang))
+                } else {
+                    val src = UnifiedStoreLogic.sourceDisplayName(row.source)
+                    if (src.isNotEmpty()) parts.add(src)
+                }
+            }
+            RowAction.OPEN_UP_TO_DATE -> {
+                if (row.installedVersionName.isNotBlank()) {
+                    parts.add("v${row.installedVersionName.trim()}")
+                }
+                parts.add(PlayStoreText.t(PlayStoreText.Key.UP_TO_DATE, lang))
+            }
+            RowAction.INSTALL_SILENT, RowAction.INSTALL_PLAY -> {
+                if (row.availableVersionName.isNotBlank()) {
+                    parts.add("v${row.availableVersionName.trim()}")
+                }
+                val sizeTxt = AuroraStoreCatalog.formatSizeMb(row.sizeBytes)
+                if (sizeTxt.isNotEmpty()) parts.add(sizeTxt)
+                if (row.action == RowAction.INSTALL_PLAY) {
+                    parts.add(PlayStoreText.t(PlayStoreText.Key.VIA_GOOGLE_PLAY, lang))
+                } else {
+                    val src = UnifiedStoreLogic.sourceDisplayName(row.source)
+                    if (src.isNotEmpty()) parts.add(src)
+                }
+            }
+            RowAction.INSTALLING -> {
+                val ver = if (row.installed) {
+                    formatVersionTransition(
+                        row.installedVersionName,
+                        row.installedVersionCode,
+                        row.availableVersionName,
+                        row.availableVersionCode
+                    )
+                } else if (row.availableVersionName.isNotBlank()) {
+                    "v${row.availableVersionName.trim()}"
+                } else {
+                    ""
+                }
+                if (ver.isNotEmpty()) parts.add(ver)
+                if (row.delivery == UnifiedStoreLogic.Delivery.GOOGLE_PLAY) {
+                    parts.add(PlayStoreText.t(PlayStoreText.Key.VIA_GOOGLE_PLAY, lang))
+                } else if (installingPhase) {
+                    val sizeTxt = AuroraStoreCatalog.formatSizeMb(row.sizeBytes)
+                    if (sizeTxt.isNotEmpty()) parts.add(sizeTxt)
+                    parts.add(PlayStoreText.t(PlayStoreText.Key.INSTALLING_SYSTEM, lang))
+                } else {
+                    val sizeProg = formatDownloadProgressBytes(row.sizeBytes, livePct)
+                    if (sizeProg.isNotEmpty()) parts.add(sizeProg)
+                    val pct = (livePct ?: 0).coerceIn(0, 100)
+                    parts.add(String.format(Locale.US, PlayStoreText.t(PlayStoreText.Key.DOWNLOADING_FMT, lang), pct))
+                }
+            }
+            RowAction.QUEUED -> {
+                val ver = if (row.installed) {
+                    formatVersionTransition(
+                        row.installedVersionName,
+                        row.installedVersionCode,
+                        row.availableVersionName,
+                        row.availableVersionCode
+                    )
+                } else if (row.availableVersionName.isNotBlank()) {
+                    "v${row.availableVersionName.trim()}"
+                } else {
+                    ""
+                }
+                if (ver.isNotEmpty()) parts.add(ver)
+                val sizeTxt = AuroraStoreCatalog.formatSizeMb(row.sizeBytes)
+                if (sizeTxt.isNotEmpty()) parts.add(sizeTxt)
+                val pos = (row.queuePosition ?: 1).coerceAtLeast(1)
+                parts.add(String.format(Locale.US, PlayStoreText.t(PlayStoreText.Key.QUEUED_FMT, lang), pos))
+            }
+            RowAction.REQUEST, RowAction.REQUESTED -> Unit
+        }
+
+        val accessTags = tagsFor(
+            row.access,
+            row.catalogStatus,
+            row.installed,
+            row.action == RowAction.REQUEST || row.action == RowAction.REQUESTED
+        )
+        val tagSub = subtitle(accessTags, lang)
+        if (tagSub.isNotEmpty()) parts.add(tagSub)
+
+        return parts.joinToString(" · ")
+    }
 }

@@ -82,6 +82,7 @@ object UnifiedStoreLogic {
         UPDATE_PLAY,
         OPEN_UP_TO_DATE,
         INSTALLING,
+        QUEUED,
         REQUEST,
         REQUESTED
     }
@@ -105,7 +106,9 @@ object UnifiedStoreLogic {
         val pausedByStore: Boolean,
         val progressPct: Int?,
         val signatureMismatch: Boolean,
-        val requiredMinSdk: Int? = null
+        val requiredMinSdk: Int? = null,
+        val queuePosition: Int? = null,
+        val installingPhase: Boolean = false
     ) {
         val isUpdateAction: Boolean
             get() = action == RowAction.UPDATE_SILENT || action == RowAction.UPDATE_PLAY
@@ -156,7 +159,9 @@ object UnifiedStoreLogic {
         activeSilentPkg: String? = null,
         activeSilentProgress: Int? = null,
         activePlayPkg: String? = null,
-        deviceSdk: Int = Int.MAX_VALUE
+        deviceSdk: Int = Int.MAX_VALUE,
+        activeSilentInstalling: Boolean = false,
+        queuedPackages: List<String> = emptyList()
     ): List<StoreRowModel> {
         val installedMap = LinkedHashMap<String, InstalledAppSnapshot>()
         for (snap in installedApps) {
@@ -216,6 +221,8 @@ object UnifiedStoreLogic {
             val label = inst?.label?.takeIf { it.isNotBlank() } ?: cat?.label ?: serverPkg?.title ?: pkg
             val isInstallingNow = pkg == activeSilentPkg || pkg == activePlayPkg
             val progressPct = if (pkg == activeSilentPkg) activeSilentProgress else null
+            val queuedIdx = queuedPackages.indexOf(pkg)
+            val installingPhase = (pkg == activeSilentPkg) && activeSilentInstalling
 
             val variantSigners = variant?.allSigners().orEmpty()
             val installedSigners = inst?.allSigners().orEmpty()
@@ -238,12 +245,19 @@ object UnifiedStoreLogic {
             val action: RowAction
             val delivery: Delivery
             val source: String
+            var queuePosition: Int? = null
 
             when {
                 isInstallingNow -> {
                     action = RowAction.INSTALLING
                     delivery = if (pkg == activePlayPkg) Delivery.GOOGLE_PLAY else Delivery.SERVER_SILENT
                     source = if (pkg == activePlayPkg) "play" else (variant?.source?.ifBlank { serverPkg?.primarySource ?: "" } ?: "")
+                }
+                queuedIdx >= 0 -> {
+                    action = RowAction.QUEUED
+                    delivery = Delivery.SERVER_SILENT
+                    source = variant?.source?.ifBlank { serverPkg?.primarySource ?: "" } ?: ""
+                    queuePosition = queuedIdx + 1
                 }
                 cat != null && status == PlayStoreCatalog.STATUS_REQUEST && (!isInstalled || pausedByStore) -> {
                     action = if (requested) RowAction.REQUESTED else RowAction.REQUEST
@@ -303,7 +317,9 @@ object UnifiedStoreLogic {
                     pausedByStore = pausedByStore,
                     progressPct = progressPct,
                     signatureMismatch = signatureMismatch,
-                    requiredMinSdk = requiredMinSdk
+                    requiredMinSdk = requiredMinSdk,
+                    queuePosition = queuePosition,
+                    installingPhase = installingPhase
                 )
             )
         }
@@ -318,7 +334,7 @@ object UnifiedStoreLogic {
     }
 
     private fun sortBucket(action: RowAction): Int = when (action) {
-        RowAction.UPDATE_SILENT, RowAction.UPDATE_PLAY, RowAction.INSTALLING -> 0
+        RowAction.UPDATE_SILENT, RowAction.UPDATE_PLAY, RowAction.INSTALLING, RowAction.QUEUED -> 0
         RowAction.INSTALL_SILENT, RowAction.INSTALL_PLAY -> 1
         RowAction.REQUEST, RowAction.REQUESTED -> 2
         RowAction.OPEN_UP_TO_DATE -> 3
@@ -326,4 +342,40 @@ object UnifiedStoreLogic {
 
     fun silentUpdatableRows(rows: List<StoreRowModel>): List<StoreRowModel> =
         rows.filter { it.action == RowAction.UPDATE_SILENT && it.variant != null }
+
+    fun totalSilentUpdateBytes(rows: List<StoreRowModel>): Long =
+        silentUpdatableRows(rows).sumOf { it.sizeBytes.coerceAtLeast(0L) }
+
+    fun missingServerPackages(
+        rows: List<StoreRowModel>,
+        serverPackages: Map<String, AuroraPackage>,
+        deviceAbis: List<String>,
+        deviceSdk: Int,
+        maxCount: Int = 8
+    ): List<String> {
+        if (maxCount <= 0) return emptyList()
+        val out = ArrayList<String>(maxCount)
+        for (row in rows) {
+            if (!row.installed) continue
+            val pkg = row.packageName
+            if (pkg in PlayStoreCatalog.NEVER_OFFERED || pkg in AndroidAutoStubs.PACKAGES) continue
+            if (row.requiredMinSdk != null) continue
+            val sp = serverPackages[pkg]
+            val needsSync = when {
+                sp == null -> true
+                sp.primarySource == "custom" -> false
+                sp.status == "error" || sp.status == "play_fallback" -> false
+                AuroraStoreCatalog.selectVariant(sp, deviceAbis, deviceSdk) == null -> {
+                    val reqSdk = AuroraStoreCatalog.lowestRequiredSdkForAbis(sp, deviceAbis)
+                    reqSdk == null || reqSdk <= deviceSdk
+                }
+                else -> false
+            }
+            if (needsSync) {
+                out.add(pkg)
+                if (out.size >= maxCount) break
+            }
+        }
+        return out
+    }
 }
