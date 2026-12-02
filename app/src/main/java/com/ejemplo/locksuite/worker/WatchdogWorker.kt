@@ -119,11 +119,7 @@ class WatchdogWorker(context: Context, params: WorkerParameters) : Worker(contex
         if (!WatchdogForegroundService.isRunning()) {
             try {
                 val serviceIntent = Intent(applicationContext, WatchdogForegroundService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    applicationContext.startForegroundService(serviceIntent)
-                } else {
-                    applicationContext.startService(serviceIntent)
-                }
+                com.ejemplo.locksuite.util.ManagedServiceStarter.start(applicationContext, serviceIntent)
             } catch (e: Exception) {
                 e.printStackTrace()
             }

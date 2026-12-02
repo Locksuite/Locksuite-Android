@@ -655,6 +655,25 @@ class PolicyManager(private val context: Context) {
     }
 
     /**
+     * Notificaciones persistentes de servicios gestionados (`WatchdogForegroundService`,
+     * `KosherVpnService`, `WatermarkService`). Apagado por defecto (`false`).
+     */
+    fun isPersistentNotificationsEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(
+            PersistentNotificationPolicy.KEY_PREF_PERSISTENT_NOTIFICATIONS,
+            false
+        )
+
+    fun setPersistentNotificationsEnabled(enable: Boolean): Boolean {
+        if (deferIfSuspended(PersistentNotificationPolicy.KEY_PREF_PERSISTENT_NOTIFICATIONS, enable)) return true
+        PrefsHelper.getMdmPrefs(context).edit()
+            .putBoolean(PersistentNotificationPolicy.KEY_PREF_PERSISTENT_NOTIFICATIONS, enable)
+            .apply()
+        com.ejemplo.locksuite.util.ManagedServiceStarter.syncRunningServices()
+        return true
+    }
+
+    /**
      * @param enabled  Activa o desactiva el launcher Kosher.
      * @param openImmediately  Si true (defecto), al activar abre inmediatamente KosherLauncherActivity
      *                         y al desactivar regresa al launcher nativo. Pasar false cuando se llama
@@ -961,11 +980,7 @@ class PolicyManager(private val context: Context) {
                 if (android.provider.Settings.canDrawOverlays(context)) {
                     try {
                         val intent = Intent(context, com.ejemplo.locksuite.service.WatermarkService::class.java)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            context.startForegroundService(intent)
-                        } else {
-                            context.startService(intent)
-                        }
+                        com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, intent)
                     } catch (e: Exception) {
                         android.util.Log.w("PolicyManager", "No se pudo iniciar WatermarkService en segundo plano: ${e.message}")
                     }
@@ -1396,11 +1411,7 @@ class PolicyManager(private val context: Context) {
 
     private fun startKosherVpnService() {
         val startIntent = Intent(context, com.ejemplo.locksuite.service.KosherVpnService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(startIntent)
-        } else {
-            context.startService(startIntent)
-        }
+        com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, startIntent)
     }
 
     private fun isVpnConfigCurrentlyRestricted(): Boolean {
@@ -2287,6 +2298,7 @@ class PolicyManager(private val context: Context) {
         dataObj.put("accSuspendAll", isAccSuspendAllEnabled())
         dataObj.put("bootGateEnabled", isBootGateEnabled())
         dataObj.put("bootGateWaitAccessibility", isBootGateWaitAccessibilityEnabled())
+        dataObj.put("persistentNotificationsEnabled", isPersistentNotificationsEnabled())
         dataObj.put("kioskLockTask", isKioskLockTaskEnabled())
         dataObj.put("nokiaKeypadMode", isNokiaKeypadMode())
         dataObj.put("nokiaTouchEnabled", isNokiaTouchEnabled())
@@ -2500,6 +2512,9 @@ class PolicyManager(private val context: Context) {
             setAccSuspendAll(dataObj.optBoolean("accSuspendAll", isAccSuspendAllEnabled()))
             setBootGateEnabled(dataObj.optBoolean("bootGateEnabled", isBootGateEnabled()))
             setBootGateWaitAccessibility(dataObj.optBoolean("bootGateWaitAccessibility", isBootGateWaitAccessibilityEnabled()))
+            setPersistentNotificationsEnabled(
+                dataObj.optBoolean("persistentNotificationsEnabled", isPersistentNotificationsEnabled())
+            )
             setKioskLockTaskEnabled(dataObj.optBoolean("kioskLockTask", isKioskLockTaskEnabled()))
             setNokiaKeypadMode(dataObj.optBoolean("nokiaKeypadMode", isNokiaKeypadMode()))
             setNokiaTouchEnabled(dataObj.optBoolean("nokiaTouchEnabled", isNokiaTouchEnabled()))
@@ -3371,6 +3386,7 @@ class PolicyManager(private val context: Context) {
         // preferencia nuestra, y si quedó puesta con el interruptor apagado el equipo
         // seguiría anclado sin que el panel lo muestre. Ver applyKioskLockTask().
         applyKioskLockTask(isKioskLockTaskEnabled())
+        com.ejemplo.locksuite.util.ManagedServiceStarter.syncRunningServices()
 
 
 

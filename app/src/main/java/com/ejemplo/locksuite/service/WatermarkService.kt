@@ -26,8 +26,43 @@ class WatermarkService : Service() {
 
     private var windowManager: WindowManager? = null
     private var watermarkView: View? = null
+    @Volatile private var promotedByFallback: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) { }
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) { }
+    }
+
+    /**
+     * Promueve a primer plano solo si la política `persistentNotificationsEnabled` está activa
+     * o si este arranque vino por el fallback de Android 8+.
+     */
+    fun syncForegroundFromPolicy(resetFallback: Boolean = false) {
+        if (resetFallback) promotedByFallback = false
+        val policyEnabled = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isEnabled(this)
+        when (com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.computeForegroundAction(
+            policyEnabled = policyEnabled,
+            requiredByCallerFallback = promotedByFallback
+        )) {
+            com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.ForegroundAction.PROMOTE_FOREGROUND -> {
+                ensureForeground()
+            }
+            com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.ForegroundAction.RUN_BACKGROUND_REMOVE_NOTIFICATION -> {
+                stopForegroundCompat()
+            }
+        }
+    }
 
     private fun ensureForeground() {
         createNotificationChannel()
@@ -48,7 +83,15 @@ class WatermarkService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureForeground()
+        instance = this
+        val policyEnabled = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isEnabled(this)
+        val pendingFg = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.consumePendingForegroundStart(
+            WatermarkService::class.java.name
+        )
+        promotedByFallback = !policyEnabled && pendingFg
+        if (policyEnabled || pendingFg) {
+            ensureForeground()
+        }
 
         val unlocked = com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(this)
         val purged = if (unlocked) {
@@ -72,7 +115,13 @@ class WatermarkService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureForeground()
+        if (intent != null && !com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isActionSync(intent)) {
+            promotedByFallback = intent.getBooleanExtra(
+                com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.EXTRA_REQUIRE_FOREGROUND,
+                false
+            )
+        }
+        syncForegroundFromPolicy()
         val unlocked = com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(this)
         val purged = if (unlocked) {
             try {
@@ -135,6 +184,7 @@ class WatermarkService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        if (instance === this) instance = null
         watermarkView?.let { view ->
             try {
                 windowManager?.removeView(view)
@@ -191,6 +241,14 @@ class WatermarkService : Service() {
          */
         @Volatile
         var isRunning: Boolean = false
+
+        @Volatile
+        private var instance: WatermarkService? = null
+
+        @JvmStatic
+        fun syncForegroundIfRunning() {
+            instance?.syncForegroundFromPolicy(resetFallback = true)
+        }
     }
 
     /**

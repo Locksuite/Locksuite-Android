@@ -111,11 +111,7 @@ class DomainRuleManager(
                 val vpnIntent = android.content.Intent(context, com.ejemplo.locksuite.service.KosherVpnService::class.java).apply {
                     action = "RELOAD_RULES"
                 }
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    context.startForegroundService(vpnIntent)
-                } else {
-                    context.startService(vpnIntent)
-                }
+                com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, vpnIntent)
             } else {
                 // Usar stopService() en lugar de startForegroundService("STOP_VPN") evita
                 // ForegroundServiceDidNotStartInTimeException en Android 8+ cuando el servicio

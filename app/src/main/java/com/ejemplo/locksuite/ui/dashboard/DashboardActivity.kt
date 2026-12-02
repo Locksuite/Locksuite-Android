@@ -1063,6 +1063,12 @@ fun PoliciesTabContent(context: Context) {
                         onCheckedChange = { policyManager.setStatusBarDisabled(it).also { refreshKey++ } }
                     ),
                     PolicySwitchItem(
+                        key = "persistentNotificationsEnabled",
+                        label = "Notificaciones persistentes en barra de estado (VPN y Watchdog)",
+                        isChecked = policyManager.isPersistentNotificationsEnabled(),
+                        onCheckedChange = { policyManager.setPersistentNotificationsEnabled(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
                         key = "keyguardDisabled",
                         label = "Deshabilitar Bloqueo de Pantalla (Keyguard)",
                         isChecked = policyManager.isKeyguardDisabled(),

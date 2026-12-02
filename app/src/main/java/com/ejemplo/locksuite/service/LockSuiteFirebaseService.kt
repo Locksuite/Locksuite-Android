@@ -20,11 +20,7 @@ class LockSuiteFirebaseService : FirebaseMessagingService() {
             com.ejemplo.locksuite.LockSuiteApplication.ensureUnlockedInit(this, "FCM WAKE")
             com.ejemplo.locksuite.util.Safe.guard("FCM.wake") {
                 val watchdog = android.content.Intent(this, WatchdogForegroundService::class.java)
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    startForegroundService(watchdog)
-                } else {
-                    startService(watchdog)
-                }
+                com.ejemplo.locksuite.util.ManagedServiceStarter.start(this, watchdog)
                 com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(this)
                 com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(this)
             }

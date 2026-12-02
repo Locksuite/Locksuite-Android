@@ -89,6 +89,15 @@ class WatchdogForegroundService : Service() {
         @JvmStatic
         fun isRunning(): Boolean = running
 
+        /**
+         * Reaplica el modo primer plano / silencioso en la instancia viva si está corriendo,
+         * tras cambiar `persistentNotificationsEnabled`.
+         */
+        @JvmStatic
+        fun syncForegroundIfRunning() {
+            instance?.syncForegroundFromPolicy(resetFallback = true)
+        }
+
         /** Revisión inmediata del estado de accesibilidad. Segura si el servicio no corre. */
         @JvmStatic
         fun requestImmediateCheck() {
@@ -124,6 +133,7 @@ class WatchdogForegroundService : Service() {
     private var nagCount = 0
     @Volatile private var workManagerScheduled = false
     @Volatile private var isScreenInteractive = true
+    @Volatile private var promotedByFallback = false
     private var screenReceiverRegistered = false
     private var accessibilityObserver: android.database.ContentObserver? = null
     private val bgLock = Any()
@@ -394,11 +404,7 @@ class WatchdogForegroundService : Service() {
                     if (!policyManager.isLockSuiteSuspended() &&
                         policyManager.isKosherLauncherEnabled() && Settings.canDrawOverlays(applicationContext)) {
                         val watermarkIntent = Intent(applicationContext, WatermarkService::class.java)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            applicationContext.startForegroundService(watermarkIntent)
-                        } else {
-                            applicationContext.startService(watermarkIntent)
-                        }
+                        com.ejemplo.locksuite.util.ManagedServiceStarter.start(applicationContext, watermarkIntent)
                     }
                 }
             } catch (e: Exception) {
@@ -483,11 +489,53 @@ class WatchdogForegroundService : Service() {
         }
     }
 
+    private fun stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) { }
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) { }
+    }
+
+    /**
+     * Decide entre promover a primer plano (notificación persistente) o correr en modo
+     * silencioso según `persistentNotificationsEnabled` y el estado de fallback del llamador.
+     */
+    fun syncForegroundFromPolicy(resetFallback: Boolean = false) {
+        if (resetFallback) promotedByFallback = false
+        val policyEnabled = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isEnabled(this)
+        when (com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.computeForegroundAction(
+            policyEnabled = policyEnabled,
+            requiredByCallerFallback = promotedByFallback
+        )) {
+            com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.ForegroundAction.PROMOTE_FOREGROUND -> {
+                ensureForeground()
+            }
+            com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.ForegroundAction.RUN_BACKGROUND_REMOVE_NOTIFICATION -> {
+                stopForegroundCompat()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         destroyed = false
+        instance = this
         com.ejemplo.locksuite.diag.DiagLog.i("watchdog", "Servicio de vigilancia (Watchdog) creado")
-        ensureForeground()
+        val policyEnabled = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isEnabled(this)
+        val pendingFg = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.consumePendingForegroundStart(
+            WatchdogForegroundService::class.java.name
+        )
+        promotedByFallback = !policyEnabled && pendingFg
+        if (policyEnabled || pendingFg) {
+            ensureForeground()
+        }
         // 7/11/2026 (B.112) — si este proceso nació con el equipo bloqueado, completar YA la
         // inicialización (Firebase, idioma, etc.) en vez de esperar a ACTION_USER_UNLOCKED.
         // Ver LockSuiteApplication.ensureUnlockedInit.
@@ -898,7 +946,13 @@ class WatchdogForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureForeground()
+        if (intent != null && !com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isActionSync(intent)) {
+            promotedByFallback = intent.getBooleanExtra(
+                com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.EXTRA_REQUIRE_FOREGROUND,
+                false
+            )
+        }
+        syncForegroundFromPolicy()
         // 19/11/2026 (B.125, T2.2): intent == null es el reinicio que hace el sistema por START_STICKY.
         com.ejemplo.locksuite.diag.DiagLog.firstEntry(
             if (intent == null) "reinicio START_STICKY del Watchdog" else "inicio del Watchdog"

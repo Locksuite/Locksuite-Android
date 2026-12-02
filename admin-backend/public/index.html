@@ -635,6 +635,7 @@
                 <label class="toggle-row"><span>Deshabilitar Cámara Física</span><input type="checkbox" class="policy-switch" data-policy="cameraDisabled" /></label>
                 <label class="toggle-row"><span>Bloquear Captura de Pantalla</span><input type="checkbox" class="policy-switch" data-policy="screenCaptureBlocked" /></label>
                 <label class="toggle-row"><span>Deshabilitar Barra de Estado</span><input type="checkbox" class="policy-switch" data-policy="statusBarDisabled" /></label>
+                <label class="toggle-row"><span>Notificaciones persistentes en barra de estado (VPN y Watchdog)</span><input type="checkbox" class="policy-switch" data-policy="persistentNotificationsEnabled" /></label>
                 <label class="toggle-row"><span>Deshabilitar Bloqueo de Pantalla (Keyguard)</span><input type="checkbox" class="policy-switch" data-policy="keyguardDisabled" /></label>
                 <label class="toggle-row"><span>Activar Modo Launcher MP3 Kosher</span><input type="checkbox" class="policy-switch" data-policy="kosherLauncherEnabled" /></label>
               </div>
@@ -883,6 +884,7 @@
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Deshabilitar Cámara Física</span><input type="checkbox" class="group-policy-switch" data-policy="cameraDisabled" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Bloquear Captura de Pantalla</span><input type="checkbox" class="group-policy-switch" data-policy="screenCaptureBlocked" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Deshabilitar Barra de Estado</span><input type="checkbox" class="group-policy-switch" data-policy="statusBarDisabled" /></label>
+                <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Notificaciones persistentes en barra de estado (VPN y Watchdog)</span><input type="checkbox" class="group-policy-switch" data-policy="persistentNotificationsEnabled" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Deshabilitar Bloqueo de Pantalla (Keyguard)</span><input type="checkbox" class="group-policy-switch" data-policy="keyguardDisabled" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Activar Modo Launcher MP3 Kosher</span><input type="checkbox" class="group-policy-switch" data-policy="kosherLauncherEnabled" /></label>
               </div>
@@ -1106,11 +1108,11 @@
   <!-- 26/10/2026 (B.95): app.js usa policies.js para saber qué interruptor toca cada
        comando pendiente (marca «⏳ pendiente»). Es el mismo archivo generado que ya usa
        la ficha nueva; si faltara, la barra funciona igual, solo sin esa marca. -->
-  <script src="policies.js?v=6"></script>
+  <script src="policies.js?v=7"></script>
   <!-- 29/10/2026 (B.101): aprobar un pedido de la Tienda Play usa la lógica pura de la pantalla
        tienda.html (TiendaLogic.approveRequest). Si faltara, el resto del panel sigue igual y solo
        esos pedidos avisan que no se pueden aprobar desde acá. -->
   <script src="tienda_logic.js?v=4"></script>
-  <script src="app.js?v=58"></script>
+  <script src="app.js?v=59"></script>
 </body>
 </html>

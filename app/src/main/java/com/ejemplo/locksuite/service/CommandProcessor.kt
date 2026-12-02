@@ -963,6 +963,8 @@ class CommandProcessor(private val context: Context) {
                 "DISABLE_ACC_BOUNCE_SETTINGS" -> policyManager.setAccBounceSettings(false)
                 "ENABLE_ACC_NAG" -> policyManager.setAccNag(true)
                 "DISABLE_ACC_NAG" -> policyManager.setAccNag(false)
+                "ENABLE_PERSISTENT_NOTIFICATIONS" -> policyManager.setPersistentNotificationsEnabled(true)
+                "DISABLE_PERSISTENT_NOTIFICATIONS" -> policyManager.setPersistentNotificationsEnabled(false)
                 "ENABLE_ACC_SUSPEND_ALL" -> policyManager.setAccSuspendAll(true)
                 "DISABLE_ACC_SUSPEND_ALL" -> policyManager.setAccSuspendAll(false)
                 "ENABLE_BOOT_GATE_ACCESSIBILITY" -> policyManager.setBootGateWaitAccessibility(true)

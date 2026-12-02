@@ -1039,6 +1039,7 @@ object FirebaseDeviceSync {
                     "accBounceSettings" to policyManager.isAccBounceSettingsEnabled(),
                     "accNag" to policyManager.isAccNagEnabled(),
                     "accSuspendAll" to policyManager.isAccSuspendAllEnabled(),
+                    "persistentNotificationsEnabled" to policyManager.isPersistentNotificationsEnabled(),
                     // Estado REAL, no la intención: dice si la suspensión de emergencia
                     // está aplicada ahora mismo. Sin esto, la única forma de saber si el
                     // interruptor hizo algo era mirar el equipo y adivinar.

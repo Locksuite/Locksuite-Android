@@ -405,6 +405,13 @@ window.LOCKSUITE_POLICIES = {
       "off": "ENABLE_STATUSBAR"
     },
     {
+      "field": "persistentNotificationsEnabled",
+      "label": "Notificaciones persistentes en barra de estado (VPN y Watchdog)",
+      "group": "Control de Hardware y Pantalla",
+      "on": "ENABLE_PERSISTENT_NOTIFICATIONS",
+      "off": "DISABLE_PERSISTENT_NOTIFICATIONS"
+    },
+    {
       "field": "keyguardDisabled",
       "label": "Deshabilitar Bloqueo de Pantalla (Keyguard)",
       "group": "Control de Hardware y Pantalla",

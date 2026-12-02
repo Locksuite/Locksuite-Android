@@ -97,6 +97,13 @@ class KosherVpnService : VpnService() {
         private const val NOTIFICATION_ID = 9002
         private const val NETWORK_RESTART_DEBOUNCE_MS = 8_000L
 
+        @Volatile private var instance: KosherVpnService? = null
+
+        @JvmStatic
+        fun syncForegroundIfRunning() {
+            instance?.syncForegroundFromPolicy(resetFallback = true)
+        }
+
         private val GIF_TOKENS = setOf("tenor", "giphy", "gboard-stickers")
         private val WILDCARD_V4: InetAddress = InetAddress.getByAddress(ByteArray(4))
         private val WILDCARD_V6: InetAddress = InetAddress.getByAddress(ByteArray(16))
@@ -501,11 +508,7 @@ class KosherVpnService : VpnService() {
                 val intent = Intent(context, KosherVpnService::class.java).apply {
                     action = "HEAL_VPN"
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, intent)
             } catch (e: Exception) {
                 android.util.Log.w("KosherVPN", "No se pudo pedir la auto-reparacion: ${e.message}")
             }
@@ -572,6 +575,7 @@ class KosherVpnService : VpnService() {
     @Volatile private var vpnInterface: ParcelFileDescriptor? = null
     @Volatile private var running = false
     @Volatile private var destroyed = false
+    @Volatile private var promotedByFallback = false
     @Volatile private var activeMtu: Int = TUNNEL_MTU
     private val lifecycleLock = Any()
     private lateinit var connectivityManager: ConnectivityManager
@@ -755,9 +759,18 @@ class KosherVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         // 7/11/2026 (B.112): la VPN siempre activa la arranca el sistema al desbloquear; si el
         // proceso nació bloqueado, completar la inicialización. Ver LockSuiteApplication.
         com.ejemplo.locksuite.LockSuiteApplication.ensureUnlockedInit(this, "VPN creada")
+        val policyEnabled = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isEnabled(this)
+        val pendingFg = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.consumePendingForegroundStart(
+            KosherVpnService::class.java.name
+        )
+        promotedByFallback = !policyEnabled && pendingFg
+        if (policyEnabled || pendingFg) {
+            ensureForeground()
+        }
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         refreshHotPolicyCache()
         if (!hotPrefsListenerRegistered) {
@@ -801,10 +814,43 @@ class KosherVpnService : VpnService() {
                 stopForeground(true)
             }
         } catch (_: Exception) { }
+        try {
+            getSystemService(android.app.NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) { }
+    }
+
+    /**
+     * Decide entre promover a primer plano (notificación persistente) o correr en modo
+     * silencioso según `persistentNotificationsEnabled` y el estado de fallback del llamador.
+     */
+    fun syncForegroundFromPolicy(resetFallback: Boolean = false) {
+        if (resetFallback) promotedByFallback = false
+        val policyEnabled = com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isEnabled(this)
+        when (com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.computeForegroundAction(
+            policyEnabled = policyEnabled,
+            requiredByCallerFallback = promotedByFallback
+        )) {
+            com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.ForegroundAction.PROMOTE_FOREGROUND -> {
+                ensureForeground()
+            }
+            com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.ForegroundAction.RUN_BACKGROUND_REMOVE_NOTIFICATION -> {
+                stopForegroundCompat()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureForeground()
+        if (intent != null && intent.action != android.net.VpnService.SERVICE_INTERFACE &&
+            !com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.isActionSync(intent)
+        ) {
+            promotedByFallback = intent.getBooleanExtra(
+                com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.EXTRA_REQUIRE_FOREGROUND,
+                false
+            )
+        } else if (intent?.action == android.net.VpnService.SERVICE_INTERFACE) {
+            promotedByFallback = false
+        }
+        syncForegroundFromPolicy()
         val action = intent?.action
         // 19/11/2026 (B.125, T2.2): quién arrancó este proceso (el sistema por VPN siempre
         // activa, un reinicio START_STICKY, o un pedido nuestro).
@@ -908,7 +954,7 @@ class KosherVpnService : VpnService() {
             return
         }
         try {
-            ensureForeground()
+            syncForegroundFromPolicy()
 
             // Recargar reglas DNS, lista blanca, bloqueo por app y adblocker desde SharedPrefs al (re)iniciar la VPN
             try {
@@ -1677,6 +1723,7 @@ class KosherVpnService : VpnService() {
             android.util.Log.w("KosherVPN", "Error cerrando interfaz VPN", e)
         }
         if (!keepForeground) {
+            promotedByFallback = false
             stopForegroundCompat()
         }
         android.util.Log.i("KosherVPN", "Servicio VPN detenido.")
@@ -1885,6 +1932,7 @@ class KosherVpnService : VpnService() {
 
     override fun onDestroy() {
         destroyed = true
+        if (instance === this) instance = null
         com.ejemplo.locksuite.diag.DiagLog.i("vpn", "Servicio VPN destruido (onDestroy)")
         restartHandler.removeCallbacksAndMessages(null)
         pendingNetworkHandle = 0L

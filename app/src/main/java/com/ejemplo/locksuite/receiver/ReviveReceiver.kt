@@ -52,11 +52,7 @@ class ReviveReceiver : BroadcastReceiver() {
             if (!watchdogAlive) {
                 try {
                     val watchdog = Intent(context, WatchdogForegroundService::class.java)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(watchdog)
-                    } else {
-                        context.startService(watchdog)
-                    }
+                    com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, watchdog)
                 } catch (e: Exception) {
                     android.util.Log.w("ReviveReceiver", "No se pudo arrancar el Watchdog: ${e.message}")
                 }

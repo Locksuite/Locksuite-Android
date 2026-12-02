@@ -233,6 +233,7 @@ object EnrollmentProfiles {
         "cameraDisabled" to false,
         "screenCaptureBlocked" to false,
         "statusBarDisabled" to false,
+        "persistentNotificationsEnabled" to false,
         "keyguardDisabled" to false
     )
 
@@ -253,6 +254,7 @@ object EnrollmentProfiles {
         "nokiaKeypadMode" to false,
         "nokiaTouchEnabled" to true,
         "statusBarDisabled" to false,
+        "persistentNotificationsEnabled" to false,
         "keyguardDisabled" to false
     )
 

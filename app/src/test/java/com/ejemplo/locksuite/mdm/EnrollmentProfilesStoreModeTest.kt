@@ -134,6 +134,8 @@ class EnrollmentProfilesStoreModeTest {
         assertEquals(false, base.switches["playStoreAccessibilityBlocked"])
         assertEquals(true, ref.switches["accSuspendAll"])
         assertEquals(true, ref.switches["bootGateWaitAccessibility"])
+        assertEquals(false, ref.switches["persistentNotificationsEnabled"])
+        assertEquals(false, base.switches["persistentNotificationsEnabled"])
         assertEquals(false, ref.restrictions[android.os.UserManager.DISALLOW_CONFIG_TETHERING])
         assertEquals(false, ref.restrictions[android.os.UserManager.DISALLOW_SET_WALLPAPER])
         assertEquals(false, ref.restrictions[android.os.UserManager.DISALLOW_CONFIG_LOCALE])
@@ -146,6 +148,11 @@ class EnrollmentProfilesStoreModeTest {
         for (p in EnrollmentProfiles.ALL) {
             assertTrue("flashingBlocked sigue presente en ${p.id}", !p.switches.containsKey("flashingBlocked"))
             assertTrue("imageBlockStrictScroll sigue presente en ${p.id}", !p.switches.containsKey("imageBlockStrictScroll"))
+            assertEquals(
+                "persistentNotificationsEnabled debe estar apagado en ${p.id}",
+                false,
+                p.switches["persistentNotificationsEnabled"]
+            )
             assertEquals(false, p.restrictions[android.os.UserManager.DISALLOW_UNINSTALL_APPS])
         }
         for (id in listOf(

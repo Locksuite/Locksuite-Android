@@ -414,11 +414,7 @@ class LockSuiteApplication : Application(), Configuration.Provider {
         // 3. Iniciar el servicio Watchdog persistentemente
         val serviceIntent = Intent(this, WatchdogForegroundService::class.java)
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent)
-            } else {
-                startService(serviceIntent)
-            }
+            com.ejemplo.locksuite.util.ManagedServiceStarter.start(this, serviceIntent)
         } catch (e: Exception) {
             e.printStackTrace()
         }

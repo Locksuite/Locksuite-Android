@@ -85,11 +85,7 @@ class BootReceiver : BroadcastReceiver() {
             // que el arranque protegido quede clavado ni que Android cierre el proceso por ANR.
             try {
                 val serviceIntent = Intent(context, WatchdogForegroundService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(serviceIntent)
-                } else {
-                    context.startService(serviceIntent)
-                }
+                com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, serviceIntent)
             } catch (e: Exception) {
                 android.util.Log.e("BootReceiver", "Error iniciando Watchdog: ${e.message}")
             }
@@ -101,11 +97,7 @@ class BootReceiver : BroadcastReceiver() {
                 if (!policyManager.isLockSuiteSuspended() &&
                     policyManager.isKosherLauncherEnabled() && android.provider.Settings.canDrawOverlays(context)) {
                     val watermarkIntent = Intent(context, com.ejemplo.locksuite.service.WatermarkService::class.java)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(watermarkIntent)
-                    } else {
-                        context.startService(watermarkIntent)
-                    }
+                    com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, watermarkIntent)
                 }
             } catch (e: Exception) {
                 android.util.Log.e("BootReceiver", "Error iniciando WatermarkService en boot: ${e.message}")
@@ -242,11 +234,7 @@ class BootReceiver : BroadcastReceiver() {
                 }
                 if (shouldVpnBeRunning(context)) {
                     val vpnIntent = Intent(context, com.ejemplo.locksuite.service.KosherVpnService::class.java)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(vpnIntent)
-                    } else {
-                        context.startService(vpnIntent)
-                    }
+                    com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, vpnIntent)
                     android.util.Log.i("BootReceiver", "Verificando KosherVpnService (shouldVpnBeRunning=true).")
                 }
             } catch (e: Exception) {

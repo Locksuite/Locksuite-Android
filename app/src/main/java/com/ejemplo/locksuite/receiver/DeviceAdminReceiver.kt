@@ -15,11 +15,7 @@ class DeviceAdminReceiver : DeviceAdminReceiver() {
         val appCtx = context.applicationContext
         try {
             val watchdog = Intent(appCtx, com.ejemplo.locksuite.service.WatchdogForegroundService::class.java)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                appCtx.startForegroundService(watchdog)
-            } else {
-                appCtx.startService(watchdog)
-            }
+            com.ejemplo.locksuite.util.ManagedServiceStarter.start(appCtx, watchdog)
         } catch (e: Exception) {
             android.util.Log.w("DeviceAdminReceiver", "onEnabled: no se pudo arrancar Watchdog: ${e.message}")
         }
@@ -84,11 +80,7 @@ class DeviceAdminReceiver : DeviceAdminReceiver() {
             val appCtx = context.applicationContext
             try {
                 val watchdog = Intent(appCtx, com.ejemplo.locksuite.service.WatchdogForegroundService::class.java)
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    appCtx.startForegroundService(watchdog)
-                } else {
-                    appCtx.startService(watchdog)
-                }
+                com.ejemplo.locksuite.util.ManagedServiceStarter.start(appCtx, watchdog)
             } catch (e: Exception) {
                 android.util.Log.w("DeviceAdminReceiver", "No se pudo arrancar el Watchdog en el alta: ${e.message}")
             }
