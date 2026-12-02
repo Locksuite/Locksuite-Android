@@ -151,7 +151,7 @@ object StoreInstallManager {
         if (isCancelled()) return "Actualización cancelada"
         if (ensured is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.Ready) {
             val v = ensured.variant
-            if (v.apkUrl.startsWith(com.ejemplo.locksuite.mdm.AuroraStoreCatalog.ALLOWED_APK_PREFIX) &&
+            if (com.ejemplo.locksuite.mdm.AuroraStoreCatalog.isAllowedApkUrl(v.apkUrl) &&
                 v.sha256.length == 64 &&
                 v.apkUrl != apkUrl
             ) {
@@ -166,7 +166,8 @@ object StoreInstallManager {
                     awaitSystemInstall = true,
                     onPhaseChange = { phase ->
                         if (phase == "installing") onPhase(StoreInstallCore.Phase.INSTALLING)
-                    }
+                    },
+                    fallbackUrls = v.fallbackUrls
                 ) { progress ->
                     report(progress)
                     reportProgress(app, progress)
@@ -224,7 +225,8 @@ object StoreInstallManager {
         val packageName: String,
         val label: String,
         val sha256: String,
-        val isUpdate: Boolean
+        val isUpdate: Boolean,
+        val fallbackUrls: List<String> = emptyList()
     )
 
     private fun verifyAuroraUpdateSignature(app: Context, file: File, packageName: String): String? {
@@ -267,6 +269,7 @@ object StoreInstallManager {
         initialSha256: String,
         isUpdate: Boolean,
         quiet: Boolean = false,
+        fallbackUrls: List<String> = emptyList(),
         isCancelled: () -> Boolean,
         onPhase: (StoreInstallCore.Phase) -> Unit,
         report: (Int) -> Unit
@@ -285,7 +288,8 @@ object StoreInstallManager {
             awaitSystemInstall = true,
             onPhaseChange = { phase ->
                 if (phase == "installing") onPhase(StoreInstallCore.Phase.INSTALLING)
-            }
+            },
+            fallbackUrls = fallbackUrls
         ) { progress ->
             report(progress)
             reportProgress(app, progress)
@@ -318,7 +322,8 @@ object StoreInstallManager {
                         awaitSystemInstall = true,
                         onPhaseChange = { phase ->
                             if (phase == "installing") onPhase(StoreInstallCore.Phase.INSTALLING)
-                        }
+                        },
+                        fallbackUrls = fresh.fallbackUrls
                     ) { progress ->
                         report(progress)
                         reportProgress(app, progress)
@@ -341,7 +346,8 @@ object StoreInstallManager {
         packageName: String,
         label: String,
         sha256: String,
-        isUpdate: Boolean
+        isUpdate: Boolean,
+        fallbackUrls: List<String> = emptyList()
     ): StoreInstallCore.EnqueueResult {
         val app = context.applicationContext ?: context
         val modeLabel = if (isUpdate) "actualización" else "instalación"
@@ -357,6 +363,7 @@ object StoreInstallManager {
                     initialSha256 = sha256,
                     isUpdate = isUpdate,
                     quiet = false,
+                    fallbackUrls = fallbackUrls,
                     isCancelled = isCancelled,
                     onPhase = reportPhase,
                     report = report
@@ -422,7 +429,8 @@ object StoreInstallManager {
                 packageName = item.packageName,
                 label = item.label,
                 sha256 = item.sha256,
-                isUpdate = item.isUpdate
+                isUpdate = item.isUpdate,
+                fallbackUrls = item.fallbackUrls
             )
             if (res == StoreInstallCore.EnqueueResult.STARTED || res == StoreInstallCore.EnqueueResult.QUEUED) {
                 enqueued++
@@ -447,6 +455,7 @@ object StoreInstallManager {
         apkUrl: String,
         sha256: String,
         isUpdate: Boolean,
+        fallbackUrls: List<String> = emptyList(),
         onProgress: (Int) -> Unit,
         onFinished: (String?) -> Unit
     ): Boolean {
@@ -474,7 +483,8 @@ object StoreInstallManager {
                         } catch (_: Exception) {
                         }
                         null
-                    }
+                    },
+                    fallbackUrls = fallbackUrls
                 ) { progress ->
                     report(progress)
                     reportProgress(app, progress)

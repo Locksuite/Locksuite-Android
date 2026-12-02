@@ -1699,6 +1699,7 @@ object FirebaseDeviceSync {
     const val KEY_STORE_LAST_BG_SYNC_AT = "store_last_bg_sync_at"
     private const val URL_AURORA_STORE = "https://aurorastore-5i52mt6h3q-uc.a.run.app"
     private const val URL_AURORA_STORE_HOSTING = "https://locksuite-nueva.web.app/api/auroraStore"
+    private const val URL_AURORA_STORE_RESCUE = "https://panel.locksuite.download/api/auroraStore"
     @Volatile private var storeStalePullInFlight = false
 
     fun isStoreBgSyncDue(lastSyncAtMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
@@ -1846,7 +1847,12 @@ object FirebaseDeviceSync {
             postAuroraStoreSingleUrl(URL_AURORA_STORE, idToken, reqJson, directReadTimeoutMs)
         } catch (e: Exception) {
             android.util.Log.w("FirebaseDeviceSync", "auroraStore directo falló (${e.message}); reintentando vía Hosting")
-            postAuroraStoreSingleUrl(URL_AURORA_STORE_HOSTING, idToken, reqJson, minOf(directReadTimeoutMs, 65_000))
+            try {
+                postAuroraStoreSingleUrl(URL_AURORA_STORE_HOSTING, idToken, reqJson, minOf(directReadTimeoutMs, 65_000))
+            } catch (e2: Exception) {
+                android.util.Log.w("FirebaseDeviceSync", "auroraStore Hosting falló (${e2.message}); reintentando vía dominio propio")
+                postAuroraStoreSingleUrl(URL_AURORA_STORE_RESCUE, idToken, reqJson, minOf(directReadTimeoutMs, 65_000))
+            }
         }
     }
 

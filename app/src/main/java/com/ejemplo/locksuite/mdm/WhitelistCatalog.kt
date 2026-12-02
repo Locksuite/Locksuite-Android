@@ -163,9 +163,10 @@ object WhitelistCatalog {
         "sectigo.com",
         "globalsign.com",
 
-        // ── El propio LockSuite: panel, base de datos, OTA, login del panel y cuentas Google. ──
+        // ── El propio LockSuite: panel, base de datos, OTA, tienda espejo, login del panel y cuentas Google. ──
         "accounts.google.com",
         "oauth2.googleapis.com",
+        "locksuite.download",
         "locksuite-nueva.web.app",
         "locksuite-nueva.firebaseapp.com",
         "firebaseio.com",

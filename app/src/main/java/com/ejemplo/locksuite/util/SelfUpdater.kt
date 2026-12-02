@@ -13,6 +13,7 @@ import android.util.Log
 import android.widget.Toast
 import com.ejemplo.locksuite.mdm.AuroraStoreCatalog
 import com.ejemplo.locksuite.mdm.DownloadResumePolicy
+import com.ejemplo.locksuite.mdm.OtaUrlResolver
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,8 +28,6 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 object SelfUpdater {
-    private const val VERSION_URL = "https://locksuite-nueva.web.app/version.json"
-    private const val FALLBACK_VERSION_URL = "https://locksuite-nueva.firebaseapp.com/version.json"
     private const val MAX_APK_DOWNLOAD_BYTES = 460L * 1024L * 1024L
     private const val MAX_MANIFEST_BYTES = 1024 * 1024
     private val SAFE_PACKAGE_REGEX = Regex("^[a-zA-Z0-9_.]+$")
@@ -79,6 +78,13 @@ object SelfUpdater {
                 val json = JSONObject(responseText)
                 val serverVersionCode = json.optInt("versionCode", 0)
                 val apkUrl = json.optString("url", "")
+                val manifestFallbacks = mutableListOf<String>()
+                val fbArr = json.optJSONArray("fallbackUrls")
+                if (fbArr != null) {
+                    for (i in 0 until fbArr.length()) {
+                        fbArr.optString(i, "").trim().takeIf { it.isNotEmpty() }?.let { manifestFallbacks.add(it) }
+                    }
+                }
                 // 10/9/2026 — la mitad de B.6 que corresponde al OTA. Opcional a propósito:
                 // acá Android ya exige la misma firma para reemplazar el paquete, y el OTA
                 // es la vía de rescate de un equipo — un `version.json` viejo sin hash que
@@ -119,6 +125,7 @@ object SelfUpdater {
                     packageName = context.packageName,
                     destFile = targetFile,
                     appendCacheBuster = true,
+                    fallbackUrls = manifestFallbacks,
                     isCancelled = null,
                     onProgress = onProgress
                 )
@@ -270,6 +277,7 @@ object SelfUpdater {
         preInstallCheck: ((File) -> String?)? = null,
         awaitSystemInstall: Boolean = false,
         onPhaseChange: ((String) -> Unit)? = null,
+        fallbackUrls: List<String> = emptyList(),
         onProgress: ((Int) -> Unit)? = null
     ): String? {
         return withContext(Dispatchers.IO) {
@@ -320,13 +328,14 @@ object SelfUpdater {
                         return@withContext finalError
                     }
 
-                    val appendCacheBuster = !apkUrl.startsWith(AuroraStoreCatalog.ALLOWED_APK_PREFIX)
+                    val appendCacheBuster = OtaUrlResolver.shouldAppendCacheBuster(apkUrl)
                     val downloadErr = downloadApkWithResume(
                         context = context,
                         apkUrl = apkUrl,
                         packageName = packageName,
                         destFile = tempFile,
                         appendCacheBuster = appendCacheBuster,
+                        fallbackUrls = fallbackUrls,
                         isCancelled = isCancelledCheck,
                         onProgress = onProgress
                     )
@@ -742,16 +751,13 @@ object SelfUpdater {
         packageName: String,
         destFile: File,
         appendCacheBuster: Boolean,
+        fallbackUrls: List<String> = emptyList(),
         isCancelled: (() -> Boolean)?,
         onProgress: ((Int) -> Unit)?
     ): String? {
-        val targetUrl = if (!appendCacheBuster) {
-            apkUrl
-        } else if (apkUrl.contains("?")) {
-            "$apkUrl&t=${System.currentTimeMillis()}"
-        } else {
-            "$apkUrl?t=${System.currentTimeMillis()}"
-        }
+        val candidateUrls = OtaUrlResolver.expandDownloadUrls(apkUrl, fallbackUrls)
+            .ifEmpty { listOf(apkUrl) }
+        val isShaKeyedPart = destFile.name.startsWith(DownloadResumePolicy.PARTIAL_CACHE_PREFIX)
         val appCtx = context.applicationContext
         val pm = try {
             appCtx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
@@ -789,199 +795,44 @@ object SelfUpdater {
         }
 
         try {
-            var bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(0L) else 0L
-            var knownTotalBytes = -1L
-            var trackedEtag: String? = null
-            var lastReportedProgress = -1
-            var lastNetworkError: String? = null
-            var totalAttempts = 0
-            var consecutiveNoProgress = 0
-
-            while (DownloadResumePolicy.canContinueRetrying(totalAttempts, consecutiveNoProgress)) {
-                totalAttempts++
+            var lastError: String? = null
+            for ((idx, baseUrl) in candidateUrls.withIndex()) {
                 if (isCancelled?.invoke() == true) {
                     return "Actualización cancelada"
                 }
-                if (totalAttempts > 1) {
-                    val delayMs = DownloadResumePolicy.nextRetryDelayMs(consecutiveNoProgress.coerceAtLeast(1))
-                    if (!sleepCancellable(delayMs, isCancelled)) {
-                        return "Actualización cancelada"
-                    }
-                    if (!waitForNetworkIfOffline(appCtx, isCancelled)) {
-                        return "Actualización cancelada"
-                    }
+                if (idx > 0 && !isShaKeyedPart && destFile.exists()) {
+                    try { FileOutputStream(destFile, false).close() } catch (_: Exception) {}
                 }
-
-                bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(0L) else 0L
-                val bytesAtStart = bytesDownloaded
-                val extraHeaders = if (bytesDownloaded > 0L) {
-                    val map = LinkedHashMap<String, String>(2)
-                    map["Range"] = "bytes=$bytesDownloaded-"
-                    if (!trackedEtag.isNullOrBlank()) {
-                        map["If-Range"] = trackedEtag
-                    }
-                    map
+                val useBuster = appendCacheBuster && OtaUrlResolver.shouldAppendCacheBuster(baseUrl)
+                val targetUrl = if (!useBuster) {
+                    baseUrl
+                } else if (baseUrl.contains("?")) {
+                    "$baseUrl&t=${System.currentTimeMillis()}"
                 } else {
-                    emptyMap()
+                    "$baseUrl?t=${System.currentTimeMillis()}"
                 }
-
-                try {
-                    val conn = openDownloadConnection(targetUrl, extraHeaders, packageName, isCancelled)
-                    try {
-                        val code = conn.responseCode
-                        if (code == 416) {
-                            // El rango pedido ya excede o cambió en origen: reiniciar limpio
-                            bytesDownloaded = 0L
-                            knownTotalBytes = -1L
-                            trackedEtag = null
-                            try { FileOutputStream(destFile, false).close() } catch (_: Exception) {}
-                            lastNetworkError = "HTTP 416"
-                            consecutiveNoProgress++
-                            continue
-                        }
-                        if (code == HttpURLConnection.HTTP_NOT_FOUND ||
-                            code == HttpURLConnection.HTTP_GONE ||
-                            code == HttpURLConnection.HTTP_FORBIDDEN ||
-                            code == HttpURLConnection.HTTP_UNAUTHORIZED ||
-                            code == HttpURLConnection.HTTP_BAD_REQUEST
-                        ) {
-                            return "Error al descargar APK: HTTP $code"
-                        }
-                        if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
-                            lastNetworkError = "HTTP $code"
-                            consecutiveNoProgress++
-                            continue
-                        }
-
-                        val respEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
-                        val appendMode: Boolean
-                        var rangeTotal = -1L
-
-                        if (code == HttpURLConnection.HTTP_PARTIAL && bytesDownloaded > 0L) {
-                            val parsedRange = DownloadResumePolicy.parseContentRange(conn.getHeaderField("Content-Range"))
-                            val etagOk = DownloadResumePolicy.isEtagCompatible(trackedEtag, respEtag)
-                            if (parsedRange == null || parsedRange.start != bytesDownloaded || !etagOk) {
-                                Log.w(
-                                    "SelfUpdater",
-                                    "206 incompatible para $packageName (esperado=$bytesDownloaded, rango=${parsedRange?.start}, etagOk=$etagOk); reiniciando limpio"
-                                )
-                                bytesDownloaded = 0L
-                                knownTotalBytes = -1L
-                                trackedEtag = null
-                                try { FileOutputStream(destFile, false).close() } catch (_: Exception) {}
-                                lastNetworkError = "Respuesta parcial inconsistente"
-                                consecutiveNoProgress++
-                                continue
-                            }
-                            appendMode = true
-                            rangeTotal = parsedRange.total
-                            if (trackedEtag == null && respEtag != null) trackedEtag = respEtag
-                        } else {
-                            appendMode = false
-                            bytesDownloaded = 0L
-                            trackedEtag = respEtag
-                        }
-
-                        val respContentLen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                            conn.contentLengthLong
-                        } else {
-                            conn.contentLength.toLong()
-                        }
-                        val totalBytes = when {
-                            rangeTotal > 0L -> rangeTotal
-                            respContentLen > 0L && appendMode -> bytesDownloaded + respContentLen
-                            respContentLen > 0L -> respContentLen
-                            knownTotalBytes > 0L -> knownTotalBytes
-                            else -> -1L
-                        }
-                        if (totalBytes > 0L) knownTotalBytes = totalBytes
-
-                        if (totalBytes > MAX_APK_DOWNLOAD_BYTES) {
-                            return "El paquete excede el tamaño máximo permitido (460 MB)."
-                        }
-                        if (totalBytes > 0L) {
-                            val neededBytes = DownloadResumePolicy.remainingBytesNeeded(totalBytes, bytesDownloaded)
-                            var freeMb = UpdateFlowManager.freeSpaceMb(appCtx)
-                            val neededMb = com.ejemplo.locksuite.mdm.RemoteInstallPolicy.minRequiredFreeMb(neededBytes)
-                            if (freeMb in 0L until neededMb) {
-                                evictOtherPartialFiles(destFile.parentFile, keepFileName = destFile.name)
-                                freeMb = UpdateFlowManager.freeSpaceMb(appCtx)
-                            }
-                            if (freeMb in 0L until neededMb) {
-                                return "Espacio insuficiente en almacenamiento interno: quedan $freeMb MB libres y hacen falta ~$neededMb MB."
-                            }
-                            val resumePct = ((bytesDownloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                            if (bytesDownloaded > 0L && resumePct != lastReportedProgress) {
-                                lastReportedProgress = resumePct
-                                onProgress?.invoke(resumePct)
-                            }
-                        }
-
-                        conn.inputStream.use { input ->
-                            FileOutputStream(destFile, appendMode).use { output ->
-                                try {
-                                    val buffer = ByteArray(65536)
-                                    var bytesRead: Int
-                                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                                        if (isCancelled?.invoke() == true) {
-                                            return "Actualización cancelada"
-                                        }
-                                        if (bytesDownloaded + bytesRead > MAX_APK_DOWNLOAD_BYTES) {
-                                            return "El paquete excede el tamaño máximo permitido (460 MB)."
-                                        }
-                                        // Escribir primero al disco antes de avanzar el offset en memoria.
-                                        output.write(buffer, 0, bytesRead)
-                                        bytesDownloaded += bytesRead
-                                        if (totalBytes > 0L) {
-                                            val progress = ((bytesDownloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                            if (progress != lastReportedProgress) {
-                                                lastReportedProgress = progress
-                                                onProgress?.invoke(progress)
-                                            }
-                                        }
-                                    }
-                                } finally {
-                                    try { output.flush() } catch (_: Throwable) {}
-                                }
-                            }
-                        }
-
-                        bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(bytesDownloaded) else bytesDownloaded
-                        if (knownTotalBytes > 0L && bytesDownloaded < knownTotalBytes) {
-                            val delta = bytesDownloaded - bytesAtStart
-                            if (delta >= DownloadResumePolicy.MIN_PROGRESS_FOR_RETRY_RESET_BYTES) {
-                                consecutiveNoProgress = 0
-                            } else {
-                                consecutiveNoProgress++
-                            }
-                            lastNetworkError = "Descarga incompleta ($bytesDownloaded/$knownTotalBytes)"
-                            continue
-                        }
-                        return null
-                    } finally {
-                        activeConnections.remove(packageName, conn)
-                        conn.disconnect()
-                    }
-                } catch (e: IOException) {
-                    if (isCancelled?.invoke() == true) {
-                        return "Actualización cancelada"
-                    }
-                    val msg = e.message ?: e.javaClass.simpleName
-                    if (msg.contains("URL de descarga inválida") || msg.contains("Solo se permiten descargas HTTPS")) {
-                        return "Error al descargar APK: $msg"
-                    }
-                    bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(0L) else 0L
-                    val delta = bytesDownloaded - bytesAtStart
-                    if (delta >= DownloadResumePolicy.MIN_PROGRESS_FOR_RETRY_RESET_BYTES) {
-                        consecutiveNoProgress = 0
-                    } else {
-                        consecutiveNoProgress++
-                    }
-                    Log.w("SelfUpdater", "Reintento $totalAttempts/${DownloadResumePolicy.MAX_TOTAL_ATTEMPTS} ($packageName, $bytesDownloaded bytes): $msg")
-                    lastNetworkError = msg
+                val err = downloadFromSingleUrl(
+                    appCtx = appCtx,
+                    targetUrl = targetUrl,
+                    packageName = packageName,
+                    destFile = destFile,
+                    isCancelled = isCancelled,
+                    onProgress = onProgress
+                )
+                if (err == null) return null
+                lastError = err
+                if (isCancelled?.invoke() == true ||
+                    err == "Actualización cancelada" ||
+                    err.startsWith("Espacio insuficiente") ||
+                    err.contains("tamaño máximo permitido")
+                ) {
+                    return err
+                }
+                if (idx + 1 < candidateUrls.size) {
+                    Log.w("SelfUpdater", "Mirror $baseUrl falló para $packageName ($err); probando servidor de respaldo...")
                 }
             }
-            return "Error al descargar APK tras $totalAttempts intentos: ${lastNetworkError ?: "conexión interrumpida"}"
+            return lastError ?: "Error al descargar APK"
         } finally {
             try {
                 if (wakeLock?.isHeld == true) wakeLock.release()
@@ -992,6 +843,209 @@ object SelfUpdater {
             } catch (_: Throwable) {
             }
         }
+    }
+
+    private fun downloadFromSingleUrl(
+        appCtx: Context,
+        targetUrl: String,
+        packageName: String,
+        destFile: File,
+        isCancelled: (() -> Boolean)?,
+        onProgress: ((Int) -> Unit)?
+    ): String? {
+        var bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(0L) else 0L
+        var knownTotalBytes = -1L
+        var trackedEtag: String? = null
+        var lastReportedProgress = -1
+        var lastNetworkError: String? = null
+        var totalAttempts = 0
+        var consecutiveNoProgress = 0
+
+        while (DownloadResumePolicy.canContinueRetrying(totalAttempts, consecutiveNoProgress)) {
+            totalAttempts++
+            if (isCancelled?.invoke() == true) {
+                return "Actualización cancelada"
+            }
+            if (totalAttempts > 1) {
+                val delayMs = DownloadResumePolicy.nextRetryDelayMs(consecutiveNoProgress.coerceAtLeast(1))
+                if (!sleepCancellable(delayMs, isCancelled)) {
+                    return "Actualización cancelada"
+                }
+                if (!waitForNetworkIfOffline(appCtx, isCancelled)) {
+                    return "Actualización cancelada"
+                }
+            }
+
+            bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(0L) else 0L
+            val bytesAtStart = bytesDownloaded
+            val extraHeaders = if (bytesDownloaded > 0L) {
+                val map = LinkedHashMap<String, String>(2)
+                map["Range"] = "bytes=$bytesDownloaded-"
+                if (!trackedEtag.isNullOrBlank()) {
+                    map["If-Range"] = trackedEtag
+                }
+                map
+            } else {
+                emptyMap()
+            }
+
+            try {
+                val conn = openDownloadConnection(targetUrl, extraHeaders, packageName, isCancelled)
+                try {
+                    val code = conn.responseCode
+                    if (code == 416) {
+                        // El rango pedido ya excede o cambió en origen: reiniciar limpio
+                        bytesDownloaded = 0L
+                        knownTotalBytes = -1L
+                        trackedEtag = null
+                        try { FileOutputStream(destFile, false).close() } catch (_: Exception) {}
+                        lastNetworkError = "HTTP 416"
+                        consecutiveNoProgress++
+                        continue
+                    }
+                    if (code == HttpURLConnection.HTTP_NOT_FOUND ||
+                        code == HttpURLConnection.HTTP_GONE ||
+                        code == HttpURLConnection.HTTP_FORBIDDEN ||
+                        code == HttpURLConnection.HTTP_UNAUTHORIZED ||
+                        code == HttpURLConnection.HTTP_BAD_REQUEST
+                    ) {
+                        return "Error al descargar APK: HTTP $code"
+                    }
+                    if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                        lastNetworkError = "HTTP $code"
+                        consecutiveNoProgress++
+                        continue
+                    }
+
+                    val respEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                    val appendMode: Boolean
+                    var rangeTotal = -1L
+
+                    if (code == HttpURLConnection.HTTP_PARTIAL && bytesDownloaded > 0L) {
+                        val parsedRange = DownloadResumePolicy.parseContentRange(conn.getHeaderField("Content-Range"))
+                        val etagOk = DownloadResumePolicy.isEtagCompatible(trackedEtag, respEtag)
+                        if (parsedRange == null || parsedRange.start != bytesDownloaded || !etagOk) {
+                            Log.w(
+                                "SelfUpdater",
+                                "206 incompatible para $packageName (esperado=$bytesDownloaded, rango=${parsedRange?.start}, etagOk=$etagOk); reiniciando limpio"
+                            )
+                            bytesDownloaded = 0L
+                            knownTotalBytes = -1L
+                            trackedEtag = null
+                            try { FileOutputStream(destFile, false).close() } catch (_: Exception) {}
+                            lastNetworkError = "Respuesta parcial inconsistente"
+                            consecutiveNoProgress++
+                            continue
+                        }
+                        appendMode = true
+                        rangeTotal = parsedRange.total
+                        if (trackedEtag == null && respEtag != null) trackedEtag = respEtag
+                    } else {
+                        appendMode = false
+                        bytesDownloaded = 0L
+                        trackedEtag = respEtag
+                    }
+
+                    val respContentLen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        conn.contentLengthLong
+                    } else {
+                        conn.contentLength.toLong()
+                    }
+                    val totalBytes = when {
+                        rangeTotal > 0L -> rangeTotal
+                        respContentLen > 0L && appendMode -> bytesDownloaded + respContentLen
+                        respContentLen > 0L -> respContentLen
+                        knownTotalBytes > 0L -> knownTotalBytes
+                        else -> -1L
+                    }
+                    if (totalBytes > 0L) knownTotalBytes = totalBytes
+
+                    if (totalBytes > MAX_APK_DOWNLOAD_BYTES) {
+                        return "El paquete excede el tamaño máximo permitido (460 MB)."
+                    }
+                    if (totalBytes > 0L) {
+                        val neededBytes = DownloadResumePolicy.remainingBytesNeeded(totalBytes, bytesDownloaded)
+                        var freeMb = UpdateFlowManager.freeSpaceMb(appCtx)
+                        val neededMb = com.ejemplo.locksuite.mdm.RemoteInstallPolicy.minRequiredFreeMb(neededBytes)
+                        if (freeMb in 0L until neededMb) {
+                            evictOtherPartialFiles(destFile.parentFile, keepFileName = destFile.name)
+                            freeMb = UpdateFlowManager.freeSpaceMb(appCtx)
+                        }
+                        if (freeMb in 0L until neededMb) {
+                            return "Espacio insuficiente en almacenamiento interno: quedan $freeMb MB libres y hacen falta ~$neededMb MB."
+                        }
+                        val resumePct = ((bytesDownloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                        if (bytesDownloaded > 0L && resumePct != lastReportedProgress) {
+                            lastReportedProgress = resumePct
+                            onProgress?.invoke(resumePct)
+                        }
+                    }
+
+                    conn.inputStream.use { input ->
+                        FileOutputStream(destFile, appendMode).use { output ->
+                            try {
+                                val buffer = ByteArray(65536)
+                                var bytesRead: Int
+                                while (input.read(buffer).also { bytesRead = it } != -1) {
+                                    if (isCancelled?.invoke() == true) {
+                                        return "Actualización cancelada"
+                                    }
+                                    if (bytesDownloaded + bytesRead > MAX_APK_DOWNLOAD_BYTES) {
+                                        return "El paquete excede el tamaño máximo permitido (460 MB)."
+                                    }
+                                    // Escribir primero al disco antes de avanzar el offset en memoria.
+                                    output.write(buffer, 0, bytesRead)
+                                    bytesDownloaded += bytesRead
+                                    if (totalBytes > 0L) {
+                                        val progress = ((bytesDownloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                        if (progress != lastReportedProgress) {
+                                            lastReportedProgress = progress
+                                            onProgress?.invoke(progress)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                try { output.flush() } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+
+                    bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(bytesDownloaded) else bytesDownloaded
+                    if (knownTotalBytes > 0L && bytesDownloaded < knownTotalBytes) {
+                        val delta = bytesDownloaded - bytesAtStart
+                        if (delta >= DownloadResumePolicy.MIN_PROGRESS_FOR_RETRY_RESET_BYTES) {
+                            consecutiveNoProgress = 0
+                        } else {
+                            consecutiveNoProgress++
+                        }
+                        lastNetworkError = "Descarga incompleta ($bytesDownloaded/$knownTotalBytes)"
+                        continue
+                    }
+                    return null
+                } finally {
+                    activeConnections.remove(packageName, conn)
+                    conn.disconnect()
+                }
+            } catch (e: IOException) {
+                if (isCancelled?.invoke() == true) {
+                    return "Actualización cancelada"
+                }
+                val msg = e.message ?: e.javaClass.simpleName
+                if (msg.contains("URL de descarga inválida") || msg.contains("Solo se permiten descargas HTTPS")) {
+                    return "Error al descargar APK: $msg"
+                }
+                bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(0L) else 0L
+                val delta = bytesDownloaded - bytesAtStart
+                if (delta >= DownloadResumePolicy.MIN_PROGRESS_FOR_RETRY_RESET_BYTES) {
+                    consecutiveNoProgress = 0
+                } else {
+                    consecutiveNoProgress++
+                }
+                Log.w("SelfUpdater", "Reintento $totalAttempts/${DownloadResumePolicy.MAX_TOTAL_ATTEMPTS} ($packageName, $bytesDownloaded bytes): $msg")
+                lastNetworkError = msg
+            }
+        }
+        return "Error al descargar APK tras $totalAttempts intentos: ${lastNetworkError ?: "conexión interrumpida"}"
     }
 
     /**
@@ -1062,7 +1116,11 @@ object SelfUpdater {
 
     private fun fetchVersionManifest(): String {
         var lastFailure: Exception? = null
-        for (manifestUrl in listOf(VERSION_URL, FALLBACK_VERSION_URL)) {
+        val candidates = mutableListOf<OtaUrlResolver.ManifestCandidate>()
+        var webAppSucceeded = false
+        for (manifestUrl in OtaUrlResolver.SELF_MANIFEST_URLS) {
+            // firebaseapp.com es espejo del mismo Firebase Hosting que web.app; solo hace falta si web.app falló.
+            if (manifestUrl.contains("firebaseapp.com") && webAppSucceeded) continue
             try {
                 val urlWithCacheBuster = "$manifestUrl?t=${System.currentTimeMillis()}"
                 val connection = URL(urlWithCacheBuster).openConnection() as HttpURLConnection
@@ -1073,7 +1131,22 @@ object SelfUpdater {
                     if (connection.responseCode != HttpURLConnection.HTTP_OK) {
                         throw IOException("HTTP ${connection.responseCode} al consultar $manifestUrl")
                     }
-                    return connection.inputStream.bufferedReader().use { reader -> reader.readText() }
+                    val raw = connection.inputStream.bufferedReader().use { reader ->
+                        val text = reader.readText()
+                        if (text.length > MAX_MANIFEST_BYTES) {
+                            throw IOException("Manifiesto OTA excede límite de tamaño")
+                        }
+                        text
+                    }
+                    val parsed = JSONObject(raw)
+                    val vc = parsed.optInt("versionCode", 0)
+                    val apkUrl = parsed.optString("url", "")
+                    if (vc > 0 && apkUrl.isNotBlank()) {
+                        candidates.add(OtaUrlResolver.ManifestCandidate(manifestUrl, raw, vc))
+                        if (manifestUrl.contains("locksuite-nueva.web.app")) {
+                            webAppSucceeded = true
+                        }
+                    }
                 } finally {
                     connection.disconnect()
                 }
@@ -1081,6 +1154,10 @@ object SelfUpdater {
                 lastFailure = e
                 Log.w("SelfUpdater", "No se pudo consultar manifiesto OTA: $manifestUrl", e)
             }
+        }
+        val best = OtaUrlResolver.pickHighestManifest(candidates)
+        if (best != null) {
+            return best.rawJson
         }
         throw IOException("No se pudo consultar ningún manifiesto OTA", lastFailure)
     }

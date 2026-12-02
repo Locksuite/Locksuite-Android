@@ -23,6 +23,7 @@ admin.initializeApp({
 const ALLOWED_ADMIN_ORIGINS = new Set([
   "https://locksuite-nueva.web.app",
   "https://locksuite-nueva.firebaseapp.com",
+  "https://panel.locksuite.download",
   "http://localhost:5000",
   "http://127.0.0.1:5000",
   "http://localhost:8080",
@@ -368,7 +369,10 @@ function isTrustedRemoteInstallUrl(url) {
   const trimmed = url.trim();
   if (!trimmed || trimmed.includes("..") || /[\s\u0000-\u001f\u007f]/.test(trimmed)) return false;
   return trimmed.startsWith(`https://storage.googleapis.com/${STORE_APKS_BUCKET}/`) ||
-    trimmed.startsWith("https://locksuite-nueva.web.app/");
+    trimmed.startsWith("https://store.locksuite.download/") ||
+    trimmed.startsWith("https://ota.locksuite.download/") ||
+    trimmed.startsWith("https://locksuite-nueva.web.app/") ||
+    trimmed.startsWith("https://locksuite-nueva.firebaseapp.com/");
 }
 function isValidRemoteInstallSource(auroraPkg, classicPkg) {
   if (auroraPkg && typeof auroraPkg === "object" && String(auroraPkg.status || "").toLowerCase() === "ready") {
@@ -949,6 +953,7 @@ const CLASSIC_NEVER_OFFERED = new Set([
 const CLASSIC_UPLOAD_ORIGINS = new Set([
   "https://locksuite-nueva.web.app",
   "https://locksuite-nueva.firebaseapp.com",
+  "https://panel.locksuite.download",
   "http://localhost:5000",
   "http://127.0.0.1:5000",
 ]);

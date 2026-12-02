@@ -49,6 +49,8 @@ SUITES=(
   # 26/11/2026 (B.132) — Tienda Aurora (tercera tienda silenciosa)
   "com.ejemplo.locksuite.mdm.AuroraStoreCatalogTest|mdm/PlayStoreCatalog.kt mdm/AuroraStoreCatalog.kt|mdm/AuroraStoreCatalogTest.kt"
   "com.ejemplo.locksuite.ui.aurora.AuroraStoreUiLogicTest|mdm/PlayStoreCatalog.kt ui/aurora/AuroraStoreText.kt|ui/aurora/AuroraStoreUiLogicTest.kt"
+  # 2/12/2026 — Resolución multi-servidor OTA y Tienda (locksuite.download + Google)
+  "com.ejemplo.locksuite.mdm.OtaUrlResolverTest|mdm/OtaUrlResolver.kt|mdm/OtaUrlResolverTest.kt"
 )
 
 declare -A SEEN=()

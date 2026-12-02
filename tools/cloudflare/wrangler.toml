@@ -1,0 +1,11 @@
+name = "locksuite-store-proxy"
+main = "store_proxy_worker.js"
+compatibility_date = "2025-11-01"
+
+routes = [
+  { pattern = "store.locksuite.download", custom_domain = true }
+]
+
+[[r2_buckets]]
+binding = "STORE_BUCKET"
+bucket_name = "locksuite-store"

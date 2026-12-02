@@ -1393,7 +1393,10 @@
   /* ── Instalación remota silenciosa (B.137) ── */
   const RI_TRUSTED_PREFIXES = [
     "https://storage.googleapis.com/locksuite-nueva-store-apks/",
-    "https://locksuite-nueva.web.app/"
+    "https://store.locksuite.download/",
+    "https://ota.locksuite.download/",
+    "https://locksuite-nueva.web.app/",
+    "https://locksuite-nueva.firebaseapp.com/"
   ];
   const RI_SHA256_RE = /^[0-9a-fA-F]{64}$/;
   const RI_PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;

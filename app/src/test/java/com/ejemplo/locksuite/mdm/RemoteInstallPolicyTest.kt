@@ -34,6 +34,9 @@ class RemoteInstallPolicyTest {
     fun `isTrustedApkUrl acepta solo origenes oficiales sin traversal ni espacios`() {
         assertTrue(RemoteInstallPolicy.isTrustedApkUrl(gcsUrl))
         assertTrue(RemoteInstallPolicy.isTrustedApkUrl(hostingUrl))
+        assertTrue(RemoteInstallPolicy.isTrustedApkUrl("https://store.locksuite.download/aurora/com_waze/app.apks"))
+        assertTrue(RemoteInstallPolicy.isTrustedApkUrl("https://ota.locksuite.download/classic/app.apk"))
+        assertTrue(RemoteInstallPolicy.isTrustedApkUrl("https://locksuite-nueva.firebaseapp.com/wallpapers.apk"))
         assertFalse(RemoteInstallPolicy.isTrustedApkUrl("https://evil.com/app.apk"))
         assertFalse(RemoteInstallPolicy.isTrustedApkUrl("http://storage.googleapis.com/locksuite-nueva-store-apks/a.apk"))
         assertFalse(RemoteInstallPolicy.isTrustedApkUrl(gcsUrl + "/../secret.apk"))
@@ -212,5 +215,55 @@ class RemoteInstallPolicyTest {
             deviceSdk = 28
         )
         assertTrue(api28Res is Resolution.Rejected)
+    }
+
+    @Test
+    fun `resolveCandidate propaga fallbackUrls validas tanto en aurora como en clasica`() {
+        val auroraFallback = "https://store.locksuite.download/aurora/com_kiloo_subwaysurf/app.apks"
+        val pkg = AuroraPackage(
+            packageName = "com.kiloo.subwaysurf",
+            title = "Subway",
+            versionCode = 20L,
+            versionName = "2.0",
+            status = AuroraStoreCatalog.STATUS_READY,
+            error = null,
+            updatedAt = 1L,
+            hasObb = false,
+            variants = mapOf(
+                "arm64_v8a" to AuroraVariant(
+                    key = "arm64_v8a",
+                    apkUrl = gcsUrl,
+                    sha256 = validSha,
+                    sizeBytes = 100L,
+                    versionCode = 20L,
+                    versionName = "2.0",
+                    splitCount = 1,
+                    bundleFormat = "apks",
+                    abis = listOf("arm64-v8a"),
+                    fallbackUrls = listOf(auroraFallback, "https://evil.example.com/bad.apks")
+                )
+            )
+        )
+        val resAurora = RemoteInstallPolicy.resolveCandidate(
+            packageName = "com.kiloo.subwaysurf",
+            auroraPkg = pkg,
+            deviceAbis = listOf("arm64-v8a"),
+            classicLabel = null,
+            classicUrl = null,
+            classicSha256 = null,
+            deviceSdk = 33
+        ) as Resolution.Allowed
+        assertEquals(listOf(auroraFallback), resAurora.candidate.fallbackUrls)
+
+        val resClassic = RemoteInstallPolicy.resolveCandidate(
+            packageName = "com.example.wallpapers",
+            auroraPkg = null,
+            deviceAbis = listOf("arm64-v8a"),
+            classicLabel = "Wallpapers",
+            classicUrl = hostingUrl,
+            classicSha256 = validSha2
+        ) as Resolution.Allowed
+        assertEquals(hostingUrl, resClassic.candidate.apkUrl)
+        assertEquals(emptyList<String>(), resClassic.candidate.fallbackUrls)
     }
 }

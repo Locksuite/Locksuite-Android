@@ -100,12 +100,14 @@ class MainActivity : AppCompatActivity() {
          */
         private val PANEL_ALLOWED_HOSTS = setOf(
             "locksuite-nueva.web.app",
-            "locksuite-nueva.firebaseapp.com"
+            "locksuite-nueva.firebaseapp.com",
+            "panel.locksuite.download"
         )
 
         private val NAV_ALLOWED_HOSTS = setOf(
             "locksuite-nueva.web.app",
             "locksuite-nueva.firebaseapp.com",
+            "panel.locksuite.download",
             "accounts.google.com"
         )
 
@@ -138,6 +140,9 @@ class MainActivity : AppCompatActivity() {
         private val RESOURCE_ALLOWED_HOSTS = setOf(
             "www.gstatic.com",                                  // SDK de Firebase
             "apis.google.com",                                  // iframe de Firebase Auth
+            "panel.locksuite.download",                         // dominio propio de respaldo
+            "ota.locksuite.download",                           // dominio propio OTA
+            "store.locksuite.download",                         // dominio propio Tienda
             "sendcommandv8-687828714595.us-central1.run.app",   // Cloud Function sendCommandV8
             "checkplayapps-5i52mt6h3q-uc.a.run.app",            // Cloud Function checkPlayApps
             "classicstoreapk-5i52mt6h3q-uc.a.run.app",          // Cloud Function classicStoreApk

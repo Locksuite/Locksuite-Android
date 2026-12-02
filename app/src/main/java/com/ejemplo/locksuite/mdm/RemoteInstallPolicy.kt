@@ -15,7 +15,11 @@ object RemoteInstallPolicy {
 
     val TRUSTED_APK_PREFIXES = listOf(
         AuroraStoreCatalog.ALLOWED_APK_PREFIX,
-        "https://locksuite-nueva.web.app/"
+        "https://store.locksuite.download/",
+        "https://ota.locksuite.download/",
+        "https://locksuite-nueva.web.app/",
+        "https://locksuite-nueva.firebaseapp.com/",
+        "https://panel.locksuite.download/"
     )
 
     private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
@@ -38,7 +42,8 @@ object RemoteInstallPolicy {
         val sha256: String,
         val versionCode: Long,
         val sizeBytes: Long,
-        val source: String
+        val source: String,
+        val fallbackUrls: List<String> = emptyList()
     )
 
     sealed class Resolution {
@@ -118,7 +123,11 @@ object RemoteInstallPolicy {
                         sha256 = variant.sha256.trim().lowercase(Locale.ROOT),
                         versionCode = variant.versionCode,
                         sizeBytes = variant.sizeBytes,
-                        source = "aurora"
+                        source = "aurora",
+                        fallbackUrls = variant.fallbackUrls.mapNotNull { raw ->
+                            val clean = raw.trim()
+                            if (clean != variant.apkUrl.trim() && isTrustedApkUrl(clean)) clean else null
+                        }.distinct()
                     )
                 )
             }

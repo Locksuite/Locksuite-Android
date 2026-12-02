@@ -271,4 +271,46 @@ class AuroraStoreCatalogTest {
         // Rotación v3.1 parseada en signerSha256s
         assertEquals(setOf("c".repeat(64), "d".repeat(64)), vApi30.allSigners())
     }
+
+    @Test
+    fun isAllowedApkUrl_and_fallbackUrls_supportMultiServerDomains() {
+        assertTrue(AuroraStoreCatalog.isAllowedApkUrl("https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/x/1.apks"))
+        assertTrue(AuroraStoreCatalog.isAllowedApkUrl("https://store.locksuite.download/aurora/x/1.apks"))
+        assertTrue(AuroraStoreCatalog.isAllowedApkUrl("https://ota.locksuite.download/classic/app.apk"))
+        assertTrue(!AuroraStoreCatalog.isAllowedApkUrl("https://evil.example.com/aurora/x/1.apks"))
+
+        val json = """
+            {
+              "com_example_app": {
+                "packageName": "com.example.app",
+                "title": "App",
+                "versionCode": 10,
+                "versionName": "1.0",
+                "status": "ready",
+                "variants": {
+                  "arm64_v8a": {
+                    "apkUrl": "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_example_app/10.apk",
+                    "fallbackUrls": [
+                      "https://store.locksuite.download/aurora/com_example_app/10.apk",
+                      "https://evil.example.com/blocked.apk"
+                    ],
+                    "sha256": "$goodSha",
+                    "sizeBytes": 1000,
+                    "versionCode": 10,
+                    "versionName": "1.0",
+                    "splitCount": 0,
+                    "bundleFormat": "apk",
+                    "abis": ["arm64-v8a"]
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = AuroraStoreCatalog.parsePackages(json)!!["com.example.app"]!!
+        val variant = parsed.variants["arm64_v8a"]!!
+        assertEquals(
+            listOf("https://store.locksuite.download/aurora/com_example_app/10.apk"),
+            variant.fallbackUrls
+        )
+    }
 }

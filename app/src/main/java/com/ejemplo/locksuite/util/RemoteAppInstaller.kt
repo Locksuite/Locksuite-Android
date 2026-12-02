@@ -202,6 +202,7 @@ object RemoteAppInstaller {
             apkUrl = candidate.apkUrl,
             sha256 = candidate.sha256,
             isUpdate = isUpdate,
+            fallbackUrls = candidate.fallbackUrls,
             onProgress = { pct ->
                 val nowEl = SystemClock.elapsedRealtime()
                 if (pct >= 100 ||

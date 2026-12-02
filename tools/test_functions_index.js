@@ -646,6 +646,17 @@ test("INSTALL_APP exige PIN, valida paquete/fuente SHA-256, respeta super-admin 
           },
         },
       },
+      com_cf_mirror: {
+        packageName: "com.cf.mirror",
+        status: "ready",
+        variants: {
+          universal: {
+            apkUrl: "https://store.locksuite.download/aurora/com_cf_mirror/app.apks",
+            sha256: sha,
+            versionCode: 2,
+          },
+        },
+      },
     },
   };
 
@@ -687,6 +698,13 @@ test("INSTALL_APP exige PIN, valida paquete/fuente SHA-256, respeta super-admin 
   assert.strictEqual(Number(msg.data.expiresAt) - Number(msg.data.timestamp), 24 * 60 * 60 * 1000);
   const logEntries = Object.values(state.db.commandLog[DEV] || {});
   assert.ok(logEntries.some((x) => x.command === "INSTALL_APP" && x.sentBy === "adm1"));
+
+  // URL oficial de espejo Cloudflare (`store.locksuite.download`) también habilitada para INSTALL_APP
+  const okCf = await send({ deviceId: DEV, command: "INSTALL_APP", packages: ["com.cf.mirror"], devicePin: PIN }, "tok-admin");
+  assert.strictEqual(okCf.statusCode, 200, JSON.stringify(okCf.body));
+  const msgCf = state.fcm[state.fcm.length - 1];
+  assert.strictEqual(msgCf.data.command, "INSTALL_APP");
+  assert.strictEqual(msgCf.data.packages, "com.cf.mirror");
 });
 
 test("deviceSyncMissing autentica equipo, filtra bloqueadas/junk/listas, usa solo espejos (tope 4) y aplica rate limit", async () => {

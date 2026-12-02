@@ -37,8 +37,8 @@
 ### 1.4 Dominio Propio como Puente de Rescate (Anti-Lock-in y Anti-Techloq)
 - [x] Investigar y elegir registrador confiable y económico (Cloudflare / Porkbun / Spaceship — ver análisis) — *Investigado el 2/12/2026: Cloudflare Registrar.*
 - [x] Registrar dominio propio y delegar DNS en Cloudflare — *Completado el 2/12/2026: **`locksuite.download`** activo en Cloudflare (`Israel.chueke@gmail.com`).*
-- [ ] Configurar `ota.tudominio.com` (apuntando a `version.json` / APKs) y `panel.tudominio.com` (apuntando a Firebase Hosting).
-- [ ] Actualizar la app Android para consultar `ota.tudominio.com` primero (con fallback al dominio actual) para poder migrar toda la flota de servidor en 10 minutos ante cualquier bloqueo.
+- [x] Configurar `ota.locksuite.download` (R2 público `locksuite-ota` con `version.json`, APKs OTA y `/classic/` de Tienda Clásica) y `store.locksuite.download` (Cloudflare Worker `locksuite-store-proxy` + R2 `locksuite-store` con fallback streaming hacia GCS y `ota.locksuite.download`) — *Completado y verificado en vivo por HTTPS (`200`/`206` Range) el 2/12/2026.* *(Pendiente: conectar `panel.locksuite.download` en Hosting/Pages si se requiere panel web fuera de `web.app`; ya quedó permitido en `admin-app` y backend).*
+- [x] Actualizar la app Android (`OtaUrlResolver.kt`, `SelfUpdater.kt`, `AuroraStoreCatalog.kt`, `RemoteInstallPolicy.kt`, `StoreInstallManager.kt`, `WhitelistCatalog.kt`), backend/panel, `version.json` y `deploy_all.ps1` para consultar múltiples servidores (`ota.locksuite.download` / `store.locksuite.download` + Google/GitHub) con conmutación automática ante fallos — *Implementado y verificado en PC el 2/12/2026 (`B.145`), incluido desde `0.7.11` (`174`); pendiente confirmación final en equipo físico.*
 
 ---
 

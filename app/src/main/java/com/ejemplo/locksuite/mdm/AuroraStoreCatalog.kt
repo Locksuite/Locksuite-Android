@@ -13,8 +13,23 @@ import java.util.Locale
 object AuroraStoreCatalog {
 
     const val ALLOWED_APK_PREFIX = "https://storage.googleapis.com/locksuite-nueva-store-apks/"
+    val ALLOWED_APK_PREFIXES: List<String> = listOf(
+        ALLOWED_APK_PREFIX,
+        "https://store.locksuite.download/",
+        "https://ota.locksuite.download/"
+    )
     const val STATUS_READY = "ready"
     private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+    fun isAllowedApkUrl(rawUrl: String?): Boolean {
+        if (rawUrl == null) return false
+        for (ch in rawUrl) {
+            if (ch.code < 0x20 || ch.code == 0x7f || ch.isWhitespace()) return false
+        }
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed.contains("..")) return false
+        return ALLOWED_APK_PREFIXES.any { trimmed.startsWith(it) }
+    }
 
     data class AuroraVariant(
         val key: String,
@@ -29,7 +44,8 @@ object AuroraStoreCatalog {
         val source: String = "",
         val signerSha256: String? = null,
         val minSdk: Int = 0,
-        val signerSha256s: Set<String> = emptySet()
+        val signerSha256s: Set<String> = emptySet(),
+        val fallbackUrls: List<String> = emptyList()
     ) {
         fun allSigners(): Set<String> {
             val out = LinkedHashSet<String>(signerSha256s.size + 1)
@@ -180,7 +196,10 @@ object AuroraStoreCatalog {
         fallbackVn: String
     ): AuroraVariant? {
         val url = optString(m, "apkUrl")
-        if (!url.startsWith(ALLOWED_APK_PREFIX)) return null
+        if (!isAllowedApkUrl(url)) return null
+        val fallbackUrls = (m["fallbackUrls"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.takeIf { u -> isAllowedApkUrl(u) && u != url } }
+            ?: emptyList()
         val sha = optString(m, "sha256").lowercase(Locale.ROOT)
         if (!SHA256_REGEX.matches(sha)) return null
         val vc = optLong(m, "versionCode", fallbackVc)
@@ -215,7 +234,8 @@ object AuroraStoreCatalog {
             source = source,
             signerSha256 = signerSha256,
             minSdk = minSdk,
-            signerSha256s = signerSha256s
+            signerSha256s = signerSha256s,
+            fallbackUrls = fallbackUrls
         )
     }
 

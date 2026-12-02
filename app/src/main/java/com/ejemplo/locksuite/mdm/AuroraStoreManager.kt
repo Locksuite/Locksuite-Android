@@ -225,7 +225,8 @@ object AuroraStoreManager {
             packageName = packageName,
             label = label,
             sha256 = variant.sha256,
-            isUpdate = isUpdate
+            isUpdate = isUpdate,
+            fallbackUrls = variant.fallbackUrls
         )
         return when (res) {
             StoreInstallCore.EnqueueResult.STARTED,
@@ -267,7 +268,7 @@ object AuroraStoreManager {
         }
         val selected = variant ?: variantForDevice(ctx, packageName)
             ?: return StoreInstallCore.EnqueueResult.REJECTED to "No hay versión compatible en el servidor para este equipo."
-        if (!selected.apkUrl.startsWith(AuroraStoreCatalog.ALLOWED_APK_PREFIX) || selected.sha256.length != 64) {
+        if (!AuroraStoreCatalog.isAllowedApkUrl(selected.apkUrl) || selected.sha256.length != 64) {
             return StoreInstallCore.EnqueueResult.REJECTED to "La copia del servidor no tiene huella SHA-256 válida."
         }
         if (selected.versionCode <= installedVc) {
@@ -282,7 +283,8 @@ object AuroraStoreManager {
             packageName = packageName,
             label = label,
             sha256 = selected.sha256,
-            isUpdate = true
+            isUpdate = true,
+            fallbackUrls = selected.fallbackUrls
         )
         return when (res) {
             StoreInstallCore.EnqueueResult.STARTED,
@@ -313,14 +315,15 @@ object AuroraStoreManager {
         val items = ArrayList<StoreInstallManager.AuroraBatchItem>(targets.size)
         for (row in targets) {
             val v = row.variant ?: continue
-            if (!v.apkUrl.startsWith(AuroraStoreCatalog.ALLOWED_APK_PREFIX) || v.sha256.length != 64) continue
+            if (!AuroraStoreCatalog.isAllowedApkUrl(v.apkUrl) || v.sha256.length != 64) continue
             items.add(
                 StoreInstallManager.AuroraBatchItem(
                     apkUrl = v.apkUrl,
                     packageName = row.packageName,
                     label = row.label,
                     sha256 = v.sha256,
-                    isUpdate = true
+                    isUpdate = true,
+                    fallbackUrls = v.fallbackUrls
                 )
             )
         }

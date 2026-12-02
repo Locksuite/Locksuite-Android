@@ -140,6 +140,15 @@ if (Test-Path $versionJsonFile) {
     } else {
         $jsonContent | Add-Member -NotePropertyName "sha256" -NotePropertyValue $apkSha256
     }
+    $fallbackApks = @(
+        "https://ota.locksuite.download/locksuite-latest.apk",
+        "https://locksuite-nueva.firebaseapp.com/locksuite-latest.apk"
+    )
+    if ($jsonContent.PSObject.Properties.Name -contains "fallbackUrls") {
+        $jsonContent.fallbackUrls = $fallbackApks
+    } else {
+        $jsonContent | Add-Member -NotePropertyName "fallbackUrls" -NotePropertyValue $fallbackApks
+    }
     $jsonText = $jsonContent | ConvertTo-Json -Depth 10
     [System.IO.File]::WriteAllText($versionJsonFile, $jsonText, [System.Text.UTF8Encoding]::new($false))
     Write-Host "version.json actualizado con sha256." -ForegroundColor Green
@@ -176,6 +185,18 @@ try {
     }
 } finally {
     Pop-Location
+}
+
+# 6b. Sincronizar espejo OTA publico en Cloudflare R2 (ota.locksuite.download)
+$otaR2Ok = $false
+if (Test-Path "tools/sync_ota_r2.py") {
+    Write-Host "Sincronizando OTA publico en Cloudflare R2 (ota.locksuite.download)..." -ForegroundColor Yellow
+    try {
+        Invoke-NativeChecked "sync_ota_r2.py" { python tools/sync_ota_r2.py --verify-https }
+        $otaR2Ok = $true
+    } catch {
+        Write-Warning "Fallo la sincronizacion de ota.locksuite.download (R2): $_. Firebase sigue publicado."
+    }
 }
 
 # 7. Commit, tag y push doble (GitHub + GitLab)
@@ -231,6 +252,7 @@ Write-Host ""
 Write-Host "================ RESUMEN DEL DESPLIEGUE ($VersionName / $newCode) ================" -ForegroundColor Cyan
 Write-Host ("  Firebase Hosting/DB : OK") -ForegroundColor Green
 Write-Host ("  Firebase Functions  : " + $(if ($functionsOk) { "OK" } else { "CON ADVERTENCIA (ver arriba)" })) -ForegroundColor $(if ($functionsOk) { "Green" } else { "Yellow" })
+Write-Host ("  Cloudflare OTA R2   : " + $(if ($otaR2Ok) { "OK (ota.locksuite.download)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($otaR2Ok) { "Green" } else { "Yellow" })
 Write-Host ("  GitHub (origin)     : " + $(if ($githubOk) { "OK (main + $releaseTag)" } else { "FALLA" })) -ForegroundColor $(if ($githubOk) { "Green" } else { "Red" })
 Write-Host ("  GitLab (gitlab)     : " + $(if ($gitlabOk) { "OK (main + $releaseTag)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($gitlabOk) { "Green" } else { "Yellow" })
 Write-Host ("  Respaldo R2 + Local : " + $(if ($backupOk) { "OK" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($backupOk) { "Green" } else { "Yellow" })
