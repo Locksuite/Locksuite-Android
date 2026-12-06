@@ -14,13 +14,13 @@ android {
         applicationId = "com.ejemplo.locksuite"
         minSdk = 24
         targetSdk = 34
-        versionCode = 174
-        versionName = "0.7.11"
+        versionCode = 175
+        versionName = "0.7.12"
 
         ndk {
-            // Antes solo arm64-v8a: la app no se podÃ­a instalar en NINGÃšN equipo de 32
-            // bits (armeabi-v7a), que sigue siendo comÃºn en celulares Android mÃ¡s
-            // viejos/econÃ³micos â€” justo el perfil que muchas veces se reutiliza como
+            // Antes solo arm64-v8a: la app no se podÃƒÂ­a instalar en NINGÃƒÅ¡N equipo de 32
+            // bits (armeabi-v7a), que sigue siendo comÃƒÂºn en celulares Android mÃƒÂ¡s
+            // viejos/econÃƒÂ³micos Ã¢â‚¬â€ justo el perfil que muchas veces se reutiliza como
             // "celular kosher". Restaurado armeabi-v7a.
             abiFilters.addAll(setOf("arm64-v8a", "armeabi-v7a"))
         }
@@ -44,14 +44,14 @@ android {
 
     buildTypes {
         release {
-            // ðŸ›‘ Antes false: sin R8, decompilar el .apk devuelve nombres de clases,
-            // mÃ©todos y campos EXACTAMENTE como en el cÃ³digo fuente (asÃ­ se encontrÃ³
-            // en segundos el problema de la contraseÃ±a maestra, ver informe de
-            // auditorÃ­a Â§1.1/Â§1.6). Activado junto con reglas conservadoras en
+            // Ã°Å¸â€ºâ€˜ Antes false: sin R8, decompilar el .apk devuelve nombres de clases,
+            // mÃƒÂ©todos y campos EXACTAMENTE como en el cÃƒÂ³digo fuente (asÃƒÂ­ se encontrÃƒÂ³
+            // en segundos el problema de la contraseÃƒÂ±a maestra, ver informe de
+            // auditorÃƒÂ­a Ã‚Â§1.1/Ã‚Â§1.6). Activado junto con reglas conservadoras en
             // proguard-rules.pro. IMPORTANTE: no se pudo compilar/probar un build de
-            // Android en el entorno donde se hizo este cambio â€” antes de publicar,
-            // generÃ¡ un build de release real y probÃ¡ TODAS las funciones a mano
-            // (VPN, accesibilidad, FCM, actualizaciÃ³n OTA, exportar/importar
+            // Android en el entorno donde se hizo este cambio Ã¢â‚¬â€ antes de publicar,
+            // generÃƒÂ¡ un build de release real y probÃƒÂ¡ TODAS las funciones a mano
+            // (VPN, accesibilidad, FCM, actualizaciÃƒÂ³n OTA, exportar/importar
             // presets), no solo que compile.
             isMinifyEnabled = true
             isShrinkResources = true
@@ -142,7 +142,7 @@ dependencies {
     // WorkManager (Watchdog)
     implementation(libs.androidx.work.runtime.ktx)
 
-    // EscÃ¡ner de QR del microvisor de verificaciones de Google (B.92, 22/10/2026).
+    // EscÃƒÂ¡ner de QR del microvisor de verificaciones de Google (B.92, 22/10/2026).
     // CameraX para la vista previa y los cuadros; ZXing (solo Java, sin servicios de
     // Google ni red) para leer el QR. Ver ui/verification/GoogleQrScanner.kt.
     implementation(libs.androidx.camera.camera2)
