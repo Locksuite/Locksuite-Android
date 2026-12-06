@@ -1,5 +1,6 @@
 package com.ejemplo.locksuite.ui.verification
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -33,6 +34,10 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -166,6 +171,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     /** Estado del WebView guardado si el sistema mató el proceso (se usa una sola vez). */
     private var pendingWebViewState: Bundle? = null
     private var webViewEverCreated = false
+    private var pendingVideoPermissionRequest: PermissionRequest? = null
 
     private var lastSmsHandoffAt = 0L
     private var lastBlockToastAt = 0L
@@ -173,6 +179,61 @@ class GoogleVerificationActivity : ComponentActivity() {
     private val auditLock = Any()
     private val auditedKeys = HashSet<String>()
     private var auditedResources = 0
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        handleCameraPermissionResult(granted)
+    }
+
+    private fun clearPendingVideoPermissionRequest() {
+        val pending = pendingVideoPermissionRequest ?: return
+        pendingVideoPermissionRequest = null
+        try {
+            pending.deny()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun handleCameraPermissionResult(granted: Boolean) {
+        val req = pendingVideoPermissionRequest ?: return
+        pendingVideoPermissionRequest = null
+        if (isFinishing || isDestroyed) {
+            try {
+                req.deny()
+            } catch (_: Exception) {
+            }
+            return
+        }
+        val currentUrl = activeWebView?.url ?: webUrl.value
+        val canGrant = (granted || hasCameraPermission(this)) &&
+                !isCameraBlockedByPolicy(this) &&
+                GoogleVerificationPolicy.isVideoCaptureAllowed(req.origin?.toString(), currentUrl)
+        if (canGrant) {
+            try {
+                req.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                Log.i(TAG, "Cámara concedida para verificación por video")
+                audit("cámara concedida para verificación por video", blocked = false)
+            } catch (e: Exception) {
+                Log.w(TAG, "Error concediendo cámara al WebView: ${e.message}")
+                try {
+                    req.deny()
+                } catch (_: Exception) {
+                }
+            }
+        } else {
+            try {
+                req.deny()
+            } catch (_: Exception) {
+            }
+            audit("cámara denegada para verificación por video", blocked = true)
+            Toast.makeText(
+                this,
+                "LockSuite necesita permiso de cámara para completar la verificación por video.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     // Timeout de seguridad: cierra automáticamente tras 10 minutos
     private val safetyTimeoutRunnable = Runnable {
@@ -284,7 +345,7 @@ class GoogleVerificationActivity : ComponentActivity() {
      * se intentaba cargar en un WebView que no existía.
      */
     private fun openVerification(url: String) {
-        if (!GoogleVerificationPolicy.isNavigationAllowed(url)) return
+        if (!GoogleVerificationPolicy.isEntryUrlAllowed(url)) return
         resetSafetyTimeout()
         val wv = activeWebView
         if (mode.value == Mode.WEB && wv != null) {
@@ -299,11 +360,11 @@ class GoogleVerificationActivity : ComponentActivity() {
     private fun extractVerificationUrl(intent: Intent?): String? {
         if (intent == null) return null
         val dataString = intent.dataString
-        if (!dataString.isNullOrBlank() && GoogleVerificationPolicy.isNavigationAllowed(dataString)) {
+        if (!dataString.isNullOrBlank() && GoogleVerificationPolicy.isEntryUrlAllowed(dataString)) {
             return dataString
         }
         val extraUrl = intent.getStringExtra(EXTRA_VERIFICATION_URL)
-        if (!extraUrl.isNullOrBlank() && GoogleVerificationPolicy.isNavigationAllowed(extraUrl)) {
+        if (!extraUrl.isNullOrBlank() && GoogleVerificationPolicy.isEntryUrlAllowed(extraUrl)) {
             return extraUrl
         }
         return null
@@ -335,6 +396,7 @@ class GoogleVerificationActivity : ComponentActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        clearPendingVideoPermissionRequest()
         activeWebView?.let { destroyWebView(it, removeFromParent = true) }
         activeWebView = null
         if (isFinishing && webViewEverCreated) {
@@ -382,6 +444,7 @@ class GoogleVerificationActivity : ComponentActivity() {
 
         override fun onWebViewReleased(webView: WebView) {
             if (activeWebView === webView) activeWebView = null
+            clearPendingVideoPermissionRequest()
             destroyWebView(webView)
             if (!isChangingConfigurations) {
                 clearWebSessionData()
@@ -435,6 +498,73 @@ class GoogleVerificationActivity : ComponentActivity() {
             Log.w(TAG, "Pedido de SMS rechazado ($reason): $shape")
             audit("SMS rechazado: $reason · $shape", blocked = true)
             Toast.makeText(this@GoogleVerificationActivity, "🚫 Se ignoró un pedido de SMS que no es de la verificación de Google", Toast.LENGTH_LONG).show()
+        }
+
+        override fun onVideoCapturePermissionRequested(request: PermissionRequest, pageUrl: String?) {
+            if (!GoogleVerificationPolicy.isVideoCaptureAllowed(request.origin?.toString(), pageUrl)) {
+                try {
+                    request.deny()
+                } catch (_: Exception) {
+                }
+                return
+            }
+            if (isCameraBlockedByPolicy(this@GoogleVerificationActivity)) {
+                try {
+                    request.deny()
+                } catch (_: Exception) {
+                }
+                Log.w(TAG, "Cámara para verificación por video bloqueada por política del administrador")
+                audit("cámara para verificación por video bloqueada por política", blocked = true)
+                Toast.makeText(
+                    this@GoogleVerificationActivity,
+                    "La cámara está bloqueada por el administrador de este celular.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            val extraResources = request.resources
+                ?.filter { it != PermissionRequest.RESOURCE_VIDEO_CAPTURE }
+                .orEmpty()
+            if (extraResources.isNotEmpty()) {
+                Log.i(TAG, "Solo se concede cámara (se ignoraron otros recursos: ${extraResources.joinToString(",")})")
+            }
+            val grantedAlready = hasCameraPermission(this@GoogleVerificationActivity) ||
+                    (selfGrantCameraIfDeviceOwner(this@GoogleVerificationActivity) &&
+                            hasCameraPermission(this@GoogleVerificationActivity))
+            if (grantedAlready) {
+                try {
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                    Log.i(TAG, "Cámara concedida para verificación por video")
+                    audit("cámara concedida para verificación por video", blocked = false)
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo conceder la cámara al WebView: ${e.message}")
+                    try {
+                        request.deny()
+                    } catch (_: Exception) {
+                    }
+                }
+            } else {
+                clearPendingVideoPermissionRequest()
+                pendingVideoPermissionRequest = request
+                try {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                } catch (_: Exception) {
+                    clearPendingVideoPermissionRequest()
+                }
+            }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+            if (request != null && pendingVideoPermissionRequest === request) {
+                pendingVideoPermissionRequest = null
+            }
+        }
+
+        override fun onPermissionDenied(originUrl: String?, resources: Array<String>?) {
+            val originShown = GoogleVerificationPolicy.describeForLog(originUrl)
+            val resShown = resources?.joinToString(",") ?: "(ninguno)"
+            Log.w(TAG, "Permiso WebView denegado: origen=$originShown recursos=$resShown")
+            audit("permiso WebView denegado: $originShown", blocked = true)
         }
 
         override fun onRendererGone(crashed: Boolean) {
@@ -544,6 +674,9 @@ interface VerificationWebViewHost {
     fun onUnauthorizedPageStarted(url: String?)
     fun onSmsRequested(sms: GoogleVerificationPolicy.SmsHandoff)
     fun onInvalidSmsRequest(url: String?, reason: String)
+    fun onVideoCapturePermissionRequested(request: PermissionRequest, pageUrl: String?)
+    fun onPermissionRequestCanceled(request: PermissionRequest?)
+    fun onPermissionDenied(originUrl: String?, resources: Array<String>?)
     fun onRendererGone(crashed: Boolean)
     fun onCloseRequested()
 }
@@ -605,7 +738,7 @@ fun GoogleVerificationScreen(
                             )
                         }
                         Text(
-                            text = "accounts.google.com (Confinado)",
+                            text = "Verificación Google (Confinado)",
                             color = Color(0xFF9E9E9E),
                             fontSize = 12.sp
                         )
@@ -679,11 +812,11 @@ private fun VerificationStartPanel(
 
     val submitManual: () -> Unit = {
         focusManager.clearFocus()
-        val trimmed = inputUrl.trim()
-        if (GoogleVerificationPolicy.isNavigationAllowed(trimmed)) {
-            onUrlReady(trimmed)
+        val normalized = GoogleVerificationPolicy.normalizeManualInputUrl(inputUrl)
+        if (normalized != null) {
+            onUrlReady(normalized)
         } else {
-            errorMessage = "Enlace no válido. Debe pertenecer a accounts.google.com/devicephoneverification o desafío de inicio de sesión."
+            errorMessage = "Enlace no válido. Usá el enlace de accounts.google.com, selfie.app.google/... o myaccount.google.com/video-verification."
         }
     }
 
@@ -723,8 +856,8 @@ private fun VerificationStartPanel(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Cuando la computadora muestre «Verificá tu información para continuar» " +
-                            "con un código QR, escanealo con este botón (no con la cámara del celular).",
+                    text = "Cuando la computadora muestre un código QR de verificación de Google " +
+                            "(por SMS o video selfie), escanealo con este botón (no con la cámara del celular).",
                     color = Color(0xFFB0B0B0),
                     fontSize = 14.sp,
                     lineHeight = 20.sp
@@ -757,9 +890,8 @@ private fun VerificationStartPanel(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "Después Google te va a pedir mandar un SMS desde este celular: se abre " +
-                            "Mensajes con el texto ya escrito; tocá Enviar sin cambiar nada. " +
-                            "Puede tener el costo de un SMS común.",
+                    text = "Según el tipo de verificación que pida Google, se abrirá Mensajes con un SMS " +
+                            "listo para enviar o se pedirá la cámara para grabar el video selfie.",
                     color = Color(0xFF9E9E9E),
                     fontSize = 12.sp,
                     lineHeight = 17.sp
@@ -784,7 +916,7 @@ private fun VerificationStartPanel(
                                 errorMessage = null
                             },
                             label = { Text("Enlace de verificación de Google") },
-                            placeholder = { Text("https://accounts.google.com/...") },
+                            placeholder = { Text("selfie.app.google/... o https://accounts.google.com/...") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(
@@ -968,6 +1100,11 @@ fun GoogleVerificationWebView(
                     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                 }
 
+                try {
+                    CookieManager.getInstance().setAcceptCookie(true)
+                } catch (_: Exception) {
+                }
+
                 // ── CONFIGURACIÓN DE SEGURIDAD DEL WEBVIEW ──
                 settings.apply {
                     javaScriptEnabled = true
@@ -980,17 +1117,50 @@ fun GoogleVerificationWebView(
                     allowFileAccessFromFileURLs = false
                     allowUniversalAccessFromFileURLs = false
                     setGeolocationEnabled(false)
+                    mediaPlaybackRequiresUserGesture = false
+
+                    val defaultUa = try {
+                        WebSettings.getDefaultUserAgent(context)
+                    } catch (_: Exception) {
+                        null
+                    }
                     // Chrome para Android con la versión REAL del WebView del equipo (antes
                     // fija en Chrome/120 y con una marca propia). Ver chromeLikeUserAgent.
-                    userAgentString = GoogleVerificationPolicy.chromeLikeUserAgent(
-                        try {
-                            WebSettings.getDefaultUserAgent(context)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    )
+                    userAgentString = GoogleVerificationPolicy.chromeLikeUserAgent(defaultUa)
                     cacheMode = WebSettings.LOAD_DEFAULT
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+
+                    // Plan B (§7): ocultar X-Requested-With y alinear Client Hints con Chrome real
+                    // para evitar bloqueos de login / video-verification como "navegador no seguro".
+                    try {
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(this, emptySet())
+                        }
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                            val majorStr = GoogleVerificationPolicy.extractChromeMajorVersion(defaultUa).toString()
+                            val fullVersion = "$majorStr.0.0.0"
+                            val brands = listOf(
+                                UserAgentMetadata.BrandVersion.Builder()
+                                    .setBrand("Chromium")
+                                    .setMajorVersion(majorStr)
+                                    .setFullVersion(fullVersion)
+                                    .build(),
+                                UserAgentMetadata.BrandVersion.Builder()
+                                    .setBrand("Google Chrome")
+                                    .setMajorVersion(majorStr)
+                                    .setFullVersion(fullVersion)
+                                    .build()
+                            )
+                            val metadata = UserAgentMetadata.Builder()
+                                .setBrandVersionList(brands)
+                                .setFullVersion(fullVersion)
+                                .setPlatform("Android")
+                                .setMobile(true)
+                                .build()
+                            WebSettingsCompat.setUserAgentMetadata(this, metadata)
+                        }
+                    } catch (_: Exception) {
+                    }
                 }
 
                 webViewClient = object : WebViewClient() {
@@ -1019,7 +1189,12 @@ fun GoogleVerificationWebView(
                         }
 
                         // 1. OBLIGATORIO: Validar herméticamente antes de cualquier otra cosa (P1-02)
-                        if (!GoogleVerificationPolicy.isNavigationAllowed(reqUrl)) {
+                        val navAllowed = if (req.isForMainFrame) {
+                            GoogleVerificationPolicy.isNavigationAllowed(reqUrl)
+                        } else {
+                            GoogleVerificationPolicy.isSubframeNavigationAllowed(reqUrl)
+                        }
+                        if (!navAllowed) {
                             host.onNavigationBlocked(reqUrl, if (req.isForMainFrame) "navegación" else "marco")
                             return true
                         }
@@ -1120,12 +1295,22 @@ fun GoogleVerificationWebView(
                     }
 
                     override fun onPermissionRequest(request: PermissionRequest?) {
-                        // Cámara/micrófono para la página: nunca. (LockSuite ahora tiene
-                        // permiso de cámara por el escáner; la página no lo hereda.)
-                        try {
-                            request?.deny()
-                        } catch (_: Exception) {
+                        val req = request ?: return
+                        val wantsVideo = req.resources?.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) == true
+                        val currentPageUrl = this@apply.url
+                        if (wantsVideo && GoogleVerificationPolicy.isVideoCaptureAllowed(req.origin?.toString(), currentPageUrl)) {
+                            host.onVideoCapturePermissionRequested(req, currentPageUrl)
+                        } else {
+                            try {
+                                req.deny()
+                            } catch (_: Exception) {
+                            }
+                            host.onPermissionDenied(req.origin?.toString(), req.resources)
                         }
+                    }
+
+                    override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                        host.onPermissionRequestCanceled(request)
                     }
 
                     override fun onShowFileChooser(

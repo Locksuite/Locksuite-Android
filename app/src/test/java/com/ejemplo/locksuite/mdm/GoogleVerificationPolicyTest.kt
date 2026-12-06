@@ -367,5 +367,230 @@ class GoogleVerificationPolicyTest {
         // Sin dato o con basura: una versión fija razonable, nunca vacío.
         assertTrue(GoogleVerificationPolicy.chromeLikeUserAgent(null).contains("Chrome/"))
         assertTrue(GoogleVerificationPolicy.chromeLikeUserAgent("algo raro").contains("Chrome/"))
+        assertEquals(141, GoogleVerificationPolicy.extractChromeMajorVersion(webViewUa))
+    }
+
+    // ── 6. VERIFICACIÓN POR VIDEO SELFIE (selfie.app.google / video-verification) ──
+
+    @Test
+    fun `permite shortlink oficial de selfie y rechaza variantes fuera de forma`() {
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://selfie.app.google/8p6kt"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://selfie.app.google/AbC_12-xy"))
+
+        // Raíz, subrutas, esquema inseguro, puerto raro o subdominio falso: rechazados.
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://selfie.app.google/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://selfie.app.google"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://selfie.app.google/a/b"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://selfie.app.google.evil.com/8p6kt"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("http://selfie.app.google/8p6kt"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://selfie.app.google:8443/8p6kt"))
+    }
+
+    @Test
+    fun `permite solo video-verification en myaccount google com y bloquea el resto`() {
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/video-verification"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/video-verification/c/20?attempt_token=MOCK123"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/video-verification/submit"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/u/0/video-verification/c/20"))
+
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/security"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/personal-info"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/u/0/security"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/video-verificationotra"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/video-verification/../security"))
+    }
+
+    @Test
+    fun `permite rutas minimas de login sin abrir creacion ni gestion ni exponer redirectores como subrecurso`() {
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/ServiceLogin?osid=1&continue=https%3A%2F%2Fmyaccount.google.com%2Fvideo-verification"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/v3/signin?continue=https%3A%2F%2Fmyaccount.google.com%2Fvideo-verification"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/v3/signin/continue?TL=MOCK"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/InteractiveLogin"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/AccountChooser"))
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/accounts/SetOSID?osid=1"))
+
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/signup"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/createaccount"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/manageaccount"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/myaccount"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/b/0/ManageAccount"))
+
+        // Redirectores siguen bloqueados como subrecurso
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://accounts.google.com/ServiceLogin?continue=https://myaccount.google.com/video-verification"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://accounts.google.com/CheckCookie?continue=https://myaccount.google.com/video-verification"))
+    }
+
+    @Test
+    fun `permite subrecursos y workers blob necesarios para video selfie y bloquea el resto`() {
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://myaccount.google.com/_/AccountSettingsUi/data/batchexecute?rpcids=abc"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://myaccount.google.com/u/0/_/AccountSettingsUi/cspreport"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://myaccount.google.com/video-verification/c/20"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://selfie.app.google/_/DurableDeepLinkUi/cspreport"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("blob:https://myaccount.google.com/550e8400-e29b-41d4-a716-446655440000"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("blob:https://accounts.google.com/abc"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://www.google.com/recaptcha/api2/anchor"))
+
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://myaccount.google.com/"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://myaccount.google.com/security"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("blob:https://evil.com/abc"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("blob:https://myaccount.google.com/"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("blob:null/abc"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://www.google.com/search?q=x"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://myactivity.google.com/page"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("blob:https://myaccount.google.com/abc"))
+    }
+
+    @Test
+    fun `camara en WebView permitida solo en myaccount video-verification y SMS sigue confinado a QR SMS`() {
+        assertTrue(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "https://myaccount.google.com",
+            "https://myaccount.google.com/video-verification/c/20?attempt_token=MOCK"
+        ))
+        assertTrue(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "https://myaccount.google.com/",
+            "https://myaccount.google.com/video-verification/c/20?attempt_token=MOCK"
+        ))
+        assertTrue(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "https://myaccount.google.com:443",
+            "https://myaccount.google.com/u/0/video-verification/submit"
+        ))
+
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "https://myaccount.google.com/extra",
+            "https://myaccount.google.com/video-verification/c/20"
+        ))
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "https://accounts.google.com",
+            "https://myaccount.google.com/video-verification/c/20"
+        ))
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "https://selfie.app.google",
+            "https://selfie.app.google/8p6kt"
+        ))
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "https://myaccount.google.com",
+            "https://myaccount.google.com/security"
+        ))
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "http://myaccount.google.com",
+            "https://myaccount.google.com/video-verification/c/20"
+        ))
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed(
+            "https://myaccount.google.com.evil.com",
+            "https://myaccount.google.com/video-verification/c/20"
+        ))
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed(null, "https://myaccount.google.com/video-verification"))
+
+        // SMS handoff sigue prohibido fuera de /devicephoneverification
+        assertFalse(GoogleVerificationPolicy.isSmsHandoffContext("https://selfie.app.google/8p6kt"))
+        assertFalse(GoogleVerificationPolicy.isSmsHandoffContext("https://myaccount.google.com/video-verification/c/20"))
+        assertFalse(GoogleVerificationPolicy.isSmsHandoffContext("https://accounts.google.com/ServiceLogin"))
+    }
+
+    @Test
+    fun `normaliza entrada manual de selfie y video-verification sin esquema`() {
+        assertEquals(
+            "https://selfie.app.google/8p6kt",
+            GoogleVerificationPolicy.normalizeManualInputUrl("  selfie.app.google/8p6kt  ")
+        )
+        assertEquals(
+            "https://myaccount.google.com/video-verification/submit",
+            GoogleVerificationPolicy.normalizeManualInputUrl("myaccount.google.com/video-verification/submit")
+        )
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("http://selfie.app.google/8p6kt"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("evil.com/x"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("myaccount.google.com/security"))
+        // Los saltos de login/SSO nunca son válidos como ingreso manual
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("accounts.google.com/ServiceLogin"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("myaccount.google.com/accounts/SetOSID?authuser=0"))
+    }
+
+    @Test
+    fun `permite saltos SSO SetOSID y SetSID internacional solo en navegacion interna nunca como entrada ni subrecurso`() {
+        // SetOSID en myaccount.google.com (exigido por osid=1 en video-verification)
+        val setOsid = "https://myaccount.google.com/accounts/SetOSID?authuser=0&continue=https%3A%2F%2Fmyaccount.google.com%2Fvideo-verification%2Fc%2F20&osidt=MOCK"
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed(setOsid))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed(setOsid))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed(setOsid))
+        assertFalse(GoogleVerificationPolicy.isVideoVerificationUrl(setOsid))
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed("https://myaccount.google.com", setOsid))
+        assertFalse(GoogleVerificationPolicy.isSmsHandoffContext(setOsid))
+        // Otras rutas bajo /accounts/ en myaccount siguen bloqueadas
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/accounts/Other"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/accounts/SetOSID/extra"))
+
+        // SetSID internacional en ccTLDs oficiales de Google y accounts.youtube.com
+        val setSidAr = "https://accounts.google.com.ar/accounts/SetSID?ssdc=1&sidt=MOCK&continue=https%3A%2F%2Fmyaccount.google.com%2Fvideo-verification"
+        val setSidIl = "https://accounts.google.co.il/accounts/SetSID?ssdc=1&sidt=MOCK"
+        val setSidUk = "https://accounts.google.co.uk/accounts/SetSID?ssdc=1&sidt=MOCK"
+        val setSidCat = "https://accounts.google.cat/accounts/SetSID?ssdc=1&sidt=MOCK"
+        val setSidYt = "https://accounts.youtube.com/accounts/SetSID?ssdc=1&sidt=MOCK"
+
+        for (hop in listOf(setSidAr, setSidIl, setSidUk, setSidCat, setSidYt)) {
+            assertTrue("Debe permitir salto SSO $hop", GoogleVerificationPolicy.isNavigationAllowed(hop))
+            assertFalse("No debe aceptar salto SSO como entrada $hop", GoogleVerificationPolicy.isEntryUrlAllowed(hop))
+            assertFalse("No debe aceptar salto SSO como subrecurso $hop", GoogleVerificationPolicy.isResourceAllowed(hop))
+            assertFalse("No debe permitir cámara en salto SSO $hop", GoogleVerificationPolicy.isVideoCaptureAllowed("https://myaccount.google.com", hop))
+        }
+
+        // Bloqueo estricto de ccTLDs no oficiales, dominios atacantes y cualquier otra ruta de YouTube
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.tk/accounts/SetSID"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com.evil.com/accounts/SetSID"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com.ar/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com.ar/ServiceLogin"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.youtube.com/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.youtube.com/watch?v=123"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.youtube.com/accounts/CheckConnection"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.youtube.com/accounts/SetSID/extra"))
+    }
+
+    @Test
+    fun `isEntryUrlAllowed acepta solo puntos de entrada genuinos de verificacion y bloquea login libre`() {
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://selfie.app.google/8p6kt"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://myaccount.google.com/video-verification/c/20?attempt_token=MOCK"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://myaccount.google.com/u/0/video-verification/submit"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/devicephoneverification/begin?flow=browser"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/v3/signin/challenge/pwd"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/signin/challenge/ipp"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/signin/v2/challenge/pwd"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/signin/recovery/challenge/phone"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/v3/signin/recovery/challenge/sms"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/embedded/setup/android"))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/speedbump/gapverify"))
+
+        // Pasos intermedios de login y about:blank NO pueden iniciar el microvisor
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("about:blank"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/ServiceLogin"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/v3/signin"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/v3/signin/identifier"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/v3/signin/continue"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/AccountChooser"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.google.com/CheckCookie"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://myaccount.google.com/accounts/SetOSID"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://accounts.youtube.com/accounts/SetSID"))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed("https://myaccount.google.com/security"))
+    }
+
+    @Test
+    fun `submarcos permiten reCAPTCHA sin abrir enlaces externos y play google com queda limitado a log`() {
+        // reCAPTCHA permitido en submarcos (iframe), pero nunca como página principal
+        assertTrue(GoogleVerificationPolicy.isSubframeNavigationAllowed("https://www.google.com/recaptcha/api2/anchor?k=1"))
+        assertTrue(GoogleVerificationPolicy.isSubframeNavigationAllowed("https://www.google.com/recaptcha/enterprise/bframe?k=1"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://www.google.com/recaptcha/api2/anchor?k=1"))
+
+        // Enlaces dentro de reCAPTCHA o Google Search siguen bloqueados también en submarcos
+        assertFalse(GoogleVerificationPolicy.isSubframeNavigationAllowed("https://policies.google.com/privacy"))
+        assertFalse(GoogleVerificationPolicy.isSubframeNavigationAllowed("https://www.google.com/search?q=x"))
+        assertFalse(GoogleVerificationPolicy.isSubframeNavigationAllowed("http://www.google.com/recaptcha/api2/anchor"))
+        assertFalse(GoogleVerificationPolicy.isSubframeNavigationAllowed("https://www.google.com:8443/recaptcha/api2/anchor"))
+
+        // play.google.com acotado únicamente a /log como subrecurso
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://play.google.com/log?format=json&hasfast=true"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://play.google.com/log/batch"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://play.google.com/store/apps"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://play.google.com/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://play.google.com/log"))
     }
 }

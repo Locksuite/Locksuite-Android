@@ -423,6 +423,22 @@
                 <data android:scheme="https" android:host="accounts.google.com" android:pathPrefix="/signin/recovery/challenge" />
                 <data android:scheme="https" android:host="accounts.google.com" android:pathPrefix="/v3/signin/recovery/challenge" />
             </intent-filter>
+
+            <!-- Intent filter para capturar QR de video selfie (selfie.app.google) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="selfie.app.google" android:pathPrefix="/" />
+            </intent-filter>
+
+            <!-- Intent filter para capturar verificación por video en myaccount.google.com -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="myaccount.google.com" android:pathPrefix="/video-verification" />
+            </intent-filter>
         </activity>
 
         <provider

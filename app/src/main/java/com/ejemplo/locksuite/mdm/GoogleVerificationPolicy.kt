@@ -10,7 +10,7 @@ import java.util.Locale
 
 /**
  * GoogleVerificationPolicy — Motor de confinamiento hermético para el Microvisor
- * de Verificaciones de Google (B.92, 20/10/2026; revisado el 22/10/2026).
+ * de Verificaciones de Google (B.92, 20/10/2026; revisado el 22/10/2026; video selfie B.147).
  *
  * ═════════════════════════════════════════════════════════════════════════════
  * QUÉ PROBLEMA RESUELVE
@@ -21,12 +21,14 @@ import java.util.Locale
  * Cuando el usuario inicia sesión o crea una cuenta en una computadora, Google puede
  * exigir un desafío escaneando un código QR con el teléfono para validar la línea:
  *   `https://accounts.google.com/devicephoneverification/begin?flow=browser&plt=...`
+ * o una verificación por video selfie:
+ *   `https://selfie.app.google/<id>` → `https://myaccount.google.com/video-verification/...`
  *
  * Esta clase es una FUNCIÓN PURA (sin dependencias del framework de Android)
  * que garantiza que el WebView del microvisor solo pueda cargar y navegar en
  * pantallas legítimas de verificación de Google, bloqueando de forma absoluta
  * cualquier intento de escape hacia búsquedas, YouTube, Mi Actividad, creación
- * de cuentas o la web abierta.
+ * de cuentas, gestión general de cuenta o la web abierta.
  *
  * ═════════════════════════════════════════════════════════════════════════════
  * ⚠️ DOS COSAS QUE HAY QUE SABER ANTES DE TOCAR ESTO (22/10/2026)
@@ -36,7 +38,7 @@ import java.util.Locale
  *    la Capa 3 ignora los eventos del propio paquete. O sea que lo que decide esta
  *    clase es la ÚNICA barrera del microvisor. Ante la duda, se bloquea.
  *
- * 2. **El flujo del QR TERMINA EN UN SMS.** La página de Google lo dice textual:
+ * 2. **El flujo del QR por SMS TERMINA EN UN SMS.** La página de Google lo dice textual:
  *    *"Your phone will open an SMS message with a code you need to send to verify your
  *    phone"* (`/devicephoneverification/consent`, botón "Send SMS"). El botón navega a
  *    un `sms:` con el número de Google y el código. La versión del 20/10 bloqueaba
@@ -49,30 +51,115 @@ import java.util.Locale
  */
 object GoogleVerificationPolicy {
 
-    /** Host único y exacto al que se permite NAVEGAR */
+    /** Host principal de autenticación y desafíos QR por SMS */
     const val ALLOWED_NAV_HOST = "accounts.google.com"
 
+    /** Host de verificación por video selfie (solo `/video-verification...`) */
+    const val VIDEO_VERIFICATION_HOST = "myaccount.google.com"
+
+    /** Host del acortador oficial de Google para QR de video selfie */
+    const val SELFIE_SHORTLINK_HOST = "selfie.app.google"
+
+    /** Host de cookies SSO de Google para cuentas (solo el redirector exacto `/accounts/SetSID`). */
+    private const val YOUTUBE_ACCOUNTS_HOST = "accounts.youtube.com"
+
+    /** Redirectores exactos de cookies SSO (solo saltos en WebView, nunca entrada ni subrecurso). */
+    private const val SET_OSID_PATH = "/accounts/setosid"
+    private const val SET_SID_PATH = "/accounts/setsid"
+
     /**
-     * Prefijos de ruta canónicos permitidos en [ALLOWED_NAV_HOST].
-     * Se evalúan sobre la ruta normalizada y exigen límite de segmento ('/' o '?').
+     * Lista oficial de 186 sufijos ccTLD de Google (`google.com/supported_domains`, sin `com`).
+     * Solo se usan para el salto exacto `https://accounts.google.<ccTLD>/accounts/SetSID`
+     * durante el login internacional (ej. `com.ar`, `co.il`, `com.br`, `co.uk`).
      */
-    private val ALLOWED_PATH_PREFIXES = listOf(
+    private val GOOGLE_CCTLD_SUFFIXES = setOf(
+        "ad", "ae", "al", "am", "as", "at", "az", "ba", "be", "bf", "bg", "bi", "bj", "bs", "bt",
+        "by", "ca", "cat", "cd", "cf", "cg", "ch", "ci", "cl", "cm", "cn", "co.ao", "co.bw",
+        "co.ck", "co.cr", "co.id", "co.il", "co.in", "co.jp", "co.ke", "co.kr", "co.ls", "co.ma",
+        "co.mz", "co.nz", "co.th", "co.tz", "co.ug", "co.uk", "co.uz", "co.ve", "co.vi", "co.za",
+        "co.zm", "co.zw", "com.af", "com.ag", "com.ar", "com.au", "com.bd", "com.bh", "com.bn",
+        "com.bo", "com.br", "com.bz", "com.co", "com.cu", "com.cy", "com.do", "com.ec", "com.eg",
+        "com.et", "com.fj", "com.gh", "com.gi", "com.gt", "com.hk", "com.jm", "com.kh", "com.kw",
+        "com.lb", "com.ly", "com.mm", "com.mt", "com.mx", "com.my", "com.na", "com.ng", "com.ni",
+        "com.np", "com.om", "com.pa", "com.pe", "com.pg", "com.ph", "com.pk", "com.pr", "com.py",
+        "com.qa", "com.sa", "com.sb", "com.sg", "com.sl", "com.sv", "com.tj", "com.tr", "com.tw",
+        "com.ua", "com.uy", "com.vc", "com.vn", "cv", "cz", "de", "dj", "dk", "dm", "dz", "ee",
+        "es", "fi", "fm", "fr", "ga", "ge", "gg", "gl", "gm", "gr", "gy", "hn", "hr", "ht", "hu",
+        "ie", "im", "iq", "is", "it", "je", "jo", "kg", "ki", "kz", "la", "li", "lk", "lt", "lu",
+        "lv", "md", "me", "mg", "mk", "ml", "mn", "mu", "mv", "mw", "ne", "nl", "no", "nr", "nu",
+        "pl", "pn", "ps", "pt", "ro", "rs", "ru", "rw", "sc", "se", "sh", "si", "sk", "sm", "sn",
+        "so", "sr", "st", "td", "tg", "tl", "tm", "tn", "to", "tt", "vu", "ws"
+    )
+
+    private fun isOfficialGoogleCcTldAccountsHost(host: String): Boolean {
+        if (!host.startsWith("accounts.google.")) return false
+        return host.substring("accounts.google.".length) in GOOGLE_CCTLD_SUFFIXES
+    }
+
+    /** Acortador de selfie: exactamente un segmento corto (`/8p6kt`), nunca subrutas arbitrarias. */
+    private val SELFIE_SHORTLINK_PATH_REGEX = Regex("^/[A-Za-z0-9_-]{3,64}$")
+
+    /** Solo `/video-verification` (o `/u/0/video-verification`) y sus subrutas. */
+    private val VIDEO_VERIFICATION_PATH_REGEX = Regex("^(/u/[0-9]+)?/video-verification(/.*)?$")
+
+    /** Subrecursos Boq/Wiz internos de `myaccount.google.com` necesarios para renderizar video-verification. */
+    private val MYACCOUNT_RESOURCE_BOQ_REGEX = Regex("^(/u/[0-9]+)?/_/.*$")
+
+    private fun isVideoVerificationPath(pathLower: String): Boolean =
+        VIDEO_VERIFICATION_PATH_REGEX.matches(pathLower)
+
+    /**
+     * Prefijos de ruta de ENTRADA en [ALLOWED_NAV_HOST] que se aceptan al iniciar una
+     * sesión desde el escáner QR, ingreso manual o Intent externo.
+     * Los pasos intermedios de login (`ServiceLogin`, `CheckCookie`, `SetOSID`, `SetSID`)
+     * NO están aquí: solo se permiten como saltos dentro del WebView en [isNavigationAllowed].
+     */
+    private val ENTRY_PATH_PREFIXES = listOf(
         // Desafío IAP / QR de verificación de dispositivo y número de teléfono
         "/devicephoneverification",
         // Desafíos modernos v3 de inicio de sesión (prompt, sms, totp, passkey, select)
         "/v3/signin/challenge",
         // Desafíos clásicos v2 de inicio de sesión
         "/signin/challenge",
+        "/signin/v2/challenge",
         // Desafíos de recuperación de cuenta legítimos
         "/signin/recovery/challenge",
         "/v3/signin/recovery/challenge",
-        // Handlers de sesión y validación de cookies de Google Auth
-        "/checkcookie",
-        "/accounts/checkcookie",
         // Flujos de configuración embebidos de Google Play Services
         "/embedded/setup",
         // Verificación de seguridad intermedia
         "/speedbump/gapverify"
+    )
+
+    /**
+     * Prefijos de ruta canónicos permitidos en [ALLOWED_NAV_HOST] durante la navegación.
+     * Se evalúan sobre la ruta normalizada y exigen límite de segmento ('/' o '?').
+     */
+    private val ALLOWED_PATH_PREFIXES = ENTRY_PATH_PREFIXES + listOf(
+        // Flujo mínimo de inicio de sesión exigido antes de myaccount.google.com/video-verification
+        "/servicelogin",
+        "/accounts/servicelogin",
+        "/interactivelogin",
+        "/accountchooser",
+        "/v3/signin/identifier",
+        "/v3/signin/continue",
+        "/v3/signin/confirmidentifier",
+        "/v3/signin/accountchooser",
+        "/signin/v2/identifier",
+        "/signin/v2/sl/pwd",
+        "/signin/continue",
+        "/setosid",
+        SET_OSID_PATH,
+        "/setsid",
+        SET_SID_PATH,
+        // Handlers de sesión y validación de cookies de Google Auth
+        "/checkcookie",
+        "/accounts/checkcookie"
+    )
+
+    /** Rutas exactas permitidas en [ALLOWED_NAV_HOST] (sin abrir todo el subárbol `/v3/signin/...`). */
+    private val ALLOWED_EXACT_PATHS = setOf(
+        "/v3/signin"
     )
 
     /** La raíz de la verificación por QR: es el único lugar desde donde se acepta un `sms:`. */
@@ -99,8 +186,7 @@ object GoogleVerificationPolicy {
         "www.gstatic.com",
         "ssl.gstatic.com",
         "fonts.gstatic.com",
-        "apis.google.com",
-        "play.google.com"
+        "apis.google.com"
     )
 
     /**
@@ -114,7 +200,7 @@ object GoogleVerificationPolicy {
 
     /**
      * Dominios de contenido explícitamente bloqueados como subrecursos
-     * (cierran imágenes de YouTube, videos y publicidad).
+     * (cierran imágenes de YouTube, videos, publicidad e historial).
      */
     private val FORBIDDEN_RESOURCE_DOMAINS = listOf(
         "youtube.com",
@@ -122,8 +208,7 @@ object GoogleVerificationPolicy {
         "googlevideo.com",
         "doubleclick.net",
         "google-analytics.com",
-        "myactivity.google.com",
-        "myaccount.google.com"
+        "myactivity.google.com"
     )
 
     /**
@@ -137,13 +222,14 @@ object GoogleVerificationPolicy {
      * `/v3/signin/_/AccountsSignInUi/data/batchexecute`, que NO empieza con
      * `/v3/signin/challenge`, y recibía un 403 — la pantalla se dibujaba y no podía
      * responder. Ahora se permite la raíz de cada app confinada y el árbol `/_/`
-     * (estáticos y RPC de Google). `/checkcookie` salió de esta lista: es un
-     * redirector (`continue=`) y como subrecurso no hace falta para nada.
+     * (estáticos y RPC de Google). `/checkcookie` y `/servicelogin` quedan fuera de
+     * esta lista: son redirectores (`continue=`) y como subrecurso no hacen falta.
      */
     private val ALLOWED_ACCOUNTS_RESOURCE_ROOTS = listOf(
         "/_/",
         "/devicephoneverification/",
         "/v3/signin/",
+        "/signin/v2/",
         "/signin/challenge/",
         "/signin/recovery/",
         "/embedded/setup/",
@@ -251,14 +337,16 @@ object GoogleVerificationPolicy {
      *
      * Reglas de máxima hermeticidad:
      * - Esquema https:// o exacto about:blank
-     * - Host canónico exacto accounts.google.com (sin subdominios atacantes ni comodines)
+     * - Host canónico exacto: `accounts.google.com` (desafíos y login mínimo),
+     *   `selfie.app.google/<id>` (shortlink QR de video selfie),
+     *   `myaccount.google.com/video-verification...` (o salto exacto `/accounts/SetOSID`),
+     *   o salto exacto `/accounts/SetSID` en `accounts.youtube.com` / `accounts.google.<ccTLD>`
      * - Puerto estándar 443 o no especificado (-1)
      * - Sin userinfo ni ambigüedad de autoridad
      * - Ruta normalizada que coincida con un prefijo autorizado con delimitador de segmento
      * - No coincidir con ninguna ruta prohibida (creación de cuenta, gestión, etc.)
      *
-     * `sms:` devuelve `false` a propósito: no es una navegación del WebView. Ver
-     * [parseSmsHandoff].
+     * `sms:` y `blob:` devuelven `false` a propósito: no son navegaciones del WebView.
      */
     fun isNavigationAllowed(url: String?): Boolean {
         if (url == null) return false
@@ -270,25 +358,77 @@ object GoogleVerificationPolicy {
 
         if (parsed.scheme != "https") return false
         if (parsed.port != -1 && parsed.port != 443) return false
-        if (parsed.host != ALLOWED_NAV_HOST) return false
 
+        val host = parsed.host ?: return false
         val pathLower = parsed.canonicalPath.lowercase(Locale.ROOT)
 
-        // 1. Verificar límites de segmentos en rutas prohibidas
-        for (forbidden in FORBIDDEN_PATH_PREFIXES) {
-            if (pathLower == forbidden || pathLower.startsWith("$forbidden/") || pathLower.startsWith("$forbidden?")) {
-                return false
-            }
-        }
+        return when {
+            host == ALLOWED_NAV_HOST -> {
+                // 1. Verificar límites de segmentos en rutas prohibidas
+                for (forbidden in FORBIDDEN_PATH_PREFIXES) {
+                    if (pathLower == forbidden || pathLower.startsWith("$forbidden/") || pathLower.startsWith("$forbidden?")) {
+                        return false
+                    }
+                }
 
-        // 2. Verificar límites de segmentos en rutas permitidas
-        for (allowed in ALLOWED_PATH_PREFIXES) {
-            if (pathLower == allowed || pathLower.startsWith("$allowed/") || pathLower.startsWith("$allowed?")) {
-                return true
-            }
-        }
+                // 2. Rutas exactas permitidas (ej. /v3/signin)
+                if (pathLower in ALLOWED_EXACT_PATHS) return true
 
-        return false
+                // 3. Verificar límites de segmentos en rutas permitidas
+                ALLOWED_PATH_PREFIXES.any { allowed ->
+                    pathLower == allowed || pathLower.startsWith("$allowed/") || pathLower.startsWith("$allowed?")
+                }
+            }
+            host == SELFIE_SHORTLINK_HOST -> SELFIE_SHORTLINK_PATH_REGEX.matches(parsed.canonicalPath)
+            // myaccount.google.com: verificación por video o el redirector exacto /accounts/SetOSID
+            // exigido por Google cuando ServiceLogin lleva osid=1.
+            host == VIDEO_VERIFICATION_HOST -> isVideoVerificationPath(pathLower) || pathLower == SET_OSID_PATH
+            // Saltos binarios de cookie SSO internacional (solo ruta exacta /accounts/SetSID; nunca páginas ni videos).
+            host == YOUTUBE_ACCOUNTS_HOST || isOfficialGoogleCcTldAccountsHost(host) -> pathLower == SET_SID_PATH
+            else -> false
+        }
+    }
+
+    /**
+     * ¿Es esta URL un punto de ENTRADA legítimo para iniciar el microvisor
+     * (escáner QR, ingreso manual o Intent externo)?
+     *
+     * Más estricto que [isNavigationAllowed]: rechaza `about:blank` y todos los pasos
+     * intermedios de inicio de sesión o cookie SSO (`ServiceLogin`, `/v3/signin`,
+     * `CheckCookie`, `SetOSID`, `SetSID`), que solo pueden recorrerse como saltos
+     * internos del WebView tras abrir una verificación genuina.
+     */
+    fun isEntryUrlAllowed(url: String?): Boolean {
+        if (url == null) return false
+        if (!isNavigationAllowed(url)) return false
+        val parsed = parseStrictUri(url) ?: return false
+        if (parsed.scheme != "https") return false
+        val host = parsed.host ?: return false
+        val pathLower = parsed.canonicalPath.lowercase(Locale.ROOT)
+
+        return when (host) {
+            ALLOWED_NAV_HOST -> ENTRY_PATH_PREFIXES.any { allowed ->
+                pathLower == allowed || pathLower.startsWith("$allowed/") || pathLower.startsWith("$allowed?")
+            }
+            SELFIE_SHORTLINK_HOST -> SELFIE_SHORTLINK_PATH_REGEX.matches(parsed.canonicalPath)
+            VIDEO_VERIFICATION_HOST -> isVideoVerificationPath(pathLower)
+            else -> false
+        }
+    }
+
+    /**
+     * ¿Puede un submarco (`iframe`) navegar a esta URL?
+     * Permite las mismas navegaciones confinadas de [isNavigationAllowed] más únicamente
+     * los marcos internos de reCAPTCHA (`https://www.google.com/recaptcha/...`), manteniendo
+     * bloqueados sus enlaces externos (Privacidad/Condiciones → `policies.google.com`).
+     */
+    fun isSubframeNavigationAllowed(url: String?): Boolean {
+        if (isNavigationAllowed(url)) return true
+        val parsed = parseStrictUri(url) ?: return false
+        if (parsed.scheme != "https") return false
+        if (parsed.port != -1 && parsed.port != 443) return false
+        if (parsed.host != "www.google.com") return false
+        return parsed.canonicalPath.lowercase(Locale.ROOT).startsWith("/recaptcha/")
     }
 
     // Solo imágenes raster base64 explícitas (rechaza data:image/svg+xml, data:text/html, etc.)
@@ -298,10 +438,11 @@ object GoogleVerificationPolicy {
     )
 
     /**
-     * ¿Puede la página descargar este subrecurso (JS, CSS, fuentes, imágenes de UI)?
+     * ¿Puede la página descargar este subrecurso (JS, CSS, fuentes, imágenes de UI, workers)?
      *
      * Restricciones:
-     * - Solo HTTPS en puerto 443 (o imágenes raster data:image/(png|jpeg|webp|gif);base64,...)
+     * - Solo HTTPS en puerto 443 (o imágenes raster data:image/(png|jpeg|webp|gif);base64,...,
+     *   o blob: estrictamente originados en accounts.google.com / myaccount.google.com)
      * - No se permite WSS (WebSockets innecesarios para esta pantalla)
      * - Hosts exactos o sufijos estrictamente autorizados
      * - Bloqueo absoluto de dominios de video, tracking y publicidad
@@ -317,12 +458,25 @@ object GoogleVerificationPolicy {
             return ALLOWED_RASTER_DATA_IMAGE_REGEX.matches(trimmed)
         }
 
+        // Workers blob: usados por la UI de Google (CSP worker-src 'self' blob:)
+        if (trimmed.startsWith("blob:", ignoreCase = true)) {
+            for (ch in trimmed) {
+                if (ch <= ' ' || ch == '\\') return false
+            }
+            val inner = parseStrictUri(trimmed.substring(5)) ?: return false
+            if (inner.scheme != "https") return false
+            if (inner.port != -1 && inner.port != 443) return false
+            if (inner.canonicalPath.length <= 1) return false
+            return inner.host == VIDEO_VERIFICATION_HOST || inner.host == ALLOWED_NAV_HOST
+        }
+
         // Parseo estricto
         val parsed = parseStrictUri(trimmed) ?: return false
         if (parsed.scheme != "https") return false
         if (parsed.port != -1 && parsed.port != 443) return false
 
         val host = parsed.host ?: return false
+        val path = parsed.canonicalPath.lowercase(Locale.ROOT)
 
         // Bloqueo explícito de dominios prohibidos (YouTube, publicidad, analytics)
         if (FORBIDDEN_RESOURCE_DOMAINS.any { host == it || host.endsWith(".$it") }) {
@@ -331,9 +485,34 @@ object GoogleVerificationPolicy {
 
         // accounts.google.com: solo las raíces de las apps confinadas y el árbol `/_/`.
         if (host == ALLOWED_NAV_HOST) {
-            val path = parsed.canonicalPath.lowercase(Locale.ROOT)
             if (path in ALLOWED_ACCOUNTS_RESOURCE_EXACT) return true
             return ALLOWED_ACCOUNTS_RESOURCE_ROOTS.any { path.startsWith(it) }
+        }
+
+        // myaccount.google.com: únicamente `/video-verification...`, `/_/` y utilidades mínimas.
+        if (host == VIDEO_VERIFICATION_HOST) {
+            return path == "/generate_204" ||
+                    path == "/favicon.ico" ||
+                    isVideoVerificationPath(path) ||
+                    MYACCOUNT_RESOURCE_BOQ_REGEX.matches(path)
+        }
+
+        // selfie.app.google: `/_/` y utilidades mínimas del shortlink.
+        if (host == SELFIE_SHORTLINK_HOST) {
+            return path.startsWith("/_/") ||
+                    path == "/generate_204" ||
+                    path == "/favicon.ico" ||
+                    SELFIE_SHORTLINK_PATH_REGEX.matches(parsed.canonicalPath)
+        }
+
+        // www.google.com: únicamente BotGuard / reCAPTCHA necesario durante el login.
+        if (host == "www.google.com") {
+            return path.startsWith("/recaptcha/") || path.startsWith("/js/bg/")
+        }
+
+        // play.google.com: únicamente telemetría `/log` que dispara la UI de Google (nunca `/store`).
+        if (host == "play.google.com") {
+            return path == "/log" || path.startsWith("/log/")
         }
 
         // Host exacto permitido
@@ -343,17 +522,64 @@ object GoogleVerificationPolicy {
         return ALLOWED_RESOURCE_SUFFIXES.any { host.endsWith(it) }
     }
 
+    /** ¿Es una URL autorizada de verificación por video selfie en `myaccount.google.com`? */
+    fun isVideoVerificationUrl(url: String?): Boolean {
+        if (!isNavigationAllowed(url)) return false
+        val parsed = parseStrictUri(url) ?: return false
+        if (parsed.host != VIDEO_VERIFICATION_HOST) return false
+        return isVideoVerificationPath(parsed.canonicalPath.lowercase(Locale.ROOT))
+    }
+
+    /**
+     * ¿Puede la página actual pedir acceso a la cámara (`RESOURCE_VIDEO_CAPTURE`) en el WebView?
+     *
+     * Exige simultáneamente:
+     * - Origen exacto `https://myaccount.google.com` (puerto -1 o 443)
+     * - Página actual en `/video-verification...` dentro de `myaccount.google.com`
+     */
+    fun isVideoCaptureAllowed(originUrl: String?, pageUrl: String?): Boolean {
+        if (originUrl.isNullOrBlank()) return false
+        val trimmedOrigin = originUrl.trim()
+        val normalizedOrigin = if (trimmedOrigin.endsWith("/")) trimmedOrigin else "$trimmedOrigin/"
+        val parsedOrigin = parseStrictUri(normalizedOrigin) ?: return false
+        if (parsedOrigin.scheme != "https") return false
+        if (parsedOrigin.port != -1 && parsedOrigin.port != 443) return false
+        if (parsedOrigin.host != VIDEO_VERIFICATION_HOST) return false
+        if (parsedOrigin.canonicalPath != "/" || parsedOrigin.rawQuery != null) return false
+        return isVideoVerificationUrl(pageUrl)
+    }
+
+    /**
+     * Normaliza un enlace ingresado manualmente en el microvisor.
+     * Google suele mostrar el enlace corto sin esquema (`selfie.app.google/8p6kt` o
+     * `myaccount.google.com/video-verification/submit`), así que si falta `://` para uno
+     * de los hosts permitidos se antepone `https://`. Devuelve `null` si no pasa [isEntryUrlAllowed].
+     */
+    fun normalizeManualInputUrl(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        val candidate = if ("://" !in trimmed) {
+            val lower = trimmed.lowercase(Locale.ROOT)
+            if (lower.startsWith("$SELFIE_SHORTLINK_HOST/") ||
+                lower.startsWith("$VIDEO_VERIFICATION_HOST/") ||
+                lower.startsWith("$ALLOWED_NAV_HOST/")
+            ) {
+                "https://$trimmed"
+            } else {
+                trimmed
+            }
+        } else {
+            trimmed
+        }
+        return candidate.takeIf { isEntryUrlAllowed(it) }
+    }
+
     /**
      * ¿La URL indica que la verificación terminó con éxito?
      *
      * ⚠️ SEGURIDAD CRÍTICA (P1-02):
-     * Debe pertenecer OBLIGATORIAMENTE a una navegación permitida en accounts.google.com.
+     * Debe pertenecer OBLIGATORIAMENTE a una navegación permitida.
      * Jamás evalúa subcadenas sueltas en URLs externas.
-     *
-     * Nota (22/10): la pantalla real de Google (`/devicephoneverification/verify`)
-     * cambia de estado sin cambiar de URL, así que esto casi nunca va a disparar en el
-     * flujo del QR. No es un problema: el usuario cierra con la X cuando la computadora
-     * avanza. Lo que no puede pasar es lo contrario (un falso éxito fuera de Google).
      */
     fun isVerificationSuccess(url: String?): Boolean {
         if (url == null) return false
@@ -585,6 +811,14 @@ object GoogleVerificationPolicy {
     /** Versión de Chrome que se usa si el WebView no publica la suya. */
     private const val FALLBACK_CHROME_MAJOR = 130
 
+    /** Versión mayor de Chrome del WebView del equipo (o [FALLBACK_CHROME_MAJOR]). */
+    fun extractChromeMajorVersion(defaultWebViewUa: String?): Int =
+        defaultWebViewUa
+            ?.let { Regex("Chrome/(\\d{2,4})\\.").find(it)?.groupValues?.getOrNull(1) }
+            ?.toIntOrNull()
+            ?.takeIf { it in 60..999 }
+            ?: FALLBACK_CHROME_MAJOR
+
     /**
      * User-Agent de Chrome para Android, con el formato "reducido" que manda Chrome
      * desde la versión 110 (`Linux; Android 10; K`), y con la versión REAL del
@@ -596,11 +830,7 @@ object GoogleVerificationPolicy {
      * `; wv` y el `Version/4.0`, que son justamente lo que delata un WebView.
      */
     fun chromeLikeUserAgent(defaultWebViewUa: String?): String {
-        val major = defaultWebViewUa
-            ?.let { Regex("Chrome/(\\d{2,4})\\.").find(it)?.groupValues?.getOrNull(1) }
-            ?.toIntOrNull()
-            ?.takeIf { it in 60..999 }
-            ?: FALLBACK_CHROME_MAJOR
+        val major = extractChromeMajorVersion(defaultWebViewUa)
         return "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/$major.0.0.0 Mobile Safari/537.36"
     }

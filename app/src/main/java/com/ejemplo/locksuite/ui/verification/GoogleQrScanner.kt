@@ -319,7 +319,7 @@ private class QrFrameAnalyzer(
             ) ?: return
 
             val trimmed = text.trim()
-            if (GoogleVerificationPolicy.isNavigationAllowed(trimmed)) {
+            if (GoogleVerificationPolicy.isEntryUrlAllowed(trimmed)) {
                 if (delivered.compareAndSet(false, true)) {
                     Log.i(TAG, "QR aceptado: ${GoogleVerificationPolicy.describeForLog(trimmed)}")
                     onAccepted(trimmed)
@@ -341,9 +341,10 @@ private fun rejectionMessage(text: String): String {
     val lower = text.lowercase(Locale.ROOT)
     return when {
         lower.startsWith("fido:") ->
-            "Ese código es de una llave de acceso (passkey), no de la verificación por SMS. " +
+            "Ese código es de una llave de acceso (passkey), no de la verificación por SMS o video. " +
                     "En la computadora elegí otra forma de verificar."
-        lower.startsWith("https://accounts.google.com/") ->
+        lower.startsWith("https://accounts.google.com/") ||
+                lower.startsWith("https://myaccount.google.com/") ->
             "Ese código es de Google, pero no es una verificación que este celular pueda abrir."
         else ->
             "Ese código QR no es de una verificación de Google. Apuntá al código que muestra la computadora."
@@ -461,7 +462,7 @@ private fun pickCamera(provider: ProcessCameraProvider): CameraSelector? {
     return null
 }
 
-private fun hasCameraPermission(context: Context): Boolean =
+internal fun hasCameraPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
 
@@ -471,7 +472,7 @@ private fun hasCameraPermission(context: Context): Boolean =
  * el SDK: por eso el literal, igual que en `PolicyManager`). Si cualquiera de las dos
  * está puesta, el escáner no la toca.
  */
-private fun isCameraBlockedByPolicy(context: Context): Boolean = try {
+internal fun isCameraBlockedByPolicy(context: Context): Boolean = try {
     val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
     val um = context.getSystemService(Context.USER_SERVICE) as? UserManager
     (dpm?.getCameraDisabled(null) == true) || (um?.hasUserRestriction("no_camera") == true)
@@ -479,7 +480,7 @@ private fun isCameraBlockedByPolicy(context: Context): Boolean = try {
     false
 }
 
-private fun selfGrantCameraIfDeviceOwner(context: Context): Boolean = try {
+internal fun selfGrantCameraIfDeviceOwner(context: Context): Boolean = try {
     val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
     if (dpm != null && dpm.isDeviceOwnerApp(context.packageName)) {
         val admin = ComponentName(context, com.ejemplo.locksuite.receiver.DeviceAdminReceiver::class.java)
