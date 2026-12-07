@@ -229,10 +229,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const navCheck = await page.evaluate(() => ({
     noTabWl: !document.getElementById('main-tab-whitelist'),
     noTabDom: !document.getElementById('main-tab-dominios'),
+    hasTabUsage: !!document.getElementById('main-tab-usage'),
     activeBoxHidden: document.getElementById('whitelist-device-active-box')?.classList.contains('hidden')
   }));
-  ok(navCheck.noTabWl && navCheck.noTabDom && navCheck.activeBoxHidden,
-    'navegación sin Lista blanca/Dominios globales y caja activa oculta por defecto: ' + JSON.stringify(navCheck));
+  ok(navCheck.noTabWl && navCheck.noTabDom && navCheck.hasTabUsage && navCheck.activeBoxHidden,
+    'navegación sin Lista blanca/Dominios globales, con Límites y caja activa oculta: ' + JSON.stringify(navCheck));
+  await page.click('#main-tab-usage');
+  await sleep(250);
+  const usageUi = await page.evaluate(() => {
+    const box = document.getElementById('usage-container');
+    return {
+      visible: box && !box.classList.contains('hidden'),
+      kpis: box ? box.querySelectorAll('.usage-kpi-card').length : 0,
+      quotas: box ? box.querySelectorAll('.usage-quota-card').length : 0,
+      charts: box ? box.querySelectorAll('svg.usage-svg').length : 0,
+    };
+  });
+  ok(usageUi.visible && usageUi.kpis >= 4 && usageUi.quotas >= 6 && usageUi.charts >= 2,
+    'pestaña Límites renderiza KPIs, tarjetas de cuota y gráficos SVG: ' + JSON.stringify(usageUi));
   ok(errores.length === 0, 'sin errores de consola/página: ' + JSON.stringify(errores.slice(0, 5)));
   await browser.close();
   console.log(fallas ? fallas + ' FALLAS' : 'TODO VERDE');

@@ -819,6 +819,54 @@ test("deviceSyncMissing autentica equipo, filtra bloqueadas/junk/listas, usa sol
   }
 });
 
+test("usageMetrics exige token administrador válido y verifica configuración Cloudflare", async () => {
+  seedWorld();
+  // Sin token -> 401
+  const noAuth = await call(fn.usageMetrics, { body: { action: "getReport" } });
+  assert.strictEqual(noAuth.statusCode, 401);
+
+  // Token revocado -> 401
+  const revoked = await call(fn.usageMetrics, {
+    headers: { authorization: "Bearer tok-revocado" },
+    body: { action: "getReport" },
+  });
+  assert.strictEqual(revoked.statusCode, 401);
+
+  // Usuario autenticado no admin -> 403
+  const intruso = await call(fn.usageMetrics, {
+    headers: { authorization: "Bearer tok-intruso" },
+    body: { action: "getReport" },
+  });
+  assert.strictEqual(intruso.statusCode, 403);
+
+  // Validación de saveCloudflareConfig con formato inválido -> 400
+  const badAcc = await call(fn.usageMetrics, {
+    headers: { authorization: "Bearer tok-admin" },
+    body: { action: "saveCloudflareConfig", accountId: "bad", apiToken: "short" },
+  });
+  assert.strictEqual(badAcc.statusCode, 400);
+
+  // Admin autorizado con stub de usageLimits.collectUsageReport -> 200
+  const usageLimits = require(path.join(FN_DIR, "usage_limits.js"));
+  const origCollect = usageLimits.collectUsageReport;
+  usageLimits.collectUsageReport = async () => ({
+    plan: "Blaze (Pay-as-you-go)",
+    quotas: [{ id: "rtdb_storage", status: "ok", pct: 1 }],
+    overallCounts: { over: 0, warn: 0, ok: 1 },
+  });
+  try {
+    const ok = await call(fn.usageMetrics, {
+      headers: { authorization: "Bearer tok-admin" },
+      body: { action: "getReport", forceRefresh: true },
+    });
+    assert.strictEqual(ok.statusCode, 200);
+    assert.strictEqual(ok.body.success, true);
+    assert.strictEqual(ok.body.report.overallCounts.ok, 1);
+  } finally {
+    usageLimits.collectUsageReport = origCollect;
+  }
+});
+
 (async () => {
   for (const t of pending) await t();
   Date.now = realNow;

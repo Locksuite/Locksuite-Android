@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LockSuite Kosher — Panel de administración</title>
-  <link rel="stylesheet" href="styles.css?v=26" />
+  <link rel="stylesheet" href="styles.css?v=27" />
   <script>
     (function() {
       try {
@@ -83,6 +83,7 @@
                número se ve desde cualquier pantalla del panel sin agregar un elemento
                nuevo que haya que ir a buscar. -->
           <button id="main-tab-requests" class="main-nav-btn" type="button">🔔 Pedidos<span id="app-requests-badge" class="hidden" style="margin-left:6px; background: var(--alert-red); color:#fff; border-radius:10px; padding:1px 7px; font-size:11px; font-weight:bold;">0</span></button>
+          <button id="main-tab-usage" class="main-nav-btn" type="button">📊 Límites</button>
         </div>
 
         <!-- Barra de herramientas de visualización de celulares -->
@@ -343,6 +344,7 @@
             </div>
           </div>
         </div>
+        <div id="usage-container" class="hidden"></div>
       </div>
       
       <!-- Sidebar de administración de dispositivo -->
@@ -1113,6 +1115,7 @@
        tienda.html (TiendaLogic.approveRequest). Si faltara, el resto del panel sigue igual y solo
        esos pedidos avisan que no se pueden aprobar desde acá. -->
   <script src="tienda_logic.js?v=4"></script>
-  <script src="app.js?v=60"></script>
+  <script src="usage_limits.js?v=1"></script>
+  <script src="app.js?v=61"></script>
 </body>
 </html>

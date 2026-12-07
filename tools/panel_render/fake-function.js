@@ -55,6 +55,51 @@
       if (m.startsWith("notoken")) __fakeDb.setAt(d + "/commandAcks/" + cid, { status: "queued", command: body.command, timestamp: Date.now(), reason: "sin token" });
       return new Response(JSON.stringify(resp), { status: 200, headers: { "Content-Type": "application/json" } });
     }
+    if (String(url).includes("/api/usageMetrics") || String(url).includes("usagemetrics")) {
+      const body = JSON.parse((opts && opts.body) || "{}");
+      if (body.action === "saveCloudflareConfig") {
+        return new Response(JSON.stringify({ success: true, cloudflareConfig: { configured: true, accountIdMasked: "1234...cdef" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (body.action === "clearCloudflareConfig") {
+        return new Response(JSON.stringify({ success: true, cloudflareConfig: { configured: false, accountIdMasked: "" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      const mockReport = window.__usageReportOverride || {
+        generatedAt: Date.now(),
+        generatedIso: new Date().toISOString(),
+        plan: "Blaze (Pay-as-you-go)",
+        projectId: "locksuite-nueva",
+        region: "us-central1",
+        window: { monthKey: "2026-12", dayOfMonth: 7, daysInMonth: 31, daysRemaining: 25 },
+        cached: Boolean(!body.forceRefresh),
+        overallCounts: { over: 2, warn: 1, ok: 5 },
+        quotas: [
+          { id: "rtdb_storage", group: "firebase", service: "Realtime Database", name: "Almacenamiento RTDB", unit: "bytes", used: 7600000, limit: 1073741824, limitLabel: "1 GB", remaining: 1066141824, pct: 0.7, period: "instant", status: "ok", behaviorOnExceed: "Cobra excedente en Blaze." },
+          { id: "rtdb_egress", group: "firebase", service: "Realtime Database", name: "Descarga mensual RTDB", unit: "bytes", used: 1435000000, limit: 10737418240, limitLabel: "10 GB / mes", remaining: 9302418240, pct: 13.4, projected: 6350000000, projectedPct: 59.1, period: "month", status: "warn", behaviorOnExceed: "Cobra ~$1 USD/GB." },
+          { id: "hosting_storage", group: "firebase", service: "Firebase Hosting", name: "Almacenamiento Hosting", unit: "bytes", used: 21149668761, limit: 10737418240, limitLabel: "10 GB", remaining: 0, pct: 197, period: "instant", status: "over", behaviorOnExceed: "Cobra por versiones retenidas." },
+          { id: "gcs_storage", group: "firebase", service: "Cloud Storage", name: "Almacenamiento GCS", unit: "bytes", used: 30924531537, limit: 5368709120, limitLabel: "5 GB", remaining: 0, pct: 576, period: "instant", status: "over", behaviorOnExceed: "Cobra almacenamiento extra." },
+          { id: "r2_storage", group: "other", service: "Cloudflare R2", name: "Almacenamiento R2", unit: "bytes", used: 1905120947, limit: 10000000000, limitLabel: "10 GB / mes", remaining: 8094879053, pct: 19.1, period: "instant", status: "ok", behaviorOnExceed: "Egress $0." },
+          { id: "workers_requests_today", group: "other", service: "Cloudflare Workers", name: "Peticiones hoy", unit: "count", used: 310, limit: 100000, limitLabel: "100,000 / día", remaining: 99690, pct: 0.3, period: "day", status: "ok", behaviorOnExceed: "Corta hasta 00:00 UTC." }
+        ],
+        trends: {
+          rtdbEgressDaily: [{ date: "2026-12-06", value: 234811156 }, { date: "2026-12-07", value: 344747812 }],
+          runEgressDaily: [{ date: "2026-12-06", value: 120000000 }, { date: "2026-12-07", value: 250000000 }],
+          runRequestsDaily: [{ date: "2026-12-07", value: 96 }],
+          workersRequestsDaily: [{ date: "2026-12-07", value: 310 }]
+        },
+        breakdown: {
+          rtdb: { measuredBytes: 7600000, deviceCount: 37, nodes: [{ key: "devices", bytes: 5400000, items: 37 }], deviceFields: [{ field: "info", bytes: 2880000 }], topDevices: [{ id: "d1", label: "Unidad 1", kb: 210, topField: "info (110 KB)" }], hitsMtd: [{ type: "get", count: 1000 }], hitsTotalMtd: 1000 },
+          functions: { services: [{ service: "aurorasynccatalogscheduled", requestsMtd: 14, egressBytes: 25000000000, cpuVcpuSec: 7105, memGibSec: 13980 }], schedulerJobs: [{ name: "auroraSyncCatalogScheduled", schedule: "every 12 hours", state: "ENABLED" }], artifactRegistry: { totalBytes: 0, repositories: [] } },
+          gcs: { totalBytes: 30924531537, totalObjects: 337, prefixes: [{ prefix: "aurora", bytes: 30800000000, objects: 336 }], topPackages: [{ packageKey: "com_didiglobal_passenger", packageNameGuess: "com.didiglobal.passenger", bytes: 1640000000, objects: 6 }], bucketsMonitoring: [{ bucketName: "locksuite-nueva-store-apks", bytes: 28672309645 }] },
+          hosting: { storageBytes: 21149668761, egressBytesMtd: 111709950, domains: [{ domain: "locksuite-nueva.web.app", bytesMtd: 110539904 }], versionsCounted: 200, versionsTruncated: true, latestVersionFileCount: 59 },
+          cloudflare: { configured: true, r2Buckets: [{ bucketName: "locksuite-ota", bytes: 649000000, objectCount: 24 }], workersByScript: [{ scriptName: "locksuite-panel", requestsMtd: 2394, requestsToday: 120, cpuP99Ms: 2.5 }], r2EgressBytes: 50000000 },
+          auroraAndDeviceLimits: { catalogPackagesCount: 141, cronAuroraMaxPerRun: 10, deviceSyncMaxPerHour: 6, deviceSearchMaxPerHour: 15, activeDeviceSyncBuckets: 0, lastAutoSummary: { auroraUsedCount: 5, budgetHit: true, synced: 33, upToDate: 37, failed: 2, sourcesUsed: { apkpure: 35, aurora: 23 } } }
+        },
+        recommendations: [{ severity: "over", target: "Firebase Hosting", title: "Hosting supera 197%", detail: "Versiones históricas retenidas.", actionTip: "Limpiar versiones." }],
+        cloudflareConfig: { configured: true, accountIdMasked: "1234...cdef" },
+        errors: []
+      };
+      return new Response(JSON.stringify({ success: true, report: mockReport }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     return realFetch(url, opts);
   };
   // "El celular aplica": ack applied, se borra la copia del buzón y (opcional) reporta el estado.

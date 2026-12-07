@@ -31,6 +31,13 @@
           "functionId": "auroraStore",
           "region": "us-central1"
         }
+      },
+      {
+        "source": "/api/usageMetrics",
+        "function": {
+          "functionId": "usageMetrics",
+          "region": "us-central1"
+        }
       }
     ],
     "headers": [

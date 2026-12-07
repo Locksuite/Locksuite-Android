@@ -13,6 +13,7 @@ const API_UPSTREAMS = {
   "/api/classicStoreApk": "https://classicstoreapk-5i52mt6h3q-uc.a.run.app",
   "/api/auroraStore": "https://aurorastore-5i52mt6h3q-uc.a.run.app",
   "/api/colectivosApi": "https://colectivosapi-5i52mt6h3q-uc.a.run.app",
+  "/api/usageMetrics": "https://usagemetrics-5i52mt6h3q-uc.a.run.app",
 };
 
 const FIREBASE_AUTH_ORIGIN = "https://locksuite-nueva.firebaseapp.com";

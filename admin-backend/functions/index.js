@@ -1992,3 +1992,87 @@ exports.auroraSyncCatalogScheduled = onSchedule(
     );
   }
 );
+
+// ============================================================
+// MONITOREO DE LÍMITES Y CONSUMOS (Firebase Blaze + Cloudflare)
+// ============================================================
+exports.usageMetrics = onRequest(
+  { ...FUNCTION_OPTIONS, timeoutSeconds: 60, memory: "512MiB" },
+  async (req, res) => {
+    if (applyAdminCors(req, res)) return;
+    if (req.method !== "POST" && req.method !== "GET") {
+      return res.status(405).json({ error: "Método no permitido." });
+    }
+    try {
+      const decoded = await verifyAdminToken(req);
+      const db = admin.database();
+      const adminSnap = await db.ref(`authorizedAdminsUids/${decoded.uid}`).once("value");
+      if (adminSnap.val() !== true) {
+        return res.status(403).json({ error: "No autorizado." });
+      }
+
+      const usageLimits = require("./usage_limits");
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const action = String(body.action || req.query?.action || "getReport").trim();
+
+      if (action === "saveCloudflareConfig") {
+        const accountId = String(body.accountId || "").trim();
+        const apiToken = String(body.apiToken || "").trim();
+        if (!/^[a-fA-F0-9]{16,64}$/.test(accountId)) {
+          return res.status(400).json({ error: "Account ID inválido (debe ser hexadecimal de 16–64 caracteres)." });
+        }
+        if (apiToken.length < 16 || apiToken.length > 512) {
+          return res.status(400).json({ error: "API Token de Cloudflare inválido." });
+        }
+        await usageLimits.verifyCloudflareToken(global.fetch, accountId, apiToken);
+        await db.ref(usageLimits.CF_SECRET_PATH).set({
+          accountId,
+          apiToken,
+          updatedAt: Date.now(),
+          updatedBy: decoded.uid,
+        });
+        usageLimits.clearMemoryCache();
+        try {
+          await db.ref(usageLimits.RTDB_CACHE_PATH).set(null);
+        } catch (_) {}
+        return res.status(200).json({
+          success: true,
+          cloudflareConfig: {
+            configured: true,
+            accountIdMasked: usageLimits.maskAccountId(accountId),
+          },
+        });
+      }
+
+      if (action === "clearCloudflareConfig") {
+        await db.ref(usageLimits.CF_SECRET_PATH).set(null);
+        usageLimits.clearMemoryCache();
+        try {
+          await db.ref(usageLimits.RTDB_CACHE_PATH).set(null);
+        } catch (_) {}
+        return res.status(200).json({
+          success: true,
+          cloudflareConfig: { configured: false, accountIdMasked: "" },
+        });
+      }
+
+      if (action !== "getReport") {
+        return res.status(400).json({ error: "Acción no soportada." });
+      }
+
+      const forceRefresh = Boolean(body.forceRefresh || req.query?.forceRefresh === "1");
+      const bucketName = (auroraSync && auroraSync.STORE_APKS_BUCKET) || "locksuite-nueva-store-apks";
+      const report = await usageLimits.collectUsageReport({
+        forceRefresh,
+        db,
+        auth: admin.auth(),
+        bucket: admin.storage().bucket(bucketName),
+        adminApp: typeof admin.app === "function" ? admin.app() : null,
+      });
+
+      return res.status(200).json({ success: true, report });
+    } catch (e) {
+      return sendError(res, e, "usageMetrics");
+    }
+  }
+);

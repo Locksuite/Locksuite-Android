@@ -2487,6 +2487,8 @@ const appRequestsList = document.getElementById("app-requests-list");
 const appRequestsBadge = document.getElementById("app-requests-badge");
 const requestsStatusMsg = document.getElementById("requests-status-msg");
 const requestsShowResolved = document.getElementById("requests-show-resolved");
+const mainTabUsage = document.getElementById("main-tab-usage");
+const usageContainer = document.getElementById("usage-container");
 
 const mainNavTabs = [
     { btn: mainTabDevices, container: devicesContainer },
@@ -2494,7 +2496,8 @@ const mainNavTabs = [
     { btn: mainTabArchived, container: archivedContainer, onOpen: () => { closeDeviceSidebar(); closeGroupSidebar(); } },
     { btn: mainTabPresets, container: presetsContainer, onOpen: () => { closeDeviceSidebar(); closeGroupSidebar(); loadPresetsList && loadPresetsList(); } },
     { btn: mainTabGlobalSettings, container: globalSettingsContainer, onOpen: () => { closeDeviceSidebar(); closeGroupSidebar(); renderIabAudit(); renderQrPendientes(); } },
-    { btn: mainTabRequests, container: requestsContainer, onOpen: () => { closeDeviceSidebar(); closeGroupSidebar(); renderAppRequests(); } }
+    { btn: mainTabRequests, container: requestsContainer, onOpen: () => { closeDeviceSidebar(); closeGroupSidebar(); renderAppRequests(); } },
+    { btn: mainTabUsage, container: usageContainer, onOpen: () => { closeDeviceSidebar(); closeGroupSidebar(); window.LSUsageLimits && window.LSUsageLimits.onOpen(); } }
 ];
 
 function switchMainTab(activeTabObj) {

@@ -86,7 +86,9 @@ if (-not $SkipTests) {
 
     $jsChecks = @(
         "admin-backend/functions/index.js",
+        "admin-backend/functions/usage_limits.js",
         "admin-backend/public/app.js",
+        "admin-backend/public/usage_limits.js",
         "admin-backend/public/celular.js",
         "admin-backend/public/comun.js"
     )
