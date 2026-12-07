@@ -1969,6 +1969,9 @@ exports.auroraSyncCatalogScheduled = onSchedule(
       }
     }
 
+    // Barrido global de archivos huérfanos vencidos (> 7 días) en GCS aunque budgetHit sea true o el paquete haya estado upToDate.
+    const sweepRes = await auroraSync.purgeExpiredObsoleteAuroraObjects({ db, bucket });
+
     const metaUpdate = {
       lastAutoSyncAt: Date.now(),
       lastAutoSummary: {
@@ -1980,6 +1983,8 @@ exports.auroraSyncCatalogScheduled = onSchedule(
         upToDate,
         failed,
         removed,
+        purgedFiles: sweepRes.deleted || 0,
+        purgedMb: Math.round((sweepRes.freedBytes || 0) / (1024 * 1024)),
         auroraUsedCount,
         budgetHit,
         sourcesUsed,
@@ -1988,7 +1993,7 @@ exports.auroraSyncCatalogScheduled = onSchedule(
     if (sessionError) metaUpdate.lastAutoError = "Aurora respaldo: " + sessionError;
     await db.ref(AURORA_META_PATH).set(metaUpdate);
     console.log(
-      `auroraSyncCatalogScheduled: total=${orderedPkgs.length} skipped=${skippedBackoff} processed=${processed} synced=${synced} upToDate=${upToDate} failed=${failed} auroraUsed=${auroraUsedCount} removed=${removed}`
+      `auroraSyncCatalogScheduled: total=${orderedPkgs.length} skipped=${skippedBackoff} processed=${processed} synced=${synced} upToDate=${upToDate} failed=${failed} auroraUsed=${auroraUsedCount} removed=${removed} purgedFiles=${sweepRes.deleted || 0}`
     );
   }
 );

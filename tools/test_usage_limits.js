@@ -3,6 +3,7 @@
 const assert = require("assert");
 const path = require("path");
 const usage = require(path.join(__dirname, "..", "admin-backend", "functions", "usage_limits.js"));
+const auroraSync = require(path.join(__dirname, "..", "admin-backend", "functions", "aurora_sync.js"));
 
 let passed = 0;
 function test(name, fn) {
@@ -243,6 +244,43 @@ function test(name, fn) {
     const cachedRtdb = await usage.collectUsageReport({ nowMs: Date.UTC(2026, 11, 7, 14, 2, 0), db: fakeDb });
     assert.strictEqual(cachedRtdb.cached, true);
     assert.strictEqual(cachedRtdb.cacheSource, "rtdb");
+  });
+
+  await test("purgeExpiredObsoleteAuroraObjects elimina solo huérfanos > graceMs y conserva activos y grace", async () => {
+    const now = Date.UTC(2026, 11, 7, 12, 0, 0);
+    const daysAgo = (d) => new Date(now - d * 86400000).toISOString();
+    const deleted = [];
+    const fakeBucket = {
+      async getFiles({ prefix }) {
+        assert.strictEqual(prefix, "aurora/");
+        return [[
+          { name: "aurora/com_ok/2_arm64_v8a.apks", metadata: { size: "1000", updated: daysAgo(15) }, delete: async () => deleted.push("active") },
+          { name: "aurora/com_ok/1_arm64_v8a.apks", metadata: { size: "5000", updated: daysAgo(3) }, delete: async () => deleted.push("grace") },
+          { name: "aurora/com_ok/0_arm64_v8a.apks", metadata: { size: "9000", updated: daysAgo(9) }, delete: async () => deleted.push("expired_orphan") },
+          { name: "aurora/custom/s1.apk", metadata: { size: "4000", updated: daysAgo(20) }, delete: async () => deleted.push("store_active") },
+        ]];
+      },
+    };
+    const fakeDb = {
+      ref(p) {
+        return {
+          async once() {
+            if (p === "auroraStore/packages") {
+              return { val: () => ({ com_ok: { variants: { arm64_v8a: { apkUrl: "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_ok/2_arm64_v8a.apks" } } } }) };
+            }
+            if (p === "storeApps") {
+              return { val: () => ({ app1: { storagePath: "aurora/custom/s1.apk" } }) };
+            }
+            return { val: () => null };
+          },
+        };
+      },
+    };
+    const stats = await auroraSync.purgeExpiredObsoleteAuroraObjects({ db: fakeDb, bucket: fakeBucket, now });
+    assert.deepStrictEqual(deleted, ["expired_orphan"]);
+    assert.strictEqual(stats.deleted, 1);
+    assert.strictEqual(stats.skippedGrace, 1);
+    assert.strictEqual(stats.freedBytes, 9000);
   });
 
   if (!process.exitCode) console.log("OK (" + passed + " pruebas usage_limits)");

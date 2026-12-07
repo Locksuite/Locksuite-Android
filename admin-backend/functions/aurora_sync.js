@@ -319,22 +319,29 @@ async function uploadToBucket(bucket, objectPath, localPath, ext) {
 }
 
 async function deleteObsoleteObjects(bucket, prefix, keepPaths, { graceMs = GCS_OBSOLETE_GRACE_MS, now = Date.now() } = {}) {
-  if (!bucket || typeof bucket.getFiles !== "function") return;
+  const stats = { checked: 0, deleted: 0, skippedGrace: 0, freedBytes: 0 };
+  if (!bucket || typeof bucket.getFiles !== "function") return stats;
   try {
     const [files] = await bucket.getFiles({ prefix });
     for (const f of files || []) {
+      stats.checked++;
       if (keepPaths.has(f.name)) continue;
       const meta = f && f.metadata;
       const ts = meta && (meta.updated || meta.timeCreated);
       const createdMs = ts ? Date.parse(ts) : NaN;
       if (Number.isFinite(createdMs) && graceMs > 0 && (now - createdMs) < graceMs) {
+        stats.skippedGrace++;
         continue;
       }
+      const sz = Number(meta && meta.size ? meta.size : 0) || 0;
       await f.delete({ ignoreNotFound: true });
+      stats.deleted++;
+      stats.freedBytes += sz;
     }
   } catch (_) {
     // best effort cleanup
   }
+  return stats;
 }
 
 function hasValidVariantPayload(v) {
@@ -1319,6 +1326,45 @@ async function deletePackageArtifacts({ packageName, db, bucket }) {
   await deleteObsoleteObjects(bucket, `aurora/${key}/`, new Set());
 }
 
+/**
+ * Barrido global sobre `aurora/`: elimina artefactos huérfanos ya vencidos (pasados `graceMs`)
+ * que no estén referenciados en ninguna variante activa de `auroraStore/packages` ni `storeApps`.
+ */
+async function purgeExpiredObsoleteAuroraObjects({ db, bucket, graceMs = GCS_OBSOLETE_GRACE_MS, now = Date.now() } = {}) {
+  if (!db || !bucket) return { checked: 0, deleted: 0, skippedGrace: 0, freedBytes: 0 };
+  try {
+    const [pkgSnap, storeSnap] = await Promise.all([
+      db.ref("auroraStore/packages").once("value"),
+      db.ref("storeApps").once("value"),
+    ]);
+    const pkgs = pkgSnap.val();
+    if (!pkgs || typeof pkgs !== "object") {
+      return { checked: 0, deleted: 0, skippedGrace: 0, freedBytes: 0 };
+    }
+    const keepPaths = new Set();
+    for (const [key, pkgObj] of Object.entries(pkgs)) {
+      if (!pkgObj || !pkgObj.variants || typeof pkgObj.variants !== "object") continue;
+      for (const [vKey, v] of Object.entries(pkgObj.variants)) {
+        if (!v || typeof v !== "object") continue;
+        const sp = storagePathFromVariant(v, key, vKey);
+        if (sp) keepPaths.add(sp);
+      }
+    }
+    const storeApps = storeSnap.val() || {};
+    for (const app of Object.values(storeApps)) {
+      if (!app || typeof app !== "object") continue;
+      if (typeof app.storagePath === "string" && app.storagePath) keepPaths.add(app.storagePath);
+      if (typeof app.apkUrl === "string") {
+        const idx = app.apkUrl.indexOf("aurora/");
+        if (idx >= 0) keepPaths.add(app.apkUrl.slice(idx));
+      }
+    }
+    return await deleteObsoleteObjects(bucket, "aurora/", keepPaths, { graceMs, now });
+  } catch (_) {
+    return { checked: 0, deleted: 0, skippedGrace: 0, freedBytes: 0 };
+  }
+}
+
 const NON_STORE_USER_PREFIXES = [
   "android.",
   "com.android.",
@@ -1590,6 +1636,7 @@ module.exports = {
   shouldSkipErrorBackoff,
   syncSinglePackage,
   deletePackageArtifacts,
+  purgeExpiredObsoleteAuroraObjects,
   isNonStoreFleetJunk,
   collectCatalogPackages,
   orderPackagesForSync,

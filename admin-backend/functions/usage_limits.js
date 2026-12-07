@@ -930,9 +930,15 @@ async function fetchHostingStats(fetchImpl, token, siteId) {
   }
 
   const byStatus = {};
+  let activeVersionsCount = 0;
+  let activeVersionBytes = 0;
   for (const v of versions) {
     const st = v.status || "UNKNOWN";
     byStatus[st] = (byStatus[st] || 0) + 1;
+    if (st !== "DELETED") {
+      activeVersionsCount += 1;
+      activeVersionBytes += Number(v.versionBytes || 0) || 0;
+    }
   }
 
   let latestReleaseTime = null;
@@ -945,8 +951,10 @@ async function fetchHostingStats(fetchImpl, token, siteId) {
   }
 
   return {
-    versionsCounted: versions.length,
+    versionsCounted: activeVersionsCount,
+    versionsListedTotal: versions.length,
     versionsTruncated: truncated,
+    activeVersionBytes,
     byStatus,
     latestReleaseTime,
     latestVersionFileCount,
@@ -1446,7 +1454,24 @@ async function collectUsageReport(opts = {}) {
   gcsOpsMethods.sort((a, b) => b.count - a.count);
 
   const gcsFilesAnalysis = Array.isArray(gcsFilesRes) ? analyzeGcsFiles(gcsFilesRes) : analyzeGcsFiles([]);
-  const gcsEffectiveStorageBytes = Math.max(gcsStorageMonTotal, gcsFilesAnalysis.totalBytes);
+  const liveBucketName = (bucket && bucket.name) || "locksuite-nueva-store-apks";
+  let gcsEffectiveStorageBytes = gcsStorageMonTotal;
+  if (Array.isArray(gcsFilesRes) && bucket) {
+    const otherBucketsBytes = gcsStorageByBucket
+      .filter((b) => b.bucketName !== liveBucketName)
+      .reduce((a, b) => a + b.bytes, 0);
+    gcsEffectiveStorageBytes = gcsFilesAnalysis.totalBytes + otherBucketsBytes;
+    const idx = gcsStorageByBucket.findIndex((b) => b.bucketName === liveBucketName);
+    const liveEntry = { bucketName: liveBucketName, bytes: gcsFilesAnalysis.totalBytes, gb: round(gcsFilesAnalysis.totalBytes / GB, 3) };
+    if (idx >= 0) gcsStorageByBucket[idx] = liveEntry;
+    else if (gcsFilesAnalysis.totalBytes > 0) gcsStorageByBucket.unshift(liveEntry);
+    gcsStorageByBucket.sort((a, b) => b.bytes - a.bytes);
+  }
+
+  const effectiveHostingStorageBytes =
+    hostingRes && !hostingRes.error && Number(hostingRes.activeVersionBytes || 0) > 0
+      ? Number(hostingRes.activeVersionBytes)
+      : hostingStorageAgg.latestTotal;
 
   const rtdbNodesObj = rtdbRes && !rtdbRes.error ? rtdbRes : {};
   const rtdbAnalysis = analyzeRtdbSizes(rtdbNodesObj);
@@ -1471,7 +1496,7 @@ async function collectUsageReport(opts = {}) {
     buildQuotaItem(FREE_LIMITS.rtdb_storage, rtdbStorageAgg.latestTotal || rtdbAnalysis.measuredBytes, {}, windowInfo),
     buildQuotaItem(FREE_LIMITS.rtdb_egress, rtdbSentMtd, { dailySeries: rtdbSent14dAgg.daily }, windowInfo),
     buildQuotaItem(FREE_LIMITS.rtdb_connections, Math.round(rtdbMaxConns24h), { latest: Math.round(rtdbLatestConns) }, windowInfo),
-    buildQuotaItem(FREE_LIMITS.hosting_storage, hostingStorageAgg.latestTotal, {}, windowInfo),
+    buildQuotaItem(FREE_LIMITS.hosting_storage, effectiveHostingStorageBytes, {}, windowInfo),
     buildQuotaItem(FREE_LIMITS.hosting_egress, hostingEgressMtd, { dailySeries: hostingEgressAgg.daily }, windowInfo),
     buildQuotaItem(FREE_LIMITS.gcs_storage, gcsEffectiveStorageBytes, {}, windowInfo),
     buildQuotaItem(FREE_LIMITS.gcs_ops_a, gcsOpsA, {}, windowInfo),
@@ -1561,7 +1586,8 @@ async function collectUsageReport(opts = {}) {
         opsFree: gcsOpsFree,
       },
       hosting: {
-        storageBytes: Math.round(hostingStorageAgg.latestTotal || 0),
+        storageBytes: Math.round(effectiveHostingStorageBytes || 0),
+        monitoringStorageBytes: Math.round(hostingStorageAgg.latestTotal || 0),
         egressBytesMtd: Math.round(hostingEgressMtd),
         domains: Object.entries(hostingEgressAgg.breakdown).map(([domain, v]) => ({
           domain,
