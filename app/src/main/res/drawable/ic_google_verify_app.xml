@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Fondo oscuro redondeado para el ícono independiente "Verificación Google" -->
+    <path
+        android:fillColor="#16213E"
+        android:pathData="M24,6h60c9.94,0 18,8.06 18,18v60c0,9.94 -8.06,18 -18,18H24c-9.94,0 -18,-8.06 -18,-18V24C6,14.06 14.06,6 24,6z" />
+    <!-- Esquinas naranjas de escáner QR -->
+    <path
+        android:fillColor="#FF9100"
+        android:pathData="M26,40h-6V26c0,-3.31 2.69,-6 6,-6h14v6H26V40zM82,20H68v6h14v14h6V26C88,22.69 85.31,20 82,20zM26,82V68h-6v14c0,3.31 2.69,6 6,6h14v-6H26zM82,82H68v6h14c3.31,0 6,-2.69 6,-6V68h-6V82z" />
+    <!-- Escudo verificado central -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28L34,36.5v14.8c0,13.05 8.53,25.24 20,28.7c11.47,-3.46 20,-15.65 20,-28.7V36.5L54,28z" />
+    <!-- Tilde verde de verificación -->
+    <path
+        android:fillColor="#00C853"
+        android:pathData="M50.5,63.2L40.8,53.5l4.2,-4.2l5.5,5.5l13.2,-13.2l4.2,4.2L50.5,63.2z" />
+</vector>

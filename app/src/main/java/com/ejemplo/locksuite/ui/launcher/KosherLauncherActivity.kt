@@ -274,6 +274,8 @@ class KosherLauncherActivity : ComponentActivity() {
             if (com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(this)) {
                 lista.add(PlayStoreTile.item(this))
             }
+            // Verificación Google confinada como acceso propio (B.147).
+            lista.add(GoogleVerifyTile.item(this))
             lista.sortedBy { NokiaIconSet.para(it.packageName, it.label).label.lowercase() }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -637,6 +639,9 @@ fun LauncherScreen(
             list.add(PlayStoreTile.item(context))
         }
 
+        // Verificación Google confinada como ícono propio en la grilla del lanzador kosher (B.147).
+        list.add(GoogleVerifyTile.item(context))
+
         // Ordenar según prioridad solicitada por el usuario:
         // Grupo 1: Galería, Archivos, Música, Grabadora
         // Grupo 2: Calendario, Calculadora, Reloj, Notas
@@ -649,7 +654,7 @@ fun LauncherScreen(
                 pkg.contains("bluetooth") || lbl.lowercase().contains("bluetooth")) {
                 return 4
             }
-            if (item.packageName == PlayStoreTile.PACKAGE) {
+            if (item.packageName == PlayStoreTile.PACKAGE || item.packageName == GoogleVerifyTile.PACKAGE) {
                 return 2
             }
             if (lbl == "Galería" || lbl == "Archivos" || lbl == "Música" || lbl == "Grabadora") {

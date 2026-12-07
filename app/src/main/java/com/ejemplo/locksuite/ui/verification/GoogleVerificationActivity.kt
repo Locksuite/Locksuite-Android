@@ -56,10 +56,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -68,6 +75,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -123,8 +131,10 @@ import com.ejemplo.locksuite.mdm.Layer3Audit
  *    por el título que pone el propio Android en el idioma del equipo.
  * 5. `onShowFileChooser` devolvía `false` después de responder: Android responde otra
  *    vez por su cuenta (doble respuesta). Ahora devuelve `true`.
- * 6. Al cerrar se borran cookies y almacenamiento web: la sesión de Google no queda
- *    guardada adentro de LockSuite.
+ * 6. La sesión de Google (cookies) se conserva dentro del microvisor entre
+ *    verificaciones (con botón explícito "Cerrar sesión" para cambiar de cuenta),
+ *    evitando reingresar contraseña y 2SV cada vez y permitiendo aprobar inicios
+ *    de sesión desde otro equipo (`g.co/verifyaccount` → `/webapproval`).
  * 7. Todo lo que se bloquea queda en `logcat -s LockSuiteVerif` y, resumido, en el
  *    registro de la Capa 3 que ve el panel (origen `verificacion-google`), sin query:
  *    nunca se anotan tokens ni el código del SMS.
@@ -145,7 +155,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         private const val STATE_WEBVIEW = "verif_webview_state"
         private const val STATE_URL = "verif_url"
         private const val STATE_MODE = "verif_mode"
-        private const val SAFETY_TIMEOUT_MS = 10 * 60 * 1000L
+        private const val SAFETY_TIMEOUT_MS = 30 * 60 * 1000L
         private const val SMS_DEBOUNCE_MS = 2500L
         private const val BLOCK_TOAST_DEBOUNCE_MS = 2500L
 
@@ -167,10 +177,11 @@ class GoogleVerificationActivity : ComponentActivity() {
 
     private val mode = mutableStateOf(Mode.MENU)
     private val webUrl = mutableStateOf<String?>(null)
+    private val hasSavedAccount = mutableStateOf(false)
+    private val lastBlockedUrl = mutableStateOf<String?>(null)
 
     /** Estado del WebView guardado si el sistema mató el proceso (se usa una sola vez). */
     private var pendingWebViewState: Bundle? = null
-    private var webViewEverCreated = false
     private var pendingVideoPermissionRequest: PermissionRequest? = null
 
     private var lastSmsHandoffAt = 0L
@@ -235,10 +246,11 @@ class GoogleVerificationActivity : ComponentActivity() {
         }
     }
 
-    // Timeout de seguridad: cierra automáticamente tras 10 minutos
+    // Timeout de inactividad: cierra la ventana tras 30 minutos (sin borrar la sesión guardada)
     private val safetyTimeoutRunnable = Runnable {
         if (!isFinishing && !isDestroyed) {
-            Toast.makeText(this, "Tiempo de verificación agotado", Toast.LENGTH_SHORT).show()
+            flushWebCookies()
+            Toast.makeText(this, "Sesión inactiva cerrada (tu cuenta sigue guardada)", Toast.LENGTH_SHORT).show()
             finish()
         }
     }
@@ -248,15 +260,38 @@ class GoogleVerificationActivity : ComponentActivity() {
         mainHandler.postDelayed(safetyTimeoutRunnable, SAFETY_TIMEOUT_MS)
     }
 
+    private fun flushWebCookies() {
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun refreshSessionState() {
+        hasSavedAccount.value = try {
+            val cm = CookieManager.getInstance()
+            GoogleVerificationPolicy.hasGoogleAuthSessionCookie(cm.getCookie("https://accounts.google.com")) ||
+                    GoogleVerificationPolicy.hasGoogleAuthSessionCookie(cm.getCookie("https://myaccount.google.com"))
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun signOutSavedAccount() {
+        clearWebSessionData()
+        hasSavedAccount.value = false
+        lastBlockedUrl.value = null
+        Toast.makeText(this, "Sesión de Google cerrada", Toast.LENGTH_SHORT).show()
+        audit("sesión de Google cerrada por el usuario", blocked = false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
 
-        if (savedInstanceState == null) {
-            clearWebSessionData()
-        }
+        refreshSessionState()
 
-        // Programar timeout inicial de 10 min
+        // Programar timeout inicial de inactividad (30 min, sin borrar cookies)
         resetSafetyTimeout()
 
         // 1) Lo que trae el Intent (QR por la cámara del sistema, otra pantalla de LockSuite).
@@ -289,7 +324,14 @@ class GoogleVerificationActivity : ComponentActivity() {
                 when (mode.value) {
                     Mode.WEB -> {
                         val wv = activeWebView
-                        if (wv != null && wv.canGoBack()) wv.goBack() else mode.value = Mode.MENU
+                        if (wv != null && wv.canGoBack()) {
+                            wv.goBack()
+                        } else {
+                            flushWebCookies()
+                            refreshSessionState()
+                            lastBlockedUrl.value = null
+                            mode.value = Mode.MENU
+                        }
                     }
                     Mode.SCAN -> mode.value = Mode.MENU
                     Mode.MENU -> finish()
@@ -314,18 +356,47 @@ class GoogleVerificationActivity : ComponentActivity() {
                 ) {
                     val currentMode by mode
                     val currentUrl by webUrl
+                    val savedAccount by hasSavedAccount
+                    val blockedBanner by lastBlockedUrl
                     GoogleVerificationScreen(
                         mode = currentMode,
                         url = currentUrl,
-                        onClose = { finish() },
-                        onStartScan = { mode.value = Mode.SCAN },
-                        onBackToMenu = { mode.value = Mode.MENU },
+                        hasSavedAccount = savedAccount,
+                        lastBlockedUrl = blockedBanner,
+                        onDismissBlockedBanner = { lastBlockedUrl.value = null },
+                        onClose = {
+                            flushWebCookies()
+                            finish()
+                        },
+                        onStartScan = {
+                            lastBlockedUrl.value = null
+                            mode.value = Mode.SCAN
+                        },
+                        onBackToMenu = {
+                            flushWebCookies()
+                            refreshSessionState()
+                            lastBlockedUrl.value = null
+                            mode.value = Mode.MENU
+                        },
                         onUrlReady = { url -> openVerification(url) },
+                        onOpenWebApproval = { openVerification(GoogleVerificationPolicy.WEB_APPROVAL_URL) },
+                        onOpenDeviceCode = { openVerification(GoogleVerificationPolicy.DEVICE_CODE_URL) },
+                        onSignOut = { signOutSavedAccount() },
                         webViewHost = webViewHost
                     )
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSessionState()
+    }
+
+    override fun onPause() {
+        flushWebCookies()
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -335,7 +406,10 @@ class GoogleVerificationActivity : ComponentActivity() {
         val newUrl = extractVerificationUrl(intent)
         when {
             newUrl != null -> openVerification(newUrl)
-            intent.getBooleanExtra(EXTRA_START_SCAN, false) -> mode.value = Mode.SCAN
+            intent.getBooleanExtra(EXTRA_START_SCAN, false) -> {
+                lastBlockedUrl.value = null
+                mode.value = Mode.SCAN
+            }
         }
     }
 
@@ -347,6 +421,8 @@ class GoogleVerificationActivity : ComponentActivity() {
     private fun openVerification(url: String) {
         if (!GoogleVerificationPolicy.isEntryUrlAllowed(url)) return
         resetSafetyTimeout()
+        verificationCompleted = false
+        lastBlockedUrl.value = null
         val wv = activeWebView
         if (mode.value == Mode.WEB && wv != null) {
             webUrl.value = url
@@ -387,6 +463,7 @@ class GoogleVerificationActivity : ComponentActivity() {
 
     private fun clearWebSessionData() {
         try {
+            activeWebView?.clearHistory()
             val cookies = CookieManager.getInstance()
             cookies.removeAllCookies { cookies.flush() }
             WebStorage.getInstance().deleteAllData()
@@ -397,12 +474,9 @@ class GoogleVerificationActivity : ComponentActivity() {
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         clearPendingVideoPermissionRequest()
+        flushWebCookies()
         activeWebView?.let { destroyWebView(it, removeFromParent = true) }
         activeWebView = null
-        if (isFinishing && webViewEverCreated) {
-            // La sesión de Google no queda guardada dentro de LockSuite.
-            clearWebSessionData()
-        }
         super.onDestroy()
     }
 
@@ -410,14 +484,13 @@ class GoogleVerificationActivity : ComponentActivity() {
      * Idempotente: lo pueden llamar Compose (`onRelease`, al salir de la pantalla) y
      * `onDestroy`, en cualquier orden. Desde Compose no se saca el WebView de su
      * contenedor: ese contenedor es de Compose y lo desarma él.
+     * No borra cookies ni caché para conservar la sesión de Google del usuario (B.147).
      */
     private fun destroyWebView(wv: WebView, removeFromParent: Boolean = false) {
         if (wv.tag == WEBVIEW_DESTROYED) return
         wv.tag = WEBVIEW_DESTROYED
         try {
             wv.stopLoading()
-            wv.clearHistory()
-            wv.clearCache(true)
         } catch (_: Exception) {
         }
         if (removeFromParent) {
@@ -439,30 +512,44 @@ class GoogleVerificationActivity : ComponentActivity() {
 
         override fun onWebViewCreated(webView: WebView) {
             activeWebView = webView
-            webViewEverCreated = true
         }
 
         override fun onWebViewReleased(webView: WebView) {
             if (activeWebView === webView) activeWebView = null
             clearPendingVideoPermissionRequest()
+            flushWebCookies()
+            refreshSessionState()
             destroyWebView(webView)
-            if (!isChangingConfigurations) {
-                clearWebSessionData()
-            }
+        }
+
+        override fun onPageLoaded(url: String?) {
+            resetSafetyTimeout()
+            flushWebCookies()
+            refreshSessionState()
         }
 
         override fun onVerificationComplete() {
             // Lo pueden avisar shouldOverrideUrlLoading y onPageFinished de la misma página.
             if (verificationCompleted) return
             verificationCompleted = true
+            flushWebCookies()
+            refreshSessionState()
             audit("verificación terminada", blocked = false)
             Toast.makeText(this@GoogleVerificationActivity, "✅ Verificación de Google completada", Toast.LENGTH_LONG).show()
-            mainHandler.postDelayed({ finish() }, 2000L)
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    lastBlockedUrl.value = null
+                    mode.value = Mode.MENU
+                }
+            }, 2500L)
         }
 
-        override fun onNavigationBlocked(url: String?, where: String) {
+        override fun onNavigationBlocked(url: String?, where: String, isMainFrame: Boolean) {
             logBlocked(url, where)
             if (Looper.myLooper() == Looper.getMainLooper()) {
+                if (isMainFrame) {
+                    lastBlockedUrl.value = GoogleVerificationPolicy.describeForLog(url)
+                }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastBlockToastAt > BLOCK_TOAST_DEBOUNCE_MS) {
                     lastBlockToastAt = now
@@ -475,6 +562,8 @@ class GoogleVerificationActivity : ComponentActivity() {
             // Corre en un hilo del WebView: solo logcat y el registro (que es seguro entre hilos).
             if (mainFrame) {
                 logBlocked(url, "página (antes de cargar)")
+                val shown = GoogleVerificationPolicy.describeForLog(url)
+                mainHandler.post { lastBlockedUrl.value = shown }
                 return
             }
             val shown = GoogleVerificationPolicy.describeForLog(url)
@@ -484,8 +573,16 @@ class GoogleVerificationActivity : ComponentActivity() {
 
         override fun onUnauthorizedPageStarted(url: String?) {
             logBlocked(url, "página")
+            lastBlockedUrl.value = GoogleVerificationPolicy.describeForLog(url)
             Toast.makeText(this@GoogleVerificationActivity, "🚫 Navegación no autorizada detenida", Toast.LENGTH_SHORT).show()
-            finish()
+            val wv = activeWebView
+            if (wv != null && wv.canGoBack()) {
+                wv.goBack()
+            } else {
+                flushWebCookies()
+                refreshSessionState()
+                mode.value = Mode.MENU
+            }
         }
 
         override fun onSmsRequested(sms: GoogleVerificationPolicy.SmsHandoff) {
@@ -581,7 +678,10 @@ class GoogleVerificationActivity : ComponentActivity() {
         }
 
         override fun onCloseRequested() {
-            finish()
+            flushWebCookies()
+            refreshSessionState()
+            lastBlockedUrl.value = null
+            mode.value = Mode.MENU
         }
     }
 
@@ -668,8 +768,9 @@ interface VerificationWebViewHost {
     fun takeSavedState(): Bundle?
     fun onWebViewCreated(webView: WebView)
     fun onWebViewReleased(webView: WebView)
+    fun onPageLoaded(url: String?)
     fun onVerificationComplete()
-    fun onNavigationBlocked(url: String?, where: String)
+    fun onNavigationBlocked(url: String?, where: String, isMainFrame: Boolean)
     fun onResourceBlocked(url: String?, mainFrame: Boolean)
     fun onUnauthorizedPageStarted(url: String?)
     fun onSmsRequested(sms: GoogleVerificationPolicy.SmsHandoff)
@@ -685,10 +786,16 @@ interface VerificationWebViewHost {
 fun GoogleVerificationScreen(
     mode: GoogleVerificationActivity.Mode,
     url: String?,
+    hasSavedAccount: Boolean,
+    lastBlockedUrl: String?,
+    onDismissBlockedBanner: () -> Unit,
     onClose: () -> Unit,
     onStartScan: () -> Unit,
     onBackToMenu: () -> Unit,
     onUrlReady: (String) -> Unit,
+    onOpenWebApproval: () -> Unit,
+    onOpenDeviceCode: () -> Unit,
+    onSignOut: () -> Unit,
     webViewHost: VerificationWebViewHost
 ) {
     var progress by remember { mutableFloatStateOf(0f) }
@@ -708,9 +815,19 @@ fun GoogleVerificationScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (mode != GoogleVerificationActivity.Mode.MENU) {
+                        IconButton(onClick = onBackToMenu) {
+                            Icon(
+                                imageVector = Icons.Default.Home,
+                                contentDescription = "Inicio",
+                                tint = Color(0xFFFFB74D)
+                            )
+                        }
+                    }
+
                     IconButton(onClick = onClose) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -719,7 +836,7 @@ fun GoogleVerificationScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -731,15 +848,15 @@ fun GoogleVerificationScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Verificación Segura",
+                                text = "Verificación Google",
                                 color = Color.White,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
-                            text = "Verificación Google (Confinado)",
-                            color = Color(0xFF9E9E9E),
+                            text = if (hasSavedAccount) "Cuenta guardada · Solo verificación" else "Solo verificación (Confinado)",
+                            color = if (hasSavedAccount) Color(0xFF81C784) else Color(0xFF9E9E9E),
                             fontSize = 12.sp
                         )
                     }
@@ -767,6 +884,43 @@ fun GoogleVerificationScreen(
                         trackColor = Color(0xFF2C2C2C)
                     )
                 }
+
+                // Aviso compacto con host/ruta (sin query ni tokens) si se bloqueó un enlace
+                if (mode == GoogleVerificationActivity.Mode.WEB && !lastBlockedUrl.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF3E1A1A))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = Color(0xFFFF8A80),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Bloqueado por seguridad: $lastBlockedUrl",
+                            color = Color(0xFFFFCDD2),
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismissBlockedBanner,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Ocultar aviso",
+                                tint = Color(0xFFFFCDD2),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -784,8 +938,12 @@ fun GoogleVerificationScreen(
             )
 
             else -> VerificationStartPanel(
+                hasSavedAccount = hasSavedAccount,
                 onStartScan = onStartScan,
-                onUrlReady = onUrlReady
+                onUrlReady = onUrlReady,
+                onOpenWebApproval = onOpenWebApproval,
+                onOpenDeviceCode = onOpenDeviceCode,
+                onSignOut = onSignOut
             )
         }
     }
@@ -793,12 +951,17 @@ fun GoogleVerificationScreen(
 
 @Composable
 private fun VerificationStartPanel(
+    hasSavedAccount: Boolean,
     onStartScan: () -> Unit,
-    onUrlReady: (String) -> Unit
+    onUrlReady: (String) -> Unit,
+    onOpenWebApproval: () -> Unit,
+    onOpenDeviceCode: () -> Unit,
+    onSignOut: () -> Unit
 ) {
     var inputUrl by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showManual by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val scanFocus = remember { FocusRequester() }
 
@@ -816,8 +979,36 @@ private fun VerificationStartPanel(
         if (normalized != null) {
             onUrlReady(normalized)
         } else {
-            errorMessage = "Enlace no válido. Usá el enlace de accounts.google.com, selfie.app.google/... o myaccount.google.com/video-verification."
+            errorMessage = "Solo se permiten enlaces de verificación de Google (selfie.app.google/..., g.co/verifyaccount, google.com/device, accounts.google.com/...)."
         }
+    }
+
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            containerColor = Color(0xFF1E1E1E),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFB0B0B0),
+            title = { Text("¿Cerrar sesión de Google?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Se borrará la cuenta guardada en Verificación Google y tendrás que volver a iniciar sesión la próxima vez.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmSignOut = false
+                        onSignOut()
+                    }
+                ) {
+                    Text("Cerrar sesión", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }) {
+                    Text("Cancelar", color = Color(0xFFB0B0B0))
+                }
+            }
+        )
     }
 
     // Con scroll: en el CAT S22 Flip (≈320×426 dp) la tarjeta no entra entera.
@@ -825,9 +1016,93 @@ private fun VerificationStartPanel(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // ── TARJETA DE ESTADO DE CUENTA GUARDADA ──
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = if (hasSavedAccount) Color(0xFF162B1E) else Color(0xFF1E1E1E)
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (hasSavedAccount) Icons.Default.CheckCircle else Icons.Default.AccountCircle,
+                        contentDescription = null,
+                        tint = if (hasSavedAccount) Color(0xFF00E676) else Color(0xFFFFB74D),
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (hasSavedAccount) "Cuenta de Google guardada" else "Sin cuenta conectada",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (hasSavedAccount) {
+                                "Tu sesión queda guardada para próximas verificaciones."
+                            } else {
+                                "Iniciá sesión una vez para no volver a poner tu clave."
+                            },
+                            color = Color(0xFFB0B0B0),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (hasSavedAccount) {
+                    TextButton(
+                        onClick = { confirmSignOut = true },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            tint = Color(0xFFFF8A80),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Cerrar sesión / cambiar cuenta",
+                            color = Color(0xFFFF8A80),
+                            fontSize = 12.sp
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onOpenWebApproval,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountCircle,
+                            contentDescription = null,
+                            tint = Color(0xFFFFB74D),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Iniciar sesión en tu cuenta de Google",
+                            color = Color(0xFFFFB74D),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // ── TARJETA PRINCIPAL DE VERIFICACIONES ──
         Card(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
             shape = RoundedCornerShape(16.dp),
@@ -841,10 +1116,10 @@ private fun VerificationStartPanel(
                     imageVector = Icons.Default.QrCodeScanner,
                     contentDescription = null,
                     tint = Color(0xFFFF9100),
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(44.dp)
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
                     text = "Verificación de Google",
@@ -853,14 +1128,13 @@ private fun VerificationStartPanel(
                     fontWeight = FontWeight.Bold
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Cuando la computadora muestre un código QR de verificación de Google " +
-                            "(por SMS o video selfie), escanealo con este botón (no con la cámara del celular).",
+                    text = "Usá esta app solo para verificaciones de Google: códigos QR (SMS o video selfie) y aprobaciones al entrar a tu cuenta desde otro equipo.",
                     color = Color(0xFFB0B0B0),
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -887,21 +1161,63 @@ private fun VerificationStartPanel(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                Text(
-                    text = "Según el tipo de verificación que pida Google, se abrirá Mensajes con un SMS " +
-                            "listo para enviar o se pedirá la cámara para grabar el video selfie.",
-                    color = Color(0xFF9E9E9E),
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
+                Button(
+                    onClick = onOpenWebApproval,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.VerifiedUser,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Aprobar ingreso en otro equipo",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
+                OutlinedButton(
+                    onClick = onOpenDeviceCode,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Devices,
+                        contentDescription = null,
+                        tint = Color(0xFFCFD8DC),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Ingresar código (google.com/device)",
+                        color = Color(0xFFCFD8DC),
+                        fontSize = 13.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "No permite navegar sitios externos ni escribir otras páginas: solo admite QR y verificaciones oficiales de Google.",
+                    color = Color(0xFF9E9E9E),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
                 TextButton(onClick = { showManual = !showManual }) {
                     Text(
-                        text = if (showManual) "Ocultar enlace manual" else "¿No anda la cámara? Pegar el enlace",
+                        text = if (showManual) "Ocultar enlace del QR" else "¿No anda la cámara? Pegar enlace del QR",
                         color = Color(0xFFFFB74D),
                         fontSize = 13.sp
                     )
@@ -915,8 +1231,8 @@ private fun VerificationStartPanel(
                                 inputUrl = it
                                 errorMessage = null
                             },
-                            label = { Text("Enlace de verificación de Google") },
-                            placeholder = { Text("selfie.app.google/... o https://accounts.google.com/...") },
+                            label = { Text("Enlace del QR de verificación") },
+                            placeholder = { Text("selfie.app.google/... o g.co/verifyaccount") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(
@@ -959,7 +1275,7 @@ private fun VerificationStartPanel(
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = "Abrir enlace",
+                                text = "Abrir enlace de verificación",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1101,7 +1417,12 @@ fun GoogleVerificationWebView(
                 }
 
                 try {
-                    CookieManager.getInstance().setAcceptCookie(true)
+                    val cm = CookieManager.getInstance()
+                    cm.setAcceptCookie(true)
+                    // Seguro porque shouldInterceptRequest bloquea estrictamente todo host
+                    // ajeno a la lista blanca de verificación de Google; evita que el SSO entre
+                    // accounts.google.com, myaccount.google.com, gds.google.com y reCAPTCHA se trabe.
+                    cm.setAcceptThirdPartyCookies(this, true)
                 } catch (_: Exception) {
                 }
 
@@ -1195,7 +1516,11 @@ fun GoogleVerificationWebView(
                             GoogleVerificationPolicy.isSubframeNavigationAllowed(reqUrl)
                         }
                         if (!navAllowed) {
-                            host.onNavigationBlocked(reqUrl, if (req.isForMainFrame) "navegación" else "marco")
+                            host.onNavigationBlocked(
+                                reqUrl,
+                                if (req.isForMainFrame) "navegación" else "marco",
+                                isMainFrame = req.isForMainFrame
+                            )
                             return true
                         }
 
@@ -1254,6 +1579,7 @@ fun GoogleVerificationWebView(
 
                     override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                         super.onPageFinished(view, finishedUrl)
+                        host.onPageLoaded(finishedUrl)
                         if (GoogleVerificationPolicy.isVerificationSuccess(finishedUrl)) {
                             host.onVerificationComplete()
                         }
@@ -1347,7 +1673,7 @@ fun GoogleVerificationWebView(
                 }
 
                 setDownloadListener { downloadUrl, _, _, _, _ ->
-                    host.onNavigationBlocked(downloadUrl, "descarga")
+                    host.onNavigationBlocked(downloadUrl, "descarga", isMainFrame = true)
                     Toast.makeText(context, "🚫 Descarga bloqueada por seguridad", Toast.LENGTH_SHORT).show()
                 }
 

@@ -312,6 +312,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     // Stack de paquetes activos: [0] = el más reciente que NO es browser/webview-provider
     private val appPackageStack = ArrayDeque<String>(5)
 
+    // True cuando la ventana más reciente con cambio de estado fue LockSuite mismo
+    // (ej. GoogleVerificationActivity). Evita atribuir eventos de WEBVIEW_PROVIDER_PACKAGES
+    // a una app bloqueada anterior que quedó en appPackageStack (B.147).
+    @Volatile private var lockSuiteInForeground = false
+
     // Guardas de rebote separadas por función. Antes había UNA sola compartida, así que
     // un bloqueo de WhatsApp en curso hacía que se perdiera en silencio un bloqueo de
     // Mercado Pago o de WebView que ocurriera en esos 700 ms.
@@ -783,6 +788,9 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         // Ignorar nuestra propia app (limpiando sesión de portal cautivo si salimos hacia LockSuite/Launcher)
         if (packageName == LOCKSUITE_PKG) {
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                lockSuiteInForeground = true
+            }
             if (captiveOpenedAt != 0L &&
                 eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED &&
                 !hasActiveCaptivePortalWindow()
@@ -966,6 +974,12 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         // ── Actualizar stack de paquetes de apps reales ──
         trackPackage(packageName)
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !WEBVIEW_PROVIDER_PACKAGES.contains(packageName) &&
+            !isSystemOrInputPackage(packageName)
+        ) {
+            lockSuiteInForeground = false
+        }
 
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             !AccessibilityBouncePolicy.isTransientWindowPackage(packageName)
@@ -1410,11 +1424,22 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private fun getOriginApp(): String? = appPackageStack.firstOrNull()
 
+    private fun isLockSuiteWindowFocused(): Boolean {
+        val match = findWindowRootForPackages(setOf(LOCKSUITE_PKG)) ?: return false
+        val focused = match.second
+        match.first.recycle()
+        return focused
+    }
+
     // ──────────────────────────────────────────────
     // Lógica principal de bloqueo de WebView
     // ──────────────────────────────────────────────
     private fun handleWebViewBlocking(packageName: String, eventType: Int, activityClass: String? = null) {
         if (WEBVIEW_PROVIDER_PACKAGES.contains(packageName)) {
+            if (lockSuiteInForeground && isLockSuiteWindowFocused()) {
+                if (VERBOSE) Log.d(TAG, "WebView provider dentro de LockSuite en foco: permitido ($packageName)")
+                return
+            }
             val originApp = getOriginApp()
             if (VERBOSE) Log.d(TAG, "WebView provider detectado. originApp=$originApp")
             if (originApp != null && WebViewBlockManager.isBlocked(this, originApp)) {

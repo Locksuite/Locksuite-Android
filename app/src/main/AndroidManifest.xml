@@ -383,10 +383,12 @@
 
         <activity
             android:name=".ui.verification.GoogleVerificationActivity"
-            android:label="Verificación de Google"
+            android:label="Verificación Google"
+            android:icon="@drawable/ic_google_verify_app"
             android:exported="true"
             android:launchMode="singleTask"
-            android:excludeFromRecents="true"
+            android:taskAffinity="com.ejemplo.locksuite.verification"
+            android:excludeFromRecents="false"
             android:theme="@style/Theme.LockSuite"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|uiMode|layoutDirection|locale"
             android:windowSoftInputMode="adjustResize">
@@ -432,14 +434,51 @@
                 <data android:scheme="https" android:host="selfie.app.google" android:pathPrefix="/" />
             </intent-filter>
 
-            <!-- Intent filter para capturar verificación por video en myaccount.google.com -->
+            <!-- Intent filter para capturar verificación por video y aprobación web en myaccount.google.com -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="myaccount.google.com" android:pathPrefix="/video-verification" />
+                <data android:scheme="https" android:host="myaccount.google.com" android:pathPrefix="/webapproval" />
+            </intent-filter>
+
+            <!-- Intent filter para capturar g.co/verifyaccount (verificación de inicio de sesión en otro equipo) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="g.co" android:path="/verifyaccount" />
+                <data android:scheme="https" android:host="g.co" android:path="/verify" />
+            </intent-filter>
+
+            <!-- Intent filter para capturar google.com/device (código de dispositivo) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.google.com" android:path="/device" />
+                <data android:scheme="https" android:host="accounts.google.com" android:path="/device" />
+                <data android:scheme="https" android:host="accounts.google.com" android:pathPrefix="/o/oauth2/device" />
             </intent-filter>
         </activity>
+
+        <!-- ÍCONO INDEPENDIENTE DE LAUNCHER: "Verificación Google" (B.147)
+             Se presenta como una app aparte en el cajón/inicio del celular, en su propia tarea
+             independiente del panel admin (taskAffinity propia), pero compartiendo el confinamiento
+             estricto y permisos de LockSuite (cámara Device Owner y exclusión del túnel DNS). -->
+        <activity-alias
+            android:name=".GoogleVerifyLauncherAlias"
+            android:targetActivity=".ui.verification.GoogleVerificationActivity"
+            android:enabled="true"
+            android:icon="@drawable/ic_google_verify_app"
+            android:label="Verificación Google"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <provider
             android:name="androidx.startup.InitializationProvider"

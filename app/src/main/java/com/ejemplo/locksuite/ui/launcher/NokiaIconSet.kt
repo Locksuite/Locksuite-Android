@@ -78,6 +78,11 @@ object NokiaIconSet {
             listOf("com.ejemplo.locksuite.playstore"),
             NokiaIcon("Tienda", Icons.Filled.ShoppingCart, VERDE)
         ),
+        // ── Microvisor confinado de Verificación Google (B.147). ──
+        Regla(
+            listOf("com.ejemplo.locksuite.googleverify"),
+            NokiaIcon("Verif. Google", Icons.Filled.QrCodeScanner, AMBAR)
+        ),
         // ── Las del menú clásico ──
         Regla(
             listOf("dialer", "incallui", "telecom", "phone", "telefono", "teléfono", "llamada", "marcador", "טלפון", "חיוג"),

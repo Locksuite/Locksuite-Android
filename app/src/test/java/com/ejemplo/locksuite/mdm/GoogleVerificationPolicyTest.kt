@@ -593,4 +593,98 @@ class GoogleVerificationPolicyTest {
         assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://play.google.com/"))
         assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://play.google.com/log"))
     }
+
+    @Test
+    fun `saltos post-2SV (gds google com, www SetOSID, interstitials, speedbump) funcionan sin abrir entrada libre ni camara`() {
+        val post2svHops = listOf(
+            "https://gds.google.com/web/chip?continue=https%3A%2F%2Fmyaccount.google.com%2Fvideo-verification",
+            "https://gds.google.com/web/passkey",
+            "https://gds.google.com/web/recoveryoptions",
+            "https://www.google.com/accounts/SetOSID?authuser=0&continue=https%3A%2F%2Fmyaccount.google.com%2Fvideo-verification",
+            "https://myaccount.google.com/interstitials/twosvrequired",
+            "https://myaccount.google.com/u/0/interstitials/agegraceperiod",
+            "https://accounts.google.com/speedbump/idvreenable",
+            "https://accounts.google.com/v3/signin/speedbump/passkey",
+            "https://accounts.google.com/v3/signin/interstitial/recovery",
+            "https://accounts.google.com/v3/signin/rejected",
+            "https://accounts.google.com/signin/v2/continue?flowName=GlifWebSignIn",
+            "https://accounts.google.com/ServiceLoginAuth"
+        )
+        for (hop in post2svHops) {
+            assertTrue("Debe permitir salto post-2SV $hop", GoogleVerificationPolicy.isNavigationAllowed(hop))
+            assertFalse("No debe aceptar salto post-2SV como entrada $hop", GoogleVerificationPolicy.isEntryUrlAllowed(hop))
+            assertFalse("No debe habilitar cámara en salto post-2SV $hop", GoogleVerificationPolicy.isVideoCaptureAllowed("https://myaccount.google.com", hop))
+            assertFalse("No debe habilitar SMS en salto post-2SV $hop", GoogleVerificationPolicy.isSmsHandoffContext(hop))
+        }
+
+        // Subrecursos de gds.google.com y myaccount.google.com/interstitials permitidos solo en rutas confinadas
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://gds.google.com/_/GoogleDigitalGuideUi/data/batchexecute"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://gds.google.com/web/chip"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("blob:https://gds.google.com/11111111-2222-3333-4444-555555555555"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://myaccount.google.com/interstitials/twosvrequired"))
+        assertTrue(GoogleVerificationPolicy.isResourceAllowed("https://myaccount.google.com/_/AccountHealthInterstitialsUi/data/batchexecute"))
+
+        // Raíz u otras rutas de gds.google.com y www.google.com siguen estrictamente bloqueadas
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://gds.google.com/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://gds.google.com/other"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://gds.google.com/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://www.google.com/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://www.google.com/search?q=videos"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://www.google.com/accounts/SetOSID/extra"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://www.google.com/search?q=videos"))
+    }
+
+    @Test
+    fun `verificacion de inicio de sesion en otro equipo (g co verifyaccount, webapproval, google com device) confinada sin escapes`() {
+        val allowedCrossDeviceEntries = listOf(
+            GoogleVerificationPolicy.WEB_APPROVAL_URL,
+            "https://myaccount.google.com/u/0/webapproval",
+            "https://g.co/verifyaccount",
+            "https://g.co/verify",
+            "https://www.google.com/device",
+            "https://google.com/device",
+            GoogleVerificationPolicy.DEVICE_CODE_URL,
+            "https://accounts.google.com/o/oauth2/device/usercode"
+        )
+        for (entry in allowedCrossDeviceEntries) {
+            assertTrue("Debe permitir navegación $entry", GoogleVerificationPolicy.isNavigationAllowed(entry))
+            assertTrue("Debe permitir entrada $entry", GoogleVerificationPolicy.isEntryUrlAllowed(entry))
+            assertFalse("No debe habilitar cámara en $entry", GoogleVerificationPolicy.isVideoCaptureAllowed("https://myaccount.google.com", entry))
+            assertFalse("No debe habilitar SMS en $entry", GoogleVerificationPolicy.isSmsHandoffContext(entry))
+        }
+
+        // Normalización manual acepta enlaces cortos oficiales y rechaza dominios arbitrarios
+        assertEquals("https://g.co/verifyaccount", GoogleVerificationPolicy.normalizeManualInputUrl("g.co/verifyaccount"))
+        assertEquals("https://www.google.com/device", GoogleVerificationPolicy.normalizeManualInputUrl("google.com/device"))
+        assertEquals("https://www.google.com/device", GoogleVerificationPolicy.normalizeManualInputUrl("www.google.com/device"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("g.co/youtube"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("g.co/search"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("google.com/search?q=hola"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("www.google.com/"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("myaccount.google.com/security"))
+        assertNull(GoogleVerificationPolicy.normalizeManualInputUrl("https://gds.google.com/web/chip"))
+
+        // Otros acortadores de g.co y subrutas falsas de /device siguen bloqueados
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://g.co/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://g.co/youtube"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://g.co/verifyaccount/extra"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://www.google.com/device/evil"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://google.com/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/security"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://myaccount.google.com/data-and-privacy"))
+    }
+
+    @Test
+    fun `hasGoogleAuthSessionCookie detecta sesion real e ignora cookies anonimas`() {
+        assertFalse(GoogleVerificationPolicy.hasGoogleAuthSessionCookie(null))
+        assertFalse(GoogleVerificationPolicy.hasGoogleAuthSessionCookie(""))
+        assertFalse(GoogleVerificationPolicy.hasGoogleAuthSessionCookie("NID=abc123; __Host-GAPS=1:xyz"))
+        assertFalse(GoogleVerificationPolicy.hasGoogleAuthSessionCookie("SID=; OSID="))
+
+        assertTrue(GoogleVerificationPolicy.hasGoogleAuthSessionCookie("NID=abc; SID=g.a000fake; HSID=xyz"))
+        assertTrue(GoogleVerificationPolicy.hasGoogleAuthSessionCookie("__Secure-1PSID=fake_token"))
+        assertTrue(GoogleVerificationPolicy.hasGoogleAuthSessionCookie("__Secure-3PSID=fake_token"))
+        assertTrue(GoogleVerificationPolicy.hasGoogleAuthSessionCookie("OSID=fake_osid"))
+    }
 }
