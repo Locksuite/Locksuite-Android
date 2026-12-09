@@ -259,4 +259,86 @@ class NetworkForwarderTest {
         // Question bytes (14 bytes for test.com + qtype + qclass) follow 12-byte header
         assertEquals(12 + 14, truncated.size)
     }
+
+    @Test
+    fun isUsableResolver_rejectsIpv6SiteLocalDummyAndAllowsPrivateIpv4() {
+        assertFalse(NetworkForwarder.isUsableResolver(InetAddress.getByName("fec0:0:0:ffff::1")))
+        assertFalse(NetworkForwarder.isUsableResolver(InetAddress.getByName("fec0::1")))
+
+        assertTrue(NetworkForwarder.isUsableResolver(InetAddress.getByName("192.168.1.1")))
+        assertTrue(NetworkForwarder.isUsableResolver(InetAddress.getByName("10.0.0.53")))
+        assertTrue(NetworkForwarder.isUsableResolver(InetAddress.getByName("172.16.0.1")))
+    }
+
+    @Test
+    fun shouldRetryDnsResponse_retriesOperationalErrorsOnly() {
+        fun responseWithRcode(rcode: Int): ByteArray = ByteArray(12).apply {
+            this[2] = 0x81.toByte()
+            this[3] = (0x80 or (rcode and 0x0F)).toByte()
+        }
+
+        assertFalse(NetworkForwarder.shouldRetryDnsResponse(responseWithRcode(0), 12, true))  // NOERROR
+        assertFalse(NetworkForwarder.shouldRetryDnsResponse(responseWithRcode(3), 12, true))  // NXDOMAIN
+
+        for (rcode in listOf(1, 2, 4, 5)) { // FORMERR, SERVFAIL, NOTIMP, REFUSED
+            assertTrue(NetworkForwarder.shouldRetryDnsResponse(responseWithRcode(rcode), 12, true))
+            assertFalse(NetworkForwarder.shouldRetryDnsResponse(responseWithRcode(rcode), 12, false))
+        }
+
+        assertFalse(NetworkForwarder.shouldRetryDnsResponse(ByteArray(11), 11, true))
+    }
+
+    @Test
+    fun isUnreachableNetworkError_detectsRouteFailuresAndIgnoresTimeout() {
+        assertTrue(NetworkForwarder.isUnreachableNetworkError(java.net.NoRouteToHostException("No route to host")))
+        assertTrue(
+            NetworkForwarder.isUnreachableNetworkError(
+                java.net.SocketException("sendto failed: ENETUNREACH (Network is unreachable)")
+            )
+        )
+        assertTrue(
+            NetworkForwarder.isUnreachableNetworkError(
+                java.io.IOException("outer", java.net.SocketException("sendto failed: EHOSTUNREACH"))
+            )
+        )
+        assertFalse(NetworkForwarder.isUnreachableNetworkError(java.net.SocketTimeoutException("Receive timed out")))
+    }
+
+    @Test
+    fun isIpv6OnlyAddresses_detectsPureIpv6AndExcludesDualStackOrLinkLocal() {
+        assertTrue(NetworkForwarder.isIpv6OnlyAddresses(listOf(InetAddress.getByName("2800:810:123::4"))))
+        assertTrue(
+            NetworkForwarder.isIpv6OnlyAddresses(
+                listOf(InetAddress.getByName("fe80::1"), InetAddress.getByName("2001:db8::1"))
+            )
+        )
+        assertTrue(
+            NetworkForwarder.isIpv6OnlyAddresses(
+                listOf(InetAddress.getByName("127.0.0.1"), InetAddress.getByName("fd12::1"))
+            )
+        )
+
+        assertFalse(NetworkForwarder.isIpv6OnlyAddresses(emptyList()))
+        assertFalse(NetworkForwarder.isIpv6OnlyAddresses(listOf(InetAddress.getByName("192.168.1.5"))))
+        assertFalse(
+            NetworkForwarder.isIpv6OnlyAddresses(
+                listOf(InetAddress.getByName("10.0.0.5"), InetAddress.getByName("2800:810:123::4"))
+            )
+        )
+        assertFalse(NetworkForwarder.isIpv6OnlyAddresses(listOf(InetAddress.getByName("fe80::1"))))
+        assertFalse(NetworkForwarder.isIpv6OnlyAddresses(listOf(InetAddress.getByName("fec0::1"))))
+    }
+
+    @Test
+    fun shouldKeepBindingAfterFailure_keepsOnlyFirstRetryOnTimeoutAndDropsOnUnreachableOrSecondFailure() {
+        val timeout = java.net.SocketTimeoutException("Receive timed out")
+        val enetunreach = java.net.SocketException("sendto failed: ENETUNREACH")
+        val noRoute = java.net.NoRouteToHostException("No route to host")
+
+        assertFalse(NetworkForwarder.shouldKeepBindingAfterFailure(false, 0, timeout))
+        assertTrue(NetworkForwarder.shouldKeepBindingAfterFailure(true, 0, timeout))
+        assertFalse(NetworkForwarder.shouldKeepBindingAfterFailure(true, 1, timeout))
+        assertFalse(NetworkForwarder.shouldKeepBindingAfterFailure(true, 0, enetunreach))
+        assertFalse(NetworkForwarder.shouldKeepBindingAfterFailure(true, 0, noRoute))
+    }
 }

@@ -22,6 +22,7 @@ class PolicyManager(private val context: Context) {
         /** Lock para evitar ejecuciones concurrentes de reapplyAllRestrictions (boot, app init, watchdog). */
         private val reapplyLock = Any()
         private val initialProvisionLock = Any()
+        private val suspendLock = Any()
 
         private const val KEY_INITIAL_AUTO_PROVISION = "initial_auto_provision_v1"
         private const val KEY_VPN_TEMP_UNLOCK_UNTIL = "vpn_config_temp_unlock_until"
@@ -3094,6 +3095,33 @@ class PolicyManager(private val context: Context) {
                     .requestedPermissions
             } catch (e: Exception) { null } ?: return
             for (perm in declared) {
+                val esPeligroso = try {
+                    val info = context.packageManager.getPermissionInfo(perm, 0)
+                    @Suppress("DEPRECATION")
+                    val baseLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        info.protection
+                    } else {
+                        info.protectionLevel and android.content.pm.PermissionInfo.PROTECTION_MASK_BASE
+                    }
+                    baseLevel == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+                } catch (_: Exception) {
+                    false
+                }
+                if (!esPeligroso) continue
+
+                val estadoActual = try {
+                    dpm.getPermissionGrantState(adminComponent, context.packageName, perm)
+                } catch (_: Exception) {
+                    null
+                }
+                if (!PolicyReconciler.esPermisoRuntimeAConceder(
+                        esPeligroso = true,
+                        grantStateActual = estadoActual,
+                        estadoConcedido = DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+                    )
+                ) {
+                    continue
+                }
                 try {
                     dpm.setPermissionGrantState(
                         adminComponent, context.packageName, perm,
@@ -3804,11 +3832,11 @@ class PolicyManager(private val context: Context) {
         return PrefsHelper.getMdmPrefs(context).getLong("locksuite_suspended_at", 0L)
     }
 
-    fun setLockSuiteSuspended(suspend: Boolean): Boolean {
+    fun setLockSuiteSuspended(suspend: Boolean): Boolean = synchronized(suspendLock) {
         val prefs = PrefsHelper.getMdmPrefs(context)
-        if (isLockSuiteSuspended() == suspend) return true
+        if (isLockSuiteSuspended() == suspend) return@synchronized true
 
-        return try {
+        return@synchronized try {
             if (suspend) {
                 // Cortar cualquier actualización en curso ANTES de soltar las
                 // políticas: si no, quedaría una pantalla negra encima de un
@@ -3855,6 +3883,12 @@ class PolicyManager(private val context: Context) {
                     e.printStackTrace()
                 }
             }
+            try {
+                com.ejemplo.locksuite.diag.DiagLog.i(
+                    "suspend",
+                    if (suspend) "LockSuite suspendido" else "LockSuite reanudado"
+                )
+            } catch (_: Exception) { }
             try {
                 com.ejemplo.locksuite.util.FirebaseDeviceSync.syncDeviceInfo(context)
             } catch (e: Exception) {

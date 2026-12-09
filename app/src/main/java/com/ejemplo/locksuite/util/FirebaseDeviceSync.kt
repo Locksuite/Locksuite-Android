@@ -148,18 +148,72 @@ object FirebaseDeviceSync {
         }
     }
 
+    internal data class NetworkSnapshot(
+        val transport: String,
+        val validated: Boolean,
+        val cellularPresent: Boolean
+    )
+
+    internal fun currentNetworkSnapshot(context: Context): NetworkSnapshot {
+        return try {
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+                ?: return NetworkSnapshot("Desconocida", validated = false, cellularPresent = false)
+            var activePhysicalCaps: android.net.NetworkCapabilities? = null
+            cm.activeNetwork?.let { active ->
+                val caps = cm.getNetworkCapabilities(active)
+                if (caps != null && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                    activePhysicalCaps = caps
+                }
+            }
+            var fallbackCaps: android.net.NetworkCapabilities? = null
+            var cellularPresent = false
+            @Suppress("DEPRECATION")
+            for (net in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                    cellularPresent = true
+                }
+                if (fallbackCaps == null ||
+                    (!fallbackCaps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                ) {
+                    fallbackCaps = caps
+                }
+            }
+            val chosen = activePhysicalCaps ?: fallbackCaps
+            if (chosen == null) {
+                NetworkSnapshot("Sin red", validated = false, cellularPresent = cellularPresent)
+            } else {
+                val transport = NetworkForwarder.transportLabelForCaps(chosen)
+                val validated = chosen.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                NetworkSnapshot(transport, validated, cellularPresent || transport == "Datos móviles")
+            }
+        } catch (_: Exception) {
+            NetworkSnapshot("Desconocida", validated = false, cellularPresent = false)
+        }
+    }
+
     /**
-     * Escribe únicamente el timestamp de lastSeen. Llamar al arrancar la app para
-     * aparecer "En línea" en el panel web de forma casi instantánea, sin esperar a
-     * que se complete la sincronización completa del estado del dispositivo.
+     * Escribe únicamente el timestamp de lastSeen (y el transporte de red actual).
+     * Llamar al arrancar la app para aparecer "En línea" en el panel web de forma
+     * casi instantánea, sin esperar a que se complete la sincronización completa.
      */
     fun syncLastSeenOnly(context: Context) {
         withAuth {
             val authUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
             val ref = FirebaseDatabase.getInstance().getReference("devices/${deviceId(context)}")
+            val netSnap = currentNetworkSnapshot(context)
             val payload = mutableMapOf<String, Any>(
                 "lastSeen" to ServerValue.TIMESTAMP,
-                "info/lastSeen" to ServerValue.TIMESTAMP
+                "info/lastSeen" to ServerValue.TIMESTAMP,
+                "networkTransport" to netSnap.transport,
+                "info/networkTransport" to netSnap.transport,
+                "networkValidated" to netSnap.validated,
+                "info/networkValidated" to netSnap.validated,
+                "cellularDataConnected" to netSnap.cellularPresent,
+                "info/cellularDataConnected" to netSnap.cellularPresent
             )
             if (authUid.isNotEmpty()) {
                 payload["ownerUid"] = authUid
@@ -878,6 +932,7 @@ object FirebaseDeviceSync {
         // Una sola consulta a getUserRestrictions() por sincronización: la lista se usa
         // dos veces en el reporte de abajo.
         val policyDrift = policyManager.divergentRestrictions()
+        val netSnap = currentNetworkSnapshot(context)
 
         withAuth {
             // La Function usa esta credencial para firmar cada comando. No se
@@ -1071,6 +1126,11 @@ object FirebaseDeviceSync {
                     "dnsTunnelHealth" to com.ejemplo.locksuite.service.KosherVpnService.tunnelHealth(context),
                     "dnsTunnelPacketsIn" to com.ejemplo.locksuite.service.KosherVpnService.tunnelPacketsIn.get(),
                     "dnsTunnelHeals" to com.ejemplo.locksuite.service.KosherVpnService.tunnelHeals,
+
+                    // Transporte de red activo (Wi-Fi vs Datos móviles)
+                    "networkTransport" to netSnap.transport,
+                    "networkValidated" to netSnap.validated,
+                    "cellularDataConnected" to netSnap.cellularPresent,
 
                     // Kiosco real del sistema operativo (Lock Task)
                     "kioskLockTaskEnabled" to policyManager.isKioskLockTaskEnabled(),

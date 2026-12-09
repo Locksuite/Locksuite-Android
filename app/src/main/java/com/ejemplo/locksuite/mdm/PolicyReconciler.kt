@@ -193,4 +193,20 @@ object PolicyReconciler {
                     vieja.cuentasPorClave.all { it == deseadas }
         }
     }
+
+    /**
+     * ¿Hay que llamar a `dpm.setPermissionGrantState(..., GRANTED)` para este permiso?
+     *
+     * `setPermissionGrantState` solo aplica a permisos de runtime (`PROTECTION_DANGEROUS`):
+     * sobre permisos normales o de firma es un no-op que igual paga el IPC con
+     * `PackageManagerService`. Y si el permiso peligroso ya está concedido, reescribirlo
+     * en cada arranque bloquea 100–300 s en equipos MediaTek (medido en DuoQin F21 Pro).
+     *
+     * @param grantStateActual resultado de `dpm.getPermissionGrantState(...)`, o `null` si falló.
+     */
+    fun esPermisoRuntimeAConceder(
+        esPeligroso: Boolean,
+        grantStateActual: Int?,
+        estadoConcedido: Int
+    ): Boolean = esPeligroso && grantStateActual != estadoConcedido
 }

@@ -26,13 +26,15 @@ object NetworkForwarder {
     private data class UpstreamResult(
         val address: InetAddress,
         val network: Network?,
-        val hasPhysicalInternetNetwork: Boolean = true
+        val hasPhysicalInternetNetwork: Boolean = true,
+        val transportLabel: String = "Desconocida"
     )
 
     private data class CachedUpstream(
         val address: InetAddress,
         val network: Network?,
         val hasPhysicalInternetNetwork: Boolean,
+        val transportLabel: String,
         val cachedAtMs: Long,
         val epoch: Long
     )
@@ -117,11 +119,49 @@ object NetworkForwarder {
         cachedUpstream = null
     }
 
+    private const val DNS_FAILURE_DIAG_INTERVAL_MS = 60_000L
+    private val lastUpstreamFailureDiagAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun maybeLogTotalDnsFailure(
+        transportLabel: String,
+        initialResolver: InetAddress,
+        lastFailure: String?
+    ) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val prev = lastUpstreamFailureDiagAtMs.get()
+        if (prev != 0L && now - prev < DNS_FAILURE_DIAG_INTERVAL_MS) return
+        if (!lastUpstreamFailureDiagAtMs.compareAndSet(prev, now)) return
+        com.ejemplo.locksuite.diag.DiagLog.w(
+            "vpn",
+            "Sin respuesta DNS upstream en $transportLabel (inicial=${initialResolver.hostAddress}, error=${lastFailure ?: "sin respuesta"})"
+        )
+    }
+
     internal fun isUsableResolver(dns: InetAddress): Boolean =
         !dns.isLoopbackAddress &&
         !dns.isAnyLocalAddress &&
         !dns.isLinkLocalAddress &&
-        !isTunnelAddress(dns)
+        !isTunnelAddress(dns) &&
+        !(dns is java.net.Inet6Address && dns.isSiteLocalAddress)
+
+    /**
+     * Devuelve true si las direcciones de una red física incluyen al menos una IPv6 utilizable
+     * (global o ULA, descartando loopback/any/link-local/site-local) y ninguna IPv4 utilizable.
+     * Permite arrancar con DNS de respaldo IPv6 en redes móviles IPv6 puras sin DNS válidos.
+     */
+    internal fun isIpv6OnlyAddresses(addresses: Collection<InetAddress>): Boolean {
+        var hasV4 = false
+        var hasUsableV6 = false
+        for (addr in addresses) {
+            if (addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress) continue
+            if (addr is Inet4Address) {
+                hasV4 = true
+            } else if (addr is java.net.Inet6Address && !addr.isSiteLocalAddress) {
+                hasUsableV6 = true
+            }
+        }
+        return !hasV4 && hasUsableV6
+    }
 
     private fun getUpstreamDnsAddress(vpnService: VpnService): UpstreamResult {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -130,7 +170,7 @@ object NetworkForwarder {
         if (cached != null && cached.epoch == currentEpoch) {
             val ttl = if (cached.network != null) UPSTREAM_TTL_MS else UPSTREAM_UNBOUND_TTL_MS
             if (now - cached.cachedAtMs < ttl) {
-                return UpstreamResult(cached.address, cached.network, cached.hasPhysicalInternetNetwork)
+                return UpstreamResult(cached.address, cached.network, cached.hasPhysicalInternetNetwork, cached.transportLabel)
             }
         }
 
@@ -141,6 +181,7 @@ object NetworkForwarder {
                 address = resolved.address,
                 network = resolved.network,
                 hasPhysicalInternetNetwork = resolved.hasPhysicalInternetNetwork,
+                transportLabel = resolved.transportLabel,
                 cachedAtMs = android.os.SystemClock.elapsedRealtime(),
                 epoch = currentEpoch
             )
@@ -148,8 +189,20 @@ object NetworkForwarder {
         return resolved
     }
 
+    internal fun transportLabelForCaps(caps: android.net.NetworkCapabilities): String = when {
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "Datos móviles"
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+        else -> "Otro"
+    }
+
     private fun resolveUpstreamDns(vpnService: VpnService): UpstreamResult {
         var hasPhysicalInternet = true
+        var sawTransportLabel: String? = null
+        var fallbackNetwork: Network? = null
+        var fallbackTransportLabel: String? = null
+        var fallbackNetworkValidated = false
+        var fallbackNetworkIpv6Only = false
         try {
             val cm = vpnService.getSystemService(android.net.ConnectivityManager::class.java)
             if (cm != null) {
@@ -159,18 +212,28 @@ object NetworkForwarder {
                     if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return null
                     if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return null
                     sawInternetCap = true
-                    if (exigirValidada &&
-                        !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    ) return null
+                    val label = transportLabelForCaps(caps)
+                    if (sawTransportLabel == null) sawTransportLabel = label
+                    val isValidated = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    val lp = cm.getLinkProperties(net)
+                    if (fallbackNetwork == null || (!fallbackNetworkValidated && isValidated)) {
+                        fallbackNetwork = net
+                        fallbackTransportLabel = label
+                        fallbackNetworkValidated = isValidated
+                        fallbackNetworkIpv6Only = lp?.linkAddresses
+                            ?.mapNotNull { it.address }
+                            ?.let { isIpv6OnlyAddresses(it) } == true
+                    }
+                    if (exigirValidada && !isValidated) return null
 
-                    val dnsList = cm.getLinkProperties(net)?.dnsServers ?: return null
+                    val dnsList = lp?.dnsServers ?: return null
                     var v6: InetAddress? = null
                     for (dns in dnsList) {
                         if (!isUsableResolver(dns)) continue
-                        if (dns is Inet4Address) return UpstreamResult(dns, net, true)
+                        if (dns is Inet4Address) return UpstreamResult(dns, net, true, label)
                         if (v6 == null) v6 = dns
                     }
-                    return v6?.let { UpstreamResult(it, net, true) }
+                    return v6?.let { UpstreamResult(it, net, true, label) }
                 }
 
                 // 1º — la red activa validada.
@@ -199,13 +262,22 @@ object NetworkForwarder {
         }
 
         val customIp = PrefsHelper.getMdmPrefs(vpnService).getString("upstream_dns_ip", "8.8.8.8") ?: "8.8.8.8"
-        val fallbackAddress = try {
-            val fallback = InetAddress.getByName(customIp)
-            if (isUsableResolver(fallback)) fallback else InetAddress.getByName("8.8.8.8")
-        } catch (e: Exception) {
-            InetAddress.getByName("8.8.8.8")
+        val fallbackAddress = if (fallbackNetworkIpv6Only && customIp == "8.8.8.8") {
+            FALLBACK_DNS_V6_PRIMARY
+        } else {
+            try {
+                val fallback = InetAddress.getByName(customIp)
+                if (isUsableResolver(fallback)) fallback else FALLBACK_DNS_PRIMARY
+            } catch (e: Exception) {
+                FALLBACK_DNS_PRIMARY
+            }
         }
-        return UpstreamResult(fallbackAddress, null, hasPhysicalInternet)
+        return UpstreamResult(
+            fallbackAddress,
+            fallbackNetwork,
+            hasPhysicalInternet,
+            fallbackTransportLabel ?: sawTransportLabel ?: "Desconocida"
+        )
     }
 
     private val FALLBACK_DNS_PRIMARY: InetAddress by lazy { InetAddress.getByName("8.8.8.8") }
@@ -224,6 +296,61 @@ object NetworkForwarder {
     private fun isCgnatConflictRisk(dns: InetAddress): Boolean {
         val bytes = dns.address
         return bytes.size == 4 && (bytes[0].toInt() and 0xFF) == 100
+    }
+
+    /** Reintenta otro resolutor si el actual respondió con error operativo (FORMERR/SERVFAIL/NOTIMP/REFUSED). */
+    internal fun shouldRetryDnsResponse(
+        responseBytes: ByteArray,
+        length: Int,
+        hasMoreResolvers: Boolean
+    ): Boolean {
+        if (!hasMoreResolvers || length < 12 || responseBytes.size < 12) return false
+        val rcode = responseBytes[3].toInt() and 0x0F
+        return rcode == 1 || rcode == 2 || rcode == 4 || rcode == 5
+    }
+
+    /** Detecta fallos de ruta/red caída donde re-vincular a la misma `Network` empeora el reintento. */
+    internal fun isUnreachableNetworkError(error: Throwable): Boolean {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 5) {
+            if (current is java.net.NoRouteToHostException) return true
+            val msg = current.message?.lowercase()
+            if (msg != null && (
+                    msg.contains("enetunreach") ||
+                    msg.contains("ehostunreach") ||
+                    msg.contains("enetdown") ||
+                    msg.contains("network is unreachable") ||
+                    msg.contains("network unreachable") ||
+                    msg.contains("no route to host")
+                )
+            ) {
+                return true
+            }
+            current = current.cause
+            depth++
+        }
+        return false
+    }
+
+    /**
+     * Decide si el siguiente reintento debe seguir usando `bindSocket(physicalNetwork)`:
+     * - Ante error de red/ruta inalcanzable (`ENETUNREACH`, `EHOSTUNREACH`, `ENETDOWN`,
+     *   `NoRouteToHostException`), se suelta de inmediato (B.40 #7).
+     * - Ante timeout en el intento 0 (DNS del operador caído), se mantiene el vínculo en el
+     *   intento 1 (`8.8.8.8` / `2001:4860:4860::8888`) para cubrir datos móviles sin validar.
+     * - Si un intento ya reintentado (`attemptIndex >= 1`) vuelve a fallar con IOException
+     *   (ej. Wi-Fi "agujero negro" sin salida que solo da timeout), se suelta el vínculo para
+     *   que el siguiente resolutor (`1.1.1.1`) salga por la ruta por defecto del sistema.
+     */
+    internal fun shouldKeepBindingAfterFailure(
+        currentlyBound: Boolean,
+        attemptIndex: Int,
+        error: Throwable
+    ): Boolean {
+        if (!currentlyBound) return false
+        if (isUnreachableNetworkError(error)) return false
+        return attemptIndex == 0
     }
 
     fun forwardDnsQuery(
@@ -274,27 +401,18 @@ object NetworkForwarder {
 
             val responseBuffer = ByteArray(4096)
             val responsePacket = DatagramPacket(responseBuffer, responseBuffer.size)
-            var responseReceived = false
+            var acceptedResponse: ByteArray? = null
+            var fallbackErrorBytes: ByteArray? = null
+            var lastFailureSummary: String? = null
+            var keepBindingOnRetry = boundSuccessfully
 
             // ⚠️ ARREGLO 1/9/2026 (V-1). Antes esta cadena de reintentos colgaba de
-            // `catch (e: SocketTimeoutException)`. Ese era el defecto: cuando el socket
-            // quedó vinculado (bindSocket) a una red que se cayó, o que no tiene ruta al
-            // DNS elegido, el sistema NO devuelve timeout. Devuelve:
-            //
-            //   • SocketException: sendto failed: ENETUNREACH / EHOSTUNREACH  (desde send)
-            //   • PortUnreachableException                                    (desde receive)
-            //
-            // Ninguna de las dos es SocketTimeoutException, así que la consulta caía al
-            // catch general del final y se descartaba SIN probar ningún otro resolutor.
-            // O sea: toda la red de seguridad de B.21 no corría justo en el caso más
-            // común. Ahora se captura IOException, que es la superclase de las tres
-            // (SocketTimeoutException incluida), y los reintentos se hacen en un bucle
-            // en vez de tres try/catch anidados — así agregar un resolutor más es
-            // agregar un elemento a una lista, no otro nivel de anidamiento.
+            // `catch (e: SocketTimeoutException)`. Capturar IOException cubre timeouts,
+            // ENETUNREACH/EHOSTUNREACH y PortUnreachableException.
             //
             // El orden importa: primero el resolutor de la red, después los fallbacks de
             // su misma familia IP y luego la familia alterna (cubre redes móviles IPv6 puras).
-            val resolvers = LinkedHashSet<InetAddress>().apply {
+            val resolverList = LinkedHashSet<InetAddress>().apply {
                 add(activeResolver)
                 if (activeResolver is java.net.Inet6Address) {
                     add(FALLBACK_DNS_V6_PRIMARY)
@@ -307,38 +425,87 @@ object NetworkForwarder {
                     add(FALLBACK_DNS_V6_PRIMARY)
                     add(FALLBACK_DNS_V6_SECONDARY)
                 }
-            }
+            }.toList()
 
-            for ((intento, resolver) in resolvers.withIndex()) {
+            for ((intento, resolver) in resolverList.withIndex()) {
                 if (Thread.currentThread().isInterrupted) return
                 try {
                     if (intento > 0) {
                         // Socket nuevo por intento: uno que ya falló con ENETUNREACH
-                        // puede quedar asociado a la red muerta.
+                        // puede quedar asociado a la red muerta. Si el fallo previo NO
+                        // fue de ruta/red caída (ej. timeout o RCODE de error del DNS del
+                        // operador móvil), mantenemos bindSocket a la red física para no
+                        // depender de la ruta por defecto antes de que Android valide datos.
                         sock.close()
                         sock = DatagramSocket()
                         socket = sock
                         vpnService.protect(sock)
-                        // En el reintento NO vinculamos a upstreamResult.network: si el primer
-                        // intento falló por red caída (ENETUNREACH), re-vincular al mismo
-                        // Network garantiza que el fallback a 8.8.8.8/1.1.1.1 falle también.
-                        // Sin vincular (pero protegido por vpnService.protect), el socket sale
-                        // por la ruta por defecto del sistema.
+                        if (keepBindingOnRetry) {
+                            upstreamResult.network?.let { physicalNetwork ->
+                                try {
+                                    physicalNetwork.bindSocket(sock)
+                                } catch (e: Exception) {
+                                    keepBindingOnRetry = false
+                                    android.util.Log.w("KosherVPN", "bindSocket en reintento falló: ${e.message}")
+                                    sock.close()
+                                    sock = DatagramSocket()
+                                    socket = sock
+                                    vpnService.protect(sock)
+                                }
+                            }
+                        }
                         // Los reintentos van con menos paciencia que el primero: el
                         // objetivo es responderle rápido a la app, no insistir.
                         sock.soTimeout = RETRY_TIMEOUT_MS
-                        android.util.Log.w("KosherVPN", "DNS $activeResolver no respondió; reintentando con $resolver")
+                        android.util.Log.w("KosherVPN", "DNS $activeResolver no respondió o rechazó; reintentando con $resolver")
                     }
                     activeResolver = resolver
                     sock.send(DatagramPacket(packet.payload, packet.payload.size, resolver, UPSTREAM_DNS_PORT))
+                    responsePacket.length = responseBuffer.size
                     sock.receive(responsePacket)
-                    responseReceived = true
+
+                    // Verificación 1: la respuesta tiene que venir del resolutor al que le
+                    // preguntamos (comparando origen a mano sin connect(), ver B.18).
+                    if (responsePacket.address != resolver) {
+                        android.util.Log.w("KosherVPN", "Respuesta DNS descartada: vino de ${responsePacket.address}, no del resolutor consultado ($resolver).")
+                        lastFailureSummary = "origen inesperado"
+                        continue
+                    }
+
+                    // Verificación 2: el ID de transacción de la respuesta tiene que
+                    // coincidir con el de la consulta.
+                    if (responsePacket.length < 12 || packet.payload.size < 2 ||
+                        responseBuffer[0] != packet.payload[0] ||
+                        responseBuffer[1] != packet.payload[1]
+                    ) {
+                        android.util.Log.w("KosherVPN", "Respuesta DNS descartada: no coincide el ID de transacción.")
+                        lastFailureSummary = "txid no coincide"
+                        continue
+                    }
+
+                    val hasMoreResolvers = intento < resolverList.lastIndex
+                    if (shouldRetryDnsResponse(responseBuffer, responsePacket.length, hasMoreResolvers)) {
+                        val rcode = responseBuffer[3].toInt() and 0x0F
+                        fallbackErrorBytes = responseBuffer.copyOfRange(0, responsePacket.length)
+                        lastFailureSummary = "RCODE=$rcode"
+                        android.util.Log.w("KosherVPN", "DNS $resolver devolvió RCODE=$rcode; probando siguiente resolutor")
+                        continue
+                    }
+
+                    acceptedResponse = responseBuffer.copyOfRange(0, responsePacket.length)
                     break
                 } catch (e: java.io.IOException) {
                     if (Thread.currentThread().isInterrupted) return
-                    if (intento == 0) {
+                    val unreachable = isUnreachableNetworkError(e)
+                    if (intento == 0 || unreachable) {
                         invalidateUpstreamCache()
                     }
+                    keepBindingOnRetry = shouldKeepBindingAfterFailure(
+                        currentlyBound = keepBindingOnRetry,
+                        attemptIndex = intento,
+                        error = e
+                    )
+                    lastFailureSummary = "${e.javaClass.simpleName}: ${e.message}"
                     // Timeout, red inalcanzable, puerto cerrado: los tres se tratan igual
                     // y se pasa al siguiente resolutor. Se registra el motivo porque la
                     // diferencia entre "timeout" y "ENETUNREACH" es la que dice si el
@@ -352,46 +519,25 @@ object NetworkForwarder {
             // Contabilizar el intento upstream ya concluido (evita falsos positivos con consultas en vuelo).
             com.ejemplo.locksuite.service.KosherVpnService.noteUpstreamQuery()
 
-            if (!responseReceived) return
-
-            // Verificación 1: la respuesta tiene que venir del resolutor al que le
-            // preguntamos. Un socket UDP sin conectar acepta el PRIMER datagrama que
-            // llegue, venga de donde venga: alguien en la misma red Wi-Fi (un locutorio,
-            // un café, una red abierta) puede adelantarse al resolutor real y responder
-            // por él, apuntando cualquier dominio permitido a la IP que quiera.
-            //
-            // Antes esto se resolvía con socket.connect(), pero se quitó a propósito
-            // (commit "Fix split-tunnel internet blockage... removing UDP socket connect")
-            // porque connect() después de protect() puede re-asociar el socket a la red
-            // del túnel y cortar internet. Comparar la dirección de origen a mano logra lo
-            // mismo sin tocar el enrutamiento, así que es el reemplazo seguro.
-            if (responsePacket.address != activeResolver) {
-                android.util.Log.w("KosherVPN", "Respuesta DNS descartada: vino de ${responsePacket.address}, no del resolutor consultado ($activeResolver).")
-                return
-            }
-
-            // Verificación 2, independiente de la anterior: el ID de transacción de la
-            // respuesta tiene que coincidir con el de la consulta. Cubre el caso de un
-            // atacante en la misma red que además falsifique la IP de origen.
-            if (responsePacket.length < 12 || packet.payload.size < 2 ||
-                responseBuffer[0] != packet.payload[0] ||
-                responseBuffer[1] != packet.payload[1]
-            ) {
-                android.util.Log.w("KosherVPN", "Respuesta DNS descartada: no coincide el ID de transacción.")
+            val rawResponse = acceptedResponse ?: fallbackErrorBytes
+            if (rawResponse == null) {
+                if (upstreamResult.hasPhysicalInternetNetwork) {
+                    maybeLogTotalDnsFailure(upstreamResult.transportLabel, initialUpstream, lastFailureSummary)
+                }
                 return
             }
 
             // Respetar el MTU activo del túnel: si una respuesta upstream supera `safeMaxResponseBytes`,
             // el kernel la descartaría en silencio al escribirla en TUN. Se devuelve una respuesta
             // DNS válida con bit TC=1 (truncada) para que quepa holgadamente dentro del MTU.
-            val responseBytes = if (responsePacket.length <= safeMaxResponseBytes) {
-                responseBuffer.copyOfRange(0, responsePacket.length)
+            val responseBytes = if (rawResponse.size <= safeMaxResponseBytes) {
+                rawResponse
             } else {
                 android.util.Log.w(
                     "KosherVPN",
-                    "Respuesta DNS (${responsePacket.length} B) excede límite MTU ($safeMaxResponseBytes B); enviando respuesta TC=1."
+                    "Respuesta DNS (${rawResponse.size} B) excede límite MTU ($safeMaxResponseBytes B); enviando respuesta TC=1."
                 )
-                buildTruncatedDnsResponse(packet.payload, responseBuffer) ?: return
+                buildTruncatedDnsResponse(packet.payload, rawResponse) ?: return
             }
 
             val ipResponse = if (packet.isIpv6) {

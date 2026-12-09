@@ -3477,21 +3477,37 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   - `.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --no-daemon`: `BUILD SUCCESSFUL`, **55 suites / 589 pruebas / 0 fallos / 0 errores / 0 saltadas** (`GoogleVerificationPolicyTest`: `41/41`; `QrLuminanceDecoderTest`: `8/8`) y APK release compilado con R8 y firmado. Todos los chequeos `tools/check_{command,profile,whitelist,diag}_sync.py` en verde.
 - **Pendiente para tachar B.149:** probar en equipo físico real el escaneo del QR `accounts.google.com/shorturl` / ingreso manual `g.co/verify/<código>`, `g.co/sc`, `g.co/recover`, `g.co/verifyaccount`, video selfie y confirmación de que ningún enlace externo, registro nuevo ni sección no kosher abre dentro del microvisor.
 
+### B.150 — Datos móviles / DNS upstream, bloqueo de permisos en MediaTek y telemetría de red (`9/12/2026`) — implementado y verificado en PC; commiteado aparte, pendiente de despliegue (`deploy_all.ps1`) y confirmación en equipo físico
+
+- **Qué se corrigió y agregó:**
+  1. **Resolución y reintentos DNS en datos móviles (`NetworkForwarder.kt` + `NetworkForwarderTest.kt`):**
+     - `isUsableResolver()` descarta IPv6 site-local dummy (`fec0::/10`, ej. `fec0:0:0:ffff::1`) sin bloquear rangos privados IPv4 ni IPv6 ULA (`fc00::/7`).
+     - `resolveUpstreamDns()` conserva el mejor `Network` físico (`fallbackNetwork`) e identifica redes IPv6 puras (`isIpv6OnlyAddresses`) aun cuando el operador no entrega ningún DNS utilizable, evitando perder `bindSocket(physicalNetwork)` y arrancando por `FALLBACK_DNS_V6_PRIMARY` en redes móviles IPv6 puras.
+     - `shouldRetryDnsResponse()` reintenta el siguiente resolutor ante respuestas con error operativo (`FORMERR` 1, `SERVFAIL` 2, `NOTIMP` 4, `REFUSED` 5), validando origen y TXID dentro del bucle.
+     - `shouldKeepBindingAfterFailure()` mantiene `bindSocket` en el primer reintento ante timeout en datos móviles sin validar (`attemptIndex == 0`), pero lo suelta de inmediato ante `isUnreachableNetworkError` (`ENETUNREACH`, `EHOSTUNREACH`, `ENETDOWN`, `NoRouteToHostException`, B.40 #7) o tras fallar el reintento vinculado (`attemptIndex >= 1`, ej. Wi-Fi agujero negro).
+     - `maybeLogTotalDnsFailure()` registra fallos totales de upstream en `DiagLog.w("vpn", ...)` acotado a 1 evento/min.
+  2. **Telemetría de red (`KosherVpnService.kt`, `FirebaseDeviceSync.kt`, `admin-backend/public/celular.html` y `celular.js?v=22`):**
+     - `KosherVpnService` incluye el transporte físico en el motivo de `scheduleRestart` (`describePhysicalTransport`).
+     - `FirebaseDeviceSync.currentNetworkSnapshot()` publica `networkTransport`, `networkValidated` y `cellularDataConnected` tanto en `syncLastSeenOnly` como en `syncDeviceInfo`, y la ficha web (`celular.js?v=22`) muestra la fila «Red» en Resumen.
+  3. **Arranque MediaTek y suspensión (`PolicyManager.kt`, `PolicyReconciler.kt`, `PolicyReconcilerTest.kt`, `DashboardActivity.kt`):**
+     - `PolicyManager.autoGrantDeclaredPermissions()` filtra exclusivamente permisos `PROTECTION_DANGEROUS` y consulta `dpm.getPermissionGrantState` vía `PolicyReconciler.esPermisoRuntimeAConceder()`, evitando reescrituras IPC de 100–300 s en equipos MediaTek.
+     - `PolicyManager.setLockSuiteSuspended()` serializado con `suspendLock` y registrado con `DiagLog.i("suspend", ...)`; en `DashboardActivity.kt`, `syncDeviceInfo` y el switch «Suspensión activa» corren en `Dispatchers.IO` (`NonCancellable`) con resincronización visual (`suspendSwitchSyncKey`) y `Toast` ante fallo.
+- **Pendiente para tachar B.150:** desplegar junto con los cambios de la sesión paralela (`.\deploy_all.ps1`) y confirmar en el equipo afectado conectividad por datos móviles, lectura de «Red» en `celular.html` y suspensión/arranque fluido en MediaTek.
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**9/12 — Verificador de Google: arreglo del QR `accounts.google.com/shorturl` / `g.co/verify/...`, cobertura completa de verificaciones y blindaje kosher (`B.149`).**
+**9/12 — Revisión, correcciones y commit selectivo de datos móviles / MediaTek (`B.150`), dejando pendiente el despliegue conjunto.**
 
-- **Qué se diagnosticó y corrigió:**
-  - Se decodificó la foto real del QR de verificación (`https://accounts.google.com/shorturl?ns=1&sc=3fdbQqqNJkZRRqir9&src=1` + enlace alternativo `g.co/verify/3a56APfy`), confirmando que `GoogleVerificationPolicy` rechazaba ambos por no contemplar `/shorturl` en `accounts.google.com` ni `/verify/<código>` en `g.co`.
-  - Se ampliaron `GoogleVerificationPolicy.kt`, `AndroidManifest.xml`, `GoogleQrScanner.kt` y `GoogleVerificationActivity.kt` para cubrir todos los flujos legítimos de verificación de Google (`shorturl`, `g.co/verify/<código>`, `selfie.app.google`, `g.co/signin-selfie`, `g.co/verifyaccount`, `g.co/sc` / código offline, `g.co/recover` / recuperación, `g.co/verifyage` / verificación de edad, `google.com/device`, `/devicephoneverification`, desafíos v2/v3 y saltos de reautenticación/multi-cuenta).
-  - Se endureció el confinamiento anti-evasión: `ServiceWorkerController` con whitelist estricta, `onPageCommitVisible` + `onUnauthorizedPageStarted` anti-bucle SPA (`copyBackForwardList()` / `about:blank`), chequeo de `FORBIDDEN_PATH_PREFIXES` dentro de `isResourceAllowed` (bloqueaba un hueco detectado en `/v3/signin/signup`), eliminación de redirectores 302 de `isResourceAllowed` y bloqueo explícito de `ogs.google.com`, `support.google.com`, `policies.google.com`, Gmail/Drive/Maps/Photos/YouTube/registro.
-  - Se ampliaron `GoogleVerificationPolicyTest.kt` (`41/41`) y `QrLuminanceDecoderTest.kt` (`8/8`), con todos los tests unitarios (`55 suites / 589 pruebas / 0 fallos`), `:app:assembleRelease` con R8 y chequeos `tools/check_*_sync.py` en verde.
+- **Qué se hizo:**
+  - Se revisó la tanda sin commitear de datos móviles/MediaTek y se corrigieron 3 hallazgos detectados: preservación de `fallbackNetwork` e IPv6-only fallback en `NetworkForwarder.resolveUpstreamDns()`, liberación de `bindSocket` tras segundo fallo en `shouldKeepBindingAfterFailure()` (evita regresión de Wi-Fi agujero negro), y `suspendLock` + resincronización visual/Toast de error en `PolicyManager` / `DashboardActivity`.
+  - Se agregaron 2 pruebas unitarias en `NetworkForwarderTest.kt` (`isIpv6OnlyAddresses_...`, `shouldKeepBindingAfterFailure_...`).
+  - Se commitearon selectivamente únicamente los 10 archivos de `B.150` + `LOCKSUITE_CONTEXTO_PARA_IA.md` (sin push ni `deploy_all.ps1`), dejando intactos los archivos en curso de la sesión paralela.
 - **Pendiente para cerrar:**
-  - Confirmar en equipo físico real el flujo completo de `B.149` (y `B.147`) con los distintos tipos de QR/verificación y que el confinamiento no permite salir a nada no kosher.
-  - **Nota sobre el árbol de trabajo:** quedaron intactos 10 archivos con modificaciones previas ajenas a esta tarea (`celular.html`, `celular.js`, `PolicyManager.kt`, `PolicyReconciler.kt`, `KosherVpnService.kt`, `DashboardActivity.kt`, `FirebaseDeviceSync.kt`, `NetworkForwarder.kt`, `PolicyReconcilerTest.kt`, `NetworkForwarderTest.kt`); no se ejecutó `.\deploy_all.ps1` para no mezclar ni desplegar ese trabajo en curso sin revisión.
+  - La sesión paralela debe terminar sus cambios en curso (`GoogleVerification*`, `WhitelistCatalog.kt`), regenerar `catalog.js` si aplica, correr pruebas/checks y ejecutar `.\deploy_all.ps1` para desplegar `B.149` + `B.150` + sus cambios juntos.
+  - Siguen pendientes de confirmación en equipo físico `B.149` (y `B.147`) y `B.150`.
 
 

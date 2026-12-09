@@ -204,4 +204,21 @@ class PolicyReconcilerTest {
         assertFalse(PolicyReconciler.frpAlDia(cuentas, false, FrpOficial.SinApi, viejaOk))
         assertFalse(PolicyReconciler.frpAlDia(emptySet(), true, FrpOficial.Politica(true, emptySet()), null))
     }
+
+    // ── Permisos runtime (autoGrantDeclaredPermissions) ──────────────────────────────
+
+    @Test
+    fun permisoRuntime_soloConcedeSiEsPeligrosoYNoEstaYaConcedido() {
+        val concedido = 1 // DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+        val defaultState = 0
+        val denegado = 2
+
+        assertFalse(PolicyReconciler.esPermisoRuntimeAConceder(false, defaultState, concedido))
+        assertFalse(PolicyReconciler.esPermisoRuntimeAConceder(false, null, concedido))
+        assertFalse(PolicyReconciler.esPermisoRuntimeAConceder(true, concedido, concedido))
+
+        assertTrue(PolicyReconciler.esPermisoRuntimeAConceder(true, defaultState, concedido))
+        assertTrue(PolicyReconciler.esPermisoRuntimeAConceder(true, denegado, concedido))
+        assertTrue(PolicyReconciler.esPermisoRuntimeAConceder(true, null, concedido))
+    }
 }

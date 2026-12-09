@@ -717,12 +717,21 @@
     const accActiva = campo("accessibilityRunning", campo("accessibilityActive", null));
     const exitReason = campo("lastExitReason", null);
     const exitTs = campo("lastExitTimestamp", 0);
+    const redTransp = campo("networkTransport", null);
+    const redValid = campo("networkValidated", null);
+    const redCelular = campo("cellularDataConnected", null);
+    const redTexto = redTransp
+      ? esc(String(redTransp)) +
+        (redValid === false ? " (sin validar)" : "") +
+        (redCelular === true && redTransp !== "Datos móviles" ? " + datos activos" : "")
+      : "";
 
     $("c-ident").innerHTML =
       kv("Modelo", esc(campo("model", "—"))) +
       kv("Android", esc(String(campo("androidVersion", campo("androidSdkInt", "—"))))) +
       kv("LockSuite", esc(String(vName)) + " (" + esc(String(vCode)) + ")") +
       kv("Última vez", LS.fecha(campo("lastSeen", 0))) +
+      (redTexto ? kv("Red", redTexto) : "") +
       kv("Batería", campo("batteryLevel", null) != null ? esc(String(campo("batteryLevel"))) + " %" : "—") +
       (campo("freeSpaceMb", null) != null ? kv("Espacio libre", esc(String(campo("freeSpaceMb"))) + " MB") : "");
 

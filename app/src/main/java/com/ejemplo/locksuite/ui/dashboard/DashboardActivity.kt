@@ -755,6 +755,9 @@ fun PoliciesTabContent(context: Context) {
 
     val isSuspendedNow = remember(refreshKey) { policyManager.isLockSuiteSuspended() }
     val suspendedSince = remember(refreshKey) { policyManager.getLockSuiteSuspendedAt() }
+    val policyScope = rememberCoroutineScope()
+    var suspendBusy by remember { mutableStateOf(false) }
+    var suspendSwitchSyncKey by remember { mutableIntStateOf(0) }
     var pendingSuspendConfirm by remember { mutableStateOf(false) }
     var pendingKioskConfirm by remember { mutableStateOf(false) }
     var pendingNokiaTouchOffConfirm by remember { mutableStateOf(false) }
@@ -1297,7 +1300,9 @@ fun PoliciesTabContent(context: Context) {
 
     LaunchedEffect(refreshKey) {
         try {
-            com.ejemplo.locksuite.util.FirebaseDeviceSync.syncDeviceInfo(context)
+            withContext(Dispatchers.IO) {
+                com.ejemplo.locksuite.util.FirebaseDeviceSync.syncDeviceInfo(context)
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -1399,25 +1404,42 @@ fun PoliciesTabContent(context: Context) {
                                 fontSize = 11.sp
                             )
                         }
-                        PolicySwitchRow(
-                            label = "Suspensión activa",
-                            isChecked = isSuspendedNow,
-                            onCheckedChange = { wantSuspend ->
-                                if (wantSuspend) {
-                                    // Confirmación obligatoria: es destructivo en el
-                                    // sentido de que deja el equipo completamente abierto.
-                                    pendingSuspendConfirm = true
-                                    false // el switch se mueve recién si el admin confirma
-                                } else {
-                                    val ok = policyManager.setLockSuiteSuspended(false)
-                                    if (ok) {
-                                        Toast.makeText(context, "Suspensión desactivada. Restricciones restauradas.", Toast.LENGTH_LONG).show()
+                        key(suspendSwitchSyncKey) {
+                            PolicySwitchRow(
+                                label = if (suspendBusy) "Suspensión activa (aplicando...)" else "Suspensión activa",
+                                isChecked = isSuspendedNow,
+                                enabled = !suspendBusy,
+                                onCheckedChange = { wantSuspend ->
+                                    if (suspendBusy) {
+                                        false
+                                    } else if (wantSuspend) {
+                                        // Confirmación obligatoria: es destructivo en el
+                                        // sentido de que deja el equipo completamente abierto.
+                                        pendingSuspendConfirm = true
+                                        false // el switch se mueve recién si el admin confirma
+                                    } else {
+                                        suspendBusy = true
+                                        policyScope.launch {
+                                            val ok = try {
+                                                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                                                    policyManager.setLockSuiteSuspended(false)
+                                                }
+                                            } finally {
+                                                suspendBusy = false
+                                            }
+                                            Toast.makeText(
+                                                context,
+                                                if (ok) "Suspensión desactivada. Restricciones restauradas." else "No se pudo desactivar la suspensión.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            suspendSwitchSyncKey++
+                                            refreshKey++
+                                        }
+                                        true
                                     }
-                                    refreshKey++
-                                    ok
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
@@ -1589,16 +1611,29 @@ fun PoliciesTabContent(context: Context) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    pendingSuspendConfirm = false
-                    val ok = policyManager.setLockSuiteSuspended(true)
-                    Toast.makeText(
-                        context,
-                        if (ok) "LockSuite suspendido. El equipo quedó sin restricciones." else "No se pudo suspender LockSuite.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    refreshKey++
-                }) {
+                TextButton(
+                    enabled = !suspendBusy,
+                    onClick = {
+                        pendingSuspendConfirm = false
+                        suspendBusy = true
+                        policyScope.launch {
+                            val ok = try {
+                                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                                    policyManager.setLockSuiteSuspended(true)
+                                }
+                            } finally {
+                                suspendBusy = false
+                            }
+                            Toast.makeText(
+                                context,
+                                if (ok) "LockSuite suspendido. El equipo quedó sin restricciones." else "No se pudo suspender LockSuite.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            suspendSwitchSyncKey++
+                            refreshKey++
+                        }
+                    }
+                ) {
                     Text("Sí, suspender", color = Color(0xFFE67E22), fontWeight = FontWeight.Bold)
                 }
             },

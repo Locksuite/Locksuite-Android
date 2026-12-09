@@ -623,7 +623,13 @@ class KosherVpnService : VpnService() {
         android.util.Log.i("KosherVPN", "Aplicando reestablecimiento diferido tras ráfaga de cambios de red.")
         lastNetworkRestartAtMs = android.os.SystemClock.elapsedRealtime()
         lastNetworkHandle = targetHandle
-        scheduleRestart(RESTART_SETTLE_MS, "cambio de conectividad (diferido)")
+        val transport = describePhysicalTransport(targetHandle)
+        val reason = if (transport != null) {
+            "cambio de conectividad ($transport, diferido)"
+        } else {
+            "cambio de conectividad (diferido)"
+        }
+        scheduleRestart(RESTART_SETTLE_MS, reason)
     }
 
     private fun isVpnOrUnknownNetwork(network: Network): Boolean {
@@ -662,6 +668,39 @@ class KosherVpnService : VpnService() {
             return fallbackInternetHandle
         } catch (_: Exception) {
             return 0L
+        }
+    }
+
+    private fun describePhysicalTransport(preferredHandle: Long): String? {
+        return try {
+            val active = connectivityManager.activeNetwork
+            val activeCaps = active?.let { connectivityManager.getNetworkCapabilities(it) }
+                ?.takeUnless { it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) }
+
+            @Suppress("DEPRECATION")
+            val byHandleCaps = if (preferredHandle != 0L) {
+                connectivityManager.allNetworks
+                    .firstOrNull { net ->
+                        try { net.networkHandle == preferredHandle } catch (_: Exception) { false }
+                    }
+                    ?.let { connectivityManager.getNetworkCapabilities(it) }
+                    ?.takeUnless { it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) }
+            } else {
+                null
+            }
+
+            @Suppress("DEPRECATION")
+            val chosenCaps = byHandleCaps ?: activeCaps ?: connectivityManager.allNetworks
+                .asSequence()
+                .mapNotNull { connectivityManager.getNetworkCapabilities(it) }
+                .firstOrNull { caps ->
+                    !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
+                        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
+
+            chosenCaps?.let { NetworkForwarder.transportLabelForCaps(it) }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -1903,7 +1942,9 @@ class KosherVpnService : VpnService() {
 
         // 6/9/2026: antes acá había un `stopVpn(); startVpn()` pegados. Ese par era la
         // causa raíz de "se cae el internet": ver el comentario largo de scheduleRestart().
-        scheduleRestart(RESTART_SETTLE_MS, "cambio de conectividad")
+        val transport = describePhysicalTransport(newNetworkHandle)
+        val reason = if (transport != null) "cambio de conectividad ($transport)" else "cambio de conectividad"
+        scheduleRestart(RESTART_SETTLE_MS, reason)
         return true
     }
 
