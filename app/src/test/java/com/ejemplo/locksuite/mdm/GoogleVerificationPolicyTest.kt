@@ -687,4 +687,128 @@ class GoogleVerificationPolicyTest {
         assertTrue(GoogleVerificationPolicy.hasGoogleAuthSessionCookie("__Secure-3PSID=fake_token"))
         assertTrue(GoogleVerificationPolicy.hasGoogleAuthSessionCookie("OSID=fake_osid"))
     }
+
+    @Test
+    fun `acepta shorturl de QR real y g co verify con codigo pero rechaza variantes invalidas`() {
+        val shortUrl = "https://accounts.google.com/shorturl?ns=1&sc=MOCK3fdbQqqNJkZRRqir9&src=1"
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed(shortUrl))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed(shortUrl))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed(shortUrl))
+        assertFalse(GoogleVerificationPolicy.isVideoCaptureAllowed("https://myaccount.google.com", shortUrl))
+        assertFalse(GoogleVerificationPolicy.isSmsHandoffContext(shortUrl))
+
+        val gCoVerifyCode = "https://g.co/verify/MOCK3a56APfy"
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed(gCoVerifyCode))
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed(gCoVerifyCode))
+        assertEquals(gCoVerifyCode, GoogleVerificationPolicy.normalizeManualInputUrl("g.co/verify/MOCK3a56APfy"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed(gCoVerifyCode))
+
+        val shortUrlError = "https://accounts.google.com/shorturl/error"
+        assertTrue(GoogleVerificationPolicy.isNavigationAllowed(shortUrlError))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed(shortUrlError))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed(shortUrlError))
+
+        // Rechaza shorturl sin sc válido, con rutas extra o traversal
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/shorturl"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/shorturl?ns=1"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/shorturl?sc=a"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/shorturl?sc=abc&ns=mal!"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://accounts.google.com/shorturl/extra?sc=MOCK123"))
+
+        // Rechaza g.co/verify con subrutas o enlaces no de verificación
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://g.co/verify/a/b"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://g.co/verify/ab"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://g.co/2step"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://g.co/passkeys"))
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed("https://g.co/auth"))
+    }
+
+    @Test
+    fun `permite todos los tipos de verificacion Google y saltos internos sin abrir secciones generales`() {
+        val entries = listOf(
+            "https://g.co/signin-selfie",
+            "https://g.co/sc",
+            "https://g.co/recover",
+            "https://g.co/verifyage",
+            "https://myaccount.google.com/age-verification",
+            "https://myaccount.google.com/u/0/age-verification/selfie",
+            "https://myaccount.google.com/signinoptions/two-step-verification/security-code",
+            "https://accounts.google.com/signin/recovery?source=esir"
+        )
+        for (entry in entries) {
+            assertTrue("Debe permitir navegación $entry", GoogleVerificationPolicy.isNavigationAllowed(entry))
+            assertTrue("Debe permitir entrada $entry", GoogleVerificationPolicy.isEntryUrlAllowed(entry))
+            assertFalse("No debe habilitar cámara en $entry", GoogleVerificationPolicy.isVideoCaptureAllowed("https://myaccount.google.com", entry))
+            assertFalse("No debe habilitar SMS en $entry", GoogleVerificationPolicy.isSmsHandoffContext(entry))
+        }
+        assertEquals("https://g.co/sc", GoogleVerificationPolicy.normalizeManualInputUrl("g.co/sc"))
+        assertEquals(
+            "https://www.google.com/device?user_code=ABCD-EFGH",
+            GoogleVerificationPolicy.normalizeManualInputUrl("google.com/device?user_code=ABCD-EFGH")
+        )
+
+        // Saltos internos de reauth / multi-cuenta permitidos solo en navegación, nunca como entrada
+        val internalHops = listOf(
+            "https://accounts.google.com/AddSession?continue=https%3A%2F%2Fmyaccount.google.com%2Fvideo-verification",
+            "https://accounts.google.com/accounts/AddSession",
+            "https://accounts.google.com/v3/signin/reauth",
+            "https://accounts.google.com/signin/v2/reauth",
+            "https://accounts.google.com/v3/signin/signinchooser",
+            "https://accounts.google.com/signin/v2/signinchooser",
+            "https://accounts.google.com/v3/signin/sl/pwd",
+            "https://accounts.google.com/v3/signin/recovery",
+            "https://accounts.google.com/signin/v2/recovery",
+            "https://accounts.google.com/signin/oauth/v2/consentsummary"
+        )
+        for (hop in internalHops) {
+            assertTrue("Debe permitir salto interno $hop", GoogleVerificationPolicy.isNavigationAllowed(hop))
+            assertFalse("No debe permitir salto interno como entrada $hop", GoogleVerificationPolicy.isEntryUrlAllowed(hop))
+        }
+    }
+
+    @Test
+    fun `blindaje kosher bloquea redirectores como subrecurso, barra Google y rutas de escape`() {
+        // Redirectores 302 nunca deben permitirse como subrecursos / iframes
+        val redirectors = listOf(
+            "https://accounts.google.com/shorturl?ns=1&sc=MOCK123",
+            "https://g.co/verify/MOCK3a56",
+            "https://g.co/verifyaccount",
+            "https://selfie.app.google/8p6kt",
+            "https://www.google.com/device",
+            "https://google.com/device"
+        )
+        for (url in redirectors) {
+            assertFalse("Redirector no debe pasar isResourceAllowed: $url", GoogleVerificationPolicy.isResourceAllowed(url))
+        }
+
+        // Rutas de escape, barra de apps Google y servicios no kosher bloqueados en todas las compuertas
+        val forbiddenEverywhere = listOf(
+            "https://ogs.google.com/u/0/widget/app",
+            "https://support.google.com/accounts/answer/7682439",
+            "https://policies.google.com/terms",
+            "https://photos.google.com/",
+            "https://mail.google.com/",
+            "https://drive.google.com/",
+            "https://maps.google.com/",
+            "https://news.google.com/",
+            "https://timeline.google.com/",
+            "https://takeout.google.com/",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://accounts.google.com/TOS",
+            "https://accounts.google.com/Logout",
+            "https://accounts.google.com/lifecycle/steps/signup/name",
+            "https://accounts.google.com/v3/signin/signup",
+            "https://accounts.google.com/signin/v2/signup",
+            "https://myaccount.google.com/signinoptions",
+            "https://myaccount.google.com/signinoptions/two-step-verification",
+            "https://myaccount.google.com/notifications",
+            "https://myaccount.google.com/connections"
+        )
+        for (url in forbiddenEverywhere) {
+            assertFalse("No debe entrar $url", GoogleVerificationPolicy.isEntryUrlAllowed(url))
+            assertFalse("No debe navegar $url", GoogleVerificationPolicy.isNavigationAllowed(url))
+            assertFalse("No debe abrir submarco $url", GoogleVerificationPolicy.isSubframeNavigationAllowed(url))
+            assertFalse("No debe bajar subrecurso $url", GoogleVerificationPolicy.isResourceAllowed(url))
+        }
+    }
 }

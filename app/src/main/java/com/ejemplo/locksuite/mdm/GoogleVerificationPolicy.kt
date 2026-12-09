@@ -124,6 +124,12 @@ object GoogleVerificationPolicy {
     /** Intersticiales obligatorios post-2SV en `myaccount.google.com/interstitials/...` (nunca entrada ni cámara). */
     private val MYACCOUNT_INTERSTITIAL_PATH_REGEX = Regex("^(/u/[0-9]+)?/interstitials(/.*)?$")
 
+    /** Verificación de edad oficial en `myaccount.google.com/age-verification...` (destino de `g.co/verifyage`, nunca cámara). */
+    private val AGE_VERIFICATION_PATH_REGEX = Regex("^(/u/[0-9]+)?/age-verification(/.*)?$")
+
+    /** Código de seguridad offline 2SV en `myaccount.google.com/signinoptions/two-step-verification/security-code...` (destino de `g.co/sc`, nunca `/signinoptions` general). */
+    private val SECURITY_CODE_PATH_REGEX = Regex("^(/u/[0-9]+)?/signinoptions/two-step-verification/security-code(/.*)?$")
+
     /** Pantallas intermedias post-2SV en `gds.google.com/web/...` (`/web/chip`, `/web/passkey`, `/web/recoveryoptions`, etc.). */
     private val GDS_WEB_PATH_REGEX = Regex("^/web(/.*)?$")
 
@@ -132,8 +138,25 @@ object GoogleVerificationPolicy {
         "/verifyaccount",
         "/verifyaccount/",
         "/verify",
-        "/verify/"
+        "/verify/",
+        "/signin-selfie",
+        "/signin-selfie/",
+        "/sc",
+        "/sc/",
+        "/recover",
+        "/recover/",
+        "/verifyage",
+        "/verifyage/"
     )
+
+    /** Acortador con código de verificación emitido por Google (`g.co/verify/<código>` → `accounts.google.com/shorturl?ns=1&sc=<código>`). */
+    private val G_CO_VERIFY_TOKEN_PATH_REGEX = Regex("^/verify/[A-Za-z0-9_-]{3,64}/?$", RegexOption.IGNORE_CASE)
+
+    /** Acortador de verificación en `accounts.google.com/shorturl?ns=1&sc=...` y su pantalla de enlace vencido. */
+    private const val SHORTURL_PATH = "/shorturl"
+    private const val SHORTURL_ERROR_PATH = "/shorturl/error"
+    private val SHORTURL_CODE_REGEX = Regex("^[A-Za-z0-9_-]{3,128}$")
+    private val SHORTURL_NS_REGEX = Regex("^[A-Za-z0-9_-]{1,16}$")
 
     /** Rutas exactas de verificación por código de dispositivo en `google.com` / `www.google.com`. */
     private val GOOGLE_DEVICE_PATHS = setOf(
@@ -153,6 +176,37 @@ object GoogleVerificationPolicy {
     private fun isMyAccountInterstitialPath(pathLower: String): Boolean =
         MYACCOUNT_INTERSTITIAL_PATH_REGEX.matches(pathLower)
 
+    private fun isAgeVerificationPath(pathLower: String): Boolean =
+        AGE_VERIFICATION_PATH_REGEX.matches(pathLower)
+
+    private fun isSecurityCodePath(pathLower: String): Boolean =
+        SECURITY_CODE_PATH_REGEX.matches(pathLower)
+
+    private fun isAllowedGCoPath(canonicalPath: String, pathLower: String): Boolean =
+        pathLower in G_CO_VERIFY_PATHS || G_CO_VERIFY_TOKEN_PATH_REGEX.matches(canonicalPath)
+
+    private fun isValidAccountsShortUrl(parsed: ParsedUri): Boolean {
+        if (parsed.canonicalPath.lowercase(Locale.ROOT) != SHORTURL_PATH) return false
+        val query = parsed.rawQuery ?: return false
+        var hasValidCode = false
+        for (pair in query.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            val key = (if (eq >= 0) pair.substring(0, eq) else pair).lowercase(Locale.ROOT)
+            val value = if (eq >= 0) pair.substring(eq + 1) else ""
+            when (key) {
+                "sc" -> {
+                    if (!SHORTURL_CODE_REGEX.matches(value)) return false
+                    hasValidCode = true
+                }
+                "ns" -> {
+                    if (!SHORTURL_NS_REGEX.matches(value)) return false
+                }
+            }
+        }
+        return hasValidCode
+    }
+
     /**
      * Prefijos de ruta de ENTRADA en [ALLOWED_NAV_HOST] que se aceptan al iniciar una
      * sesión desde el escáner QR, ingreso manual o Intent externo.
@@ -169,6 +223,7 @@ object GoogleVerificationPolicy {
         "/signin/challenge",
         "/signin/v2/challenge",
         // Desafíos de recuperación de cuenta legítimos
+        "/signin/recovery",
         "/signin/recovery/challenge",
         "/v3/signin/recovery/challenge",
         // Flujos de configuración embebidos de Google Play Services
@@ -192,11 +247,17 @@ object GoogleVerificationPolicy {
         "/accounts/serviceloginauth",
         "/interactivelogin",
         "/accountchooser",
+        "/addsession",
+        "/accounts/addsession",
         "/v3/signin/identifier",
         "/v3/signin/continue",
         "/v3/signin/confirmidentifier",
         "/v3/signin/accountchooser",
+        "/v3/signin/signinchooser",
         "/v3/signin/recoveryidentifier",
+        "/v3/signin/reauth",
+        "/v3/signin/sl/pwd",
+        "/v3/signin/recovery",
         // Intersticiales y pantallas de resultado post-2SV (evita trabarse al tocar Siguiente)
         "/v3/signin/speedbump",
         "/v3/signin/interstitial",
@@ -212,6 +273,11 @@ object GoogleVerificationPolicy {
         "/signin/v2/rejected",
         "/signin/v2/disabled",
         "/signin/v2/recoveryidentifier",
+        "/signin/v2/signinchooser",
+        "/signin/v2/reauth",
+        "/signin/v2/recovery",
+        "/signin/v2/usernamerecovery",
+        "/signin/usernamerecovery",
         "/signin/continue",
         "/signin/newfeatures",
         "/speedbump",
@@ -219,6 +285,8 @@ object GoogleVerificationPolicy {
         "/signin/oauth/id",
         "/signin/oauth/consent",
         "/signin/oauth/approval",
+        "/signin/oauth/v2/consentsummary",
+        "/signin/oauth/error",
         "/setosid",
         SET_OSID_PATH,
         "/setsid",
@@ -243,8 +311,13 @@ object GoogleVerificationPolicy {
     private val FORBIDDEN_PATH_PREFIXES = listOf(
         "/signup",          // Creación de nuevas cuentas
         "/createaccount",   // Creación de nuevas cuentas alternativa
+        "/v3/signin/signup",
+        "/signin/v2/signup",
+        "/lifecycle",       // Flujos de registro/alta alternativos
         "/manageaccount",   // Gestión de cuenta / datos personales
         "/myaccount",       // Redirección a myaccount
+        "/tos",             // Términos externos (redirige a policies.google.com)
+        "/logout",          // Cierre externo no controlado
         "/b"                // Selector multi-cuenta que conduce a gestión general (/b/0/...)
     )
 
@@ -275,11 +348,25 @@ object GoogleVerificationPolicy {
      */
     private val FORBIDDEN_RESOURCE_DOMAINS = listOf(
         "youtube.com",
+        "youtu.be",
         "ytimg.com",
         "googlevideo.com",
         "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
         "google-analytics.com",
-        "myactivity.google.com"
+        "myactivity.google.com",
+        "ogs.google.com",
+        "support.google.com",
+        "policies.google.com",
+        "photos.google.com",
+        "mail.google.com",
+        "drive.google.com",
+        "maps.google.com",
+        "news.google.com",
+        "search.google.com",
+        "timeline.google.com",
+        "takeout.google.com"
     )
 
     /**
@@ -465,20 +552,25 @@ object GoogleVerificationPolicy {
                     }
                 }
 
-                // 2. Rutas exactas permitidas (ej. /v3/signin)
+                // 2. Shortlink QR de verificación (`accounts.google.com/shorturl?ns=1&sc=...`) y su error
+                if (isValidAccountsShortUrl(parsed) || pathLower == SHORTURL_ERROR_PATH) return true
+
+                // 3. Rutas exactas permitidas (ej. /v3/signin)
                 if (pathLower in ALLOWED_EXACT_PATHS) return true
 
-                // 3. Verificar límites de segmentos en rutas permitidas
+                // 4. Verificar límites de segmentos en rutas permitidas
                 ALLOWED_PATH_PREFIXES.any { allowed ->
                     pathLower == allowed || pathLower.startsWith("$allowed/") || pathLower.startsWith("$allowed?")
                 }
             }
             host == SELFIE_SHORTLINK_HOST -> SELFIE_SHORTLINK_PATH_REGEX.matches(parsed.canonicalPath)
-            // g.co: exclusivamente los enlaces oficiales de verificación de cuenta (`verifyaccount` / `verify`).
-            host == G_CO_HOST -> pathLower in G_CO_VERIFY_PATHS
-            // myaccount.google.com: video-verification, webapproval, intersticiales post-2SV o /accounts/SetOSID.
+            // g.co: exclusivamente los enlaces oficiales de verificación de cuenta (`verify/<código>`, `verifyaccount`, `sc`, `recover`, `signin-selfie`, `verifyage`).
+            host == G_CO_HOST -> isAllowedGCoPath(parsed.canonicalPath, pathLower)
+            // myaccount.google.com: video-verification, webapproval, age-verification, security-code, intersticiales post-2SV o /accounts/SetOSID.
             host == VIDEO_VERIFICATION_HOST -> isVideoVerificationPath(pathLower) ||
                     isWebApprovalPath(pathLower) ||
+                    isAgeVerificationPath(pathLower) ||
+                    isSecurityCodePath(pathLower) ||
                     isMyAccountInterstitialPath(pathLower) ||
                     pathLower == SET_OSID_PATH
             // gds.google.com: pantallas intermedias post-2SV (chip, passkey, recoveryoptions).
@@ -511,12 +603,15 @@ object GoogleVerificationPolicy {
         val pathLower = parsed.canonicalPath.lowercase(Locale.ROOT)
 
         return when (host) {
-            ALLOWED_NAV_HOST -> ENTRY_PATH_PREFIXES.any { allowed ->
+            ALLOWED_NAV_HOST -> isValidAccountsShortUrl(parsed) || ENTRY_PATH_PREFIXES.any { allowed ->
                 pathLower == allowed || pathLower.startsWith("$allowed/") || pathLower.startsWith("$allowed?")
             }
             SELFIE_SHORTLINK_HOST -> SELFIE_SHORTLINK_PATH_REGEX.matches(parsed.canonicalPath)
-            VIDEO_VERIFICATION_HOST -> isVideoVerificationPath(pathLower) || isWebApprovalPath(pathLower)
-            G_CO_HOST -> pathLower in G_CO_VERIFY_PATHS
+            VIDEO_VERIFICATION_HOST -> isVideoVerificationPath(pathLower) ||
+                    isWebApprovalPath(pathLower) ||
+                    isAgeVerificationPath(pathLower) ||
+                    isSecurityCodePath(pathLower)
+            G_CO_HOST -> isAllowedGCoPath(parsed.canonicalPath, pathLower)
             WWW_GOOGLE_HOST, APEX_GOOGLE_HOST -> pathLower in GOOGLE_DEVICE_PATHS
             else -> false
         }
@@ -593,6 +688,11 @@ object GoogleVerificationPolicy {
 
         // accounts.google.com: solo las raíces de las apps confinadas y el árbol `/_/`.
         if (host == ALLOWED_NAV_HOST) {
+            for (forbidden in FORBIDDEN_PATH_PREFIXES) {
+                if (path == forbidden || path.startsWith("$forbidden/") || path.startsWith("$forbidden?")) {
+                    return false
+                }
+            }
             if (path in ALLOWED_ACCOUNTS_RESOURCE_EXACT) return true
             return ALLOWED_ACCOUNTS_RESOURCE_ROOTS.any { path.startsWith(it) }
         }
@@ -603,6 +703,8 @@ object GoogleVerificationPolicy {
                     path == "/favicon.ico" ||
                     isVideoVerificationPath(path) ||
                     isWebApprovalPath(path) ||
+                    isAgeVerificationPath(path) ||
+                    isSecurityCodePath(path) ||
                     isMyAccountInterstitialPath(path) ||
                     MYACCOUNT_RESOURCE_BOQ_REGEX.matches(path)
         }
@@ -615,32 +717,29 @@ object GoogleVerificationPolicy {
                     path == "/favicon.ico"
         }
 
-        // selfie.app.google: `/_/` y utilidades mínimas del shortlink.
+        // selfie.app.google: solo estáticos `/_/` y utilidades mínimas (nunca el shortlink 302 como subrecurso).
         if (host == SELFIE_SHORTLINK_HOST) {
             return path.startsWith("/_/") ||
-                    path == "/generate_204" ||
-                    path == "/favicon.ico" ||
-                    SELFIE_SHORTLINK_PATH_REGEX.matches(parsed.canonicalPath)
-        }
-
-        // g.co: únicamente los enlaces oficiales de verificación y sus estáticos mínimos.
-        if (host == G_CO_HOST) {
-            return path.startsWith("/_/") ||
-                    path in G_CO_VERIFY_PATHS ||
                     path == "/generate_204" ||
                     path == "/favicon.ico"
         }
 
-        // www.google.com: únicamente BotGuard / reCAPTCHA necesario durante el login o `/device`.
-        if (host == WWW_GOOGLE_HOST) {
-            return path.startsWith("/recaptcha/") ||
-                    path.startsWith("/js/bg/") ||
-                    path in GOOGLE_DEVICE_PATHS
+        // g.co: solo estáticos `/_/` y utilidades mínimas (nunca los redirectores 302 como subrecurso).
+        if (host == G_CO_HOST) {
+            return path.startsWith("/_/") ||
+                    path == "/generate_204" ||
+                    path == "/favicon.ico"
         }
 
-        // google.com: únicamente `/device`.
+        // www.google.com: únicamente BotGuard / reCAPTCHA necesario durante el login (nunca /device ni búsqueda).
+        if (host == WWW_GOOGLE_HOST) {
+            return path.startsWith("/recaptcha/") ||
+                    path.startsWith("/js/bg/")
+        }
+
+        // google.com: bloqueado completamente como subrecurso.
         if (host == APEX_GOOGLE_HOST) {
-            return path in GOOGLE_DEVICE_PATHS
+            return false
         }
 
         // play.google.com: únicamente telemetría `/log` que dispara la UI de Google (nunca `/store`).
@@ -700,8 +799,10 @@ object GoogleVerificationPolicy {
                         lower.startsWith("$ALLOWED_NAV_HOST/") ||
                         lower.startsWith("$G_CO_HOST/") ||
                         lower.startsWith("$WWW_GOOGLE_HOST/") -> "https://$trimmed"
-                lower == "$APEX_GOOGLE_HOST/device" || lower == "$APEX_GOOGLE_HOST/device/" ->
-                    "https://$WWW_GOOGLE_HOST/device"
+                lower == "$APEX_GOOGLE_HOST/device" ||
+                        lower == "$APEX_GOOGLE_HOST/device/" ||
+                        lower.startsWith("$APEX_GOOGLE_HOST/device?") ->
+                    "https://$WWW_GOOGLE_HOST" + trimmed.substring(APEX_GOOGLE_HOST.length)
                 else -> trimmed
             }
         } else {

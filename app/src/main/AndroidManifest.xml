@@ -393,12 +393,13 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|uiMode|layoutDirection|locale"
             android:windowSoftInputMode="adjustResize">
 
-            <!-- Intent filter para capturar QR o enlaces de devicephoneverification -->
+            <!-- Intent filter para capturar QR o enlaces de devicephoneverification y shorturl -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="accounts.google.com" android:pathPrefix="/devicephoneverification" />
+                <data android:scheme="https" android:host="accounts.google.com" android:path="/shorturl" />
             </intent-filter>
 
             <!-- Intent filter para capturar desafíos v3 de inicio de sesión -->
@@ -422,6 +423,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="accounts.google.com" android:pathPrefix="/signin/recovery" />
                 <data android:scheme="https" android:host="accounts.google.com" android:pathPrefix="/signin/recovery/challenge" />
                 <data android:scheme="https" android:host="accounts.google.com" android:pathPrefix="/v3/signin/recovery/challenge" />
             </intent-filter>
@@ -434,22 +436,29 @@
                 <data android:scheme="https" android:host="selfie.app.google" android:pathPrefix="/" />
             </intent-filter>
 
-            <!-- Intent filter para capturar verificación por video y aprobación web en myaccount.google.com -->
+            <!-- Intent filter para capturar verificación por video, aprobación web, edad y código de seguridad en myaccount.google.com -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="myaccount.google.com" android:pathPrefix="/video-verification" />
                 <data android:scheme="https" android:host="myaccount.google.com" android:pathPrefix="/webapproval" />
+                <data android:scheme="https" android:host="myaccount.google.com" android:pathPrefix="/age-verification" />
+                <data android:scheme="https" android:host="myaccount.google.com" android:pathPrefix="/signinoptions/two-step-verification/security-code" />
             </intent-filter>
 
-            <!-- Intent filter para capturar g.co/verifyaccount (verificación de inicio de sesión en otro equipo) -->
+            <!-- Intent filter para capturar enlaces oficiales de verificación en g.co -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="g.co" android:path="/verifyaccount" />
                 <data android:scheme="https" android:host="g.co" android:path="/verify" />
+                <data android:scheme="https" android:host="g.co" android:pathPrefix="/verify/" />
+                <data android:scheme="https" android:host="g.co" android:path="/signin-selfie" />
+                <data android:scheme="https" android:host="g.co" android:path="/sc" />
+                <data android:scheme="https" android:host="g.co" android:path="/recover" />
+                <data android:scheme="https" android:host="g.co" android:path="/verifyage" />
             </intent-filter>
 
             <!-- Intent filter para capturar google.com/device (código de dispositivo) -->

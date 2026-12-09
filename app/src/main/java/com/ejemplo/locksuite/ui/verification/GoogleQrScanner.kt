@@ -60,6 +60,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ejemplo.locksuite.mdm.GoogleVerificationPolicy
+import com.ejemplo.locksuite.mdm.Layer3Audit
 import com.ejemplo.locksuite.util.QrLuminanceDecoder
 import java.util.Locale
 import java.util.concurrent.ExecutorService
@@ -234,12 +235,27 @@ fun GoogleQrScannerScreen(
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()
 
+                            val appContext = context.applicationContext
                             analysis.setAnalyzer(
                                 analysisExecutor,
                                 QrFrameAnalyzer(
                                     delivered = delivered,
                                     onAccepted = { url -> mainHandler.post { currentOnUrl(url) } },
-                                    onRejected = { msg -> mainHandler.post { notice = msg } }
+                                    onRejected = { raw, msg ->
+                                        if (isGoogleDomainQr(raw)) {
+                                            val candidate = if ("://" in raw) raw else "https://$raw"
+                                            val shown = GoogleVerificationPolicy.describeForLog(candidate)
+                                            Layer3Audit.anotar(
+                                                appContext,
+                                                "verificacion-google",
+                                                appContext.packageName,
+                                                "qr-scanner",
+                                                "QR Google rechazado: $shown",
+                                                true
+                                            )
+                                        }
+                                        mainHandler.post { notice = msg }
+                                    }
                                 )
                             )
 
@@ -283,7 +299,7 @@ fun GoogleQrScannerScreen(
 private class QrFrameAnalyzer(
     private val delivered: AtomicBoolean,
     private val onAccepted: (String) -> Unit,
-    private val onRejected: (String) -> Unit
+    private val onRejected: (String, String) -> Unit
 ) : ImageAnalysis.Analyzer {
 
     private var buffer = ByteArray(0)
@@ -319,15 +335,17 @@ private class QrFrameAnalyzer(
             ) ?: return
 
             val trimmed = text.trim()
-            if (GoogleVerificationPolicy.isEntryUrlAllowed(trimmed)) {
+            val normalized = GoogleVerificationPolicy.normalizeManualInputUrl(trimmed)
+            if (normalized != null) {
                 if (delivered.compareAndSet(false, true)) {
-                    Log.i(TAG, "QR aceptado: ${GoogleVerificationPolicy.describeForLog(trimmed)}")
-                    onAccepted(trimmed)
+                    Log.i(TAG, "QR aceptado: ${GoogleVerificationPolicy.describeForLog(normalized)}")
+                    onAccepted(normalized)
                 }
             } else if (now - lastRejectNoticeAt > REJECT_NOTICE_MS) {
                 lastRejectNoticeAt = now
-                Log.i(TAG, "QR ignorado: ${GoogleVerificationPolicy.describeForLog(trimmed)}")
-                onRejected(rejectionMessage(trimmed))
+                val forLog = if ("://" in trimmed) trimmed else "https://$trimmed"
+                Log.i(TAG, "QR ignorado: ${GoogleVerificationPolicy.describeForLog(forLog)}")
+                onRejected(trimmed, rejectionMessage(trimmed))
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error leyendo un cuadro: ${e.message}")
@@ -337,14 +355,23 @@ private class QrFrameAnalyzer(
     }
 }
 
+private fun isGoogleDomainQr(text: String): Boolean {
+    val withScheme = if ("://" in text) text else "https://$text"
+    val parsed = GoogleVerificationPolicy.parseStrictUri(withScheme) ?: return false
+    val host = parsed.host ?: return false
+    return host == "g.co" ||
+            host == "google.com" ||
+            host.endsWith(".google.com") ||
+            host.endsWith(".app.google")
+}
+
 private fun rejectionMessage(text: String): String {
     val lower = text.lowercase(Locale.ROOT)
     return when {
         lower.startsWith("fido:") ->
             "Ese código es de una llave de acceso (passkey), no de la verificación por SMS o video. " +
                     "En la computadora elegí otra forma de verificar."
-        lower.startsWith("https://accounts.google.com/") ||
-                lower.startsWith("https://myaccount.google.com/") ->
+        isGoogleDomainQr(text) ->
             "Ese código es de Google, pero no es una verificación que este celular pueda abrir."
         else ->
             "Ese código QR no es de una verificación de Google. Apuntá al código que muestra la computadora."

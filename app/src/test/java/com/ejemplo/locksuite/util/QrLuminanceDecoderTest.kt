@@ -118,4 +118,23 @@ class QrLuminanceDecoderTest {
         assertEquals(other, text)
         assertFalse(GoogleVerificationPolicy.isNavigationAllowed(text))
     }
+
+    @Test
+    fun `lee QR shorturl de Google y g co verify sin esquema desde cuadro 720p`() {
+        val shortUrl = "https://accounts.google.com/shorturl?ns=1&sc=MOCK_SHORTURL_123456&src=1"
+        val (d1, s1) = frame(encode(shortUrl, 520), 1280, 720, rowPadding = 16)
+        val decoded1 = QrLuminanceDecoder.decode(d1, s1, 1280, 720)
+        assertEquals(shortUrl, decoded1)
+        val norm1 = GoogleVerificationPolicy.normalizeManualInputUrl(decoded1)
+        assertEquals(shortUrl, norm1)
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed(norm1))
+
+        val gCoNoScheme = "g.co/verify/MOCK3a56"
+        val (d2, s2) = frame(encode(gCoNoScheme, 420), 1280, 720, rowPadding = 0)
+        val decoded2 = QrLuminanceDecoder.decode(d2, s2, 1280, 720)
+        assertEquals(gCoNoScheme, decoded2)
+        val norm2 = GoogleVerificationPolicy.normalizeManualInputUrl(decoded2)
+        assertEquals("https://g.co/verify/MOCK3a56", norm2)
+        assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed(norm2))
+    }
 }

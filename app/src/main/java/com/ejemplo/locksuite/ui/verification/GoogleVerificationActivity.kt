@@ -22,6 +22,8 @@ import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -103,6 +105,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ejemplo.locksuite.mdm.GoogleVerificationPolicy
 import com.ejemplo.locksuite.mdm.Layer3Audit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * GoogleVerificationActivity — Microvisor Confinado de Verificaciones de Google (B.92).
@@ -168,6 +171,45 @@ class GoogleVerificationActivity : ComponentActivity() {
         private const val MAX_AUDIT_RESOURCES_PER_SESSION = 3
 
         private const val AUDIT_ORIGIN = "verificacion-google"
+
+        private val serviceWorkerGuardInstalled = AtomicBoolean(false)
+
+        /**
+         * Intercepta peticiones emitidas desde Service Workers (API 24+), que no pasan por
+         * `WebViewClient.shouldInterceptRequest`. Captura únicamente `applicationContext`
+         * para no retener ninguna `Activity`.
+         */
+        private fun installServiceWorkerGuard(appContext: Context) {
+            if (!serviceWorkerGuardInstalled.compareAndSet(false, true)) return
+            try {
+                val swController = ServiceWorkerController.getInstance()
+                swController.serviceWorkerWebSettings.apply {
+                    allowContentAccess = false
+                    allowFileAccess = false
+                }
+                swController.setServiceWorkerClient(object : ServiceWorkerClient() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString() ?: return forbidden()
+                        if (!GoogleVerificationPolicy.isResourceAllowed(reqUrl)) {
+                            val shown = GoogleVerificationPolicy.describeForLog(reqUrl)
+                            Log.i(TAG, "ServiceWorker bloqueado: $shown")
+                            Layer3Audit.anotar(
+                                appContext,
+                                AUDIT_ORIGIN,
+                                appContext.packageName,
+                                "service-worker",
+                                "SW bloqueado: $shown",
+                                true
+                            )
+                            return forbidden()
+                        }
+                        return null
+                    }
+                })
+            } catch (_: Throwable) {
+                serviceWorkerGuardInstalled.set(false)
+            }
+        }
     }
 
     enum class Mode { MENU, SCAN, WEB }
@@ -186,6 +228,8 @@ class GoogleVerificationActivity : ComponentActivity() {
 
     private var lastSmsHandoffAt = 0L
     private var lastBlockToastAt = 0L
+    private var lastUnauthorizedBounceAt = 0L
+    private var unauthorizedBounceBurst = 0
     private var verificationCompleted = false
     private val auditLock = Any()
     private val auditedKeys = HashSet<String>()
@@ -288,6 +332,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        installServiceWorkerGuard(applicationContext)
 
         refreshSessionState()
 
@@ -574,11 +619,49 @@ class GoogleVerificationActivity : ComponentActivity() {
         override fun onUnauthorizedPageStarted(url: String?) {
             logBlocked(url, "página")
             lastBlockedUrl.value = GoogleVerificationPolicy.describeForLog(url)
-            Toast.makeText(this@GoogleVerificationActivity, "🚫 Navegación no autorizada detenida", Toast.LENGTH_SHORT).show()
-            val wv = activeWebView
-            if (wv != null && wv.canGoBack()) {
-                wv.goBack()
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastBlockToastAt > BLOCK_TOAST_DEBOUNCE_MS) {
+                lastBlockToastAt = now
+                Toast.makeText(this@GoogleVerificationActivity, "🚫 Navegación no autorizada detenida", Toast.LENGTH_SHORT).show()
+            }
+            unauthorizedBounceBurst = if (now - lastUnauthorizedBounceAt < 3000L) {
+                unauthorizedBounceBurst + 1
             } else {
+                1
+            }
+            lastUnauthorizedBounceAt = now
+
+            val wv = activeWebView
+            val safeIdx = if (wv != null && unauthorizedBounceBurst < 2) {
+                try {
+                    val list = wv.copyBackForwardList()
+                    var found = -1
+                    for (i in (list.currentIndex - 1) downTo 0) {
+                        val candidate = list.getItemAtIndex(i)?.url
+                        if (candidate != null &&
+                            candidate != "about:blank" &&
+                            GoogleVerificationPolicy.isNavigationAllowed(candidate)
+                        ) {
+                            found = i
+                            break
+                        }
+                    }
+                    found to list.currentIndex
+                } catch (_: Exception) {
+                    -1 to 0
+                }
+            } else {
+                -1 to 0
+            }
+
+            if (wv != null && safeIdx.first >= 0) {
+                wv.goBackOrForward(safeIdx.first - safeIdx.second)
+            } else {
+                try {
+                    wv?.stopLoading()
+                    wv?.loadUrl("about:blank")
+                } catch (_: Exception) {
+                }
                 flushWebCookies()
                 refreshSessionState()
                 mode.value = Mode.MENU
@@ -979,7 +1062,7 @@ private fun VerificationStartPanel(
         if (normalized != null) {
             onUrlReady(normalized)
         } else {
-            errorMessage = "Solo se permiten enlaces de verificación de Google (selfie.app.google/..., g.co/verifyaccount, google.com/device, accounts.google.com/...)."
+            errorMessage = "Solo se permiten enlaces de verificación de Google (g.co/verify/..., selfie.app.google/..., g.co/verifyaccount, g.co/sc, google.com/device, accounts.google.com/...)."
         }
     }
 
@@ -1232,7 +1315,7 @@ private fun VerificationStartPanel(
                                 errorMessage = null
                             },
                             label = { Text("Enlace del QR de verificación") },
-                            placeholder = { Text("selfie.app.google/... o g.co/verifyaccount") },
+                            placeholder = { Text("g.co/verify/..., selfie.app.google/... o g.co/verifyaccount") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(
@@ -1566,6 +1649,15 @@ fun GoogleVerificationWebView(
                         if (startingUrl != null && !GoogleVerificationPolicy.isNavigationAllowed(startingUrl)) {
                             view?.stopLoading()
                             host.onUnauthorizedPageStarted(startingUrl)
+                        }
+                    }
+
+                    override fun onPageCommitVisible(view: WebView?, committedUrl: String?) {
+                        super.onPageCommitVisible(view, committedUrl)
+                        if (committedUrl != null && !GoogleVerificationPolicy.isNavigationAllowed(committedUrl)) {
+                            view?.stopLoading()
+                            view?.loadUrl("about:blank")
+                            host.onUnauthorizedPageStarted(committedUrl)
                         }
                     }
 
