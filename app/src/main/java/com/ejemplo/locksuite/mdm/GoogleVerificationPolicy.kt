@@ -51,6 +51,9 @@ import java.util.Locale
  */
 object GoogleVerificationPolicy {
 
+    /** Paquete oficial de Google Play Services (único receptor permitido para handoff FIDO2/Passkeys). */
+    const val GMS_PACKAGE = "com.google.android.gms"
+
     /** Host principal de autenticación y desafíos QR por SMS */
     const val ALLOWED_NAV_HOST = "accounts.google.com"
 
@@ -1035,6 +1038,28 @@ object GoogleVerificationPolicy {
         else -> -1
     }
 
+    /**
+     * Passkey / FIDO2 Hybrid (caBLE v2) por Bluetooth: el estándar CTAP 2.2 codifica el
+     * payload CBOR en dígitos decimales bajo `FIDO:/<dígitos>` (sin host, slashes ni query).
+     * Se entrega exclusivamente a Google Play Services (`com.google.android.gms`), nunca al WebView.
+     */
+    private val FIDO_HYBRID_URI_REGEX = Regex("^fido:/([0-9]{20,1024})$", RegexOption.IGNORE_CASE)
+
+    /**
+     * Valida y normaliza un QR de Passkey Bluetooth (`FIDO:/<dígitos>`) devolviendo
+     * `fido:/<dígitos>` en minúsculas (para coincidir con el `intent-filter` de GMS),
+     * o `null` si contiene hosts, letras, parámetros u otra forma no válida.
+     */
+    fun parseFidoHybridUri(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        for (ch in trimmed) {
+            if (ch <= ' ' || ch == '\\') return null
+        }
+        val match = FIDO_HYBRID_URI_REGEX.matchEntire(trimmed) ?: return null
+        return "fido:/${match.groupValues[1]}"
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Utilidades (22/10/2026)
     // ─────────────────────────────────────────────────────────────────────────
@@ -1103,7 +1128,7 @@ object GoogleVerificationPolicy {
         if (colon <= 0) return "(inválida)"
         val scheme = s.substring(0, colon).lowercase(Locale.ROOT)
         if (scheme == "sms" || scheme == "smsto" || scheme == "tel" || scheme == "mailto" ||
-            scheme == "data" || scheme == "javascript" || scheme == "blob"
+            scheme == "data" || scheme == "javascript" || scheme == "blob" || scheme == "fido"
         ) {
             return "$scheme:(oculto)"
         }

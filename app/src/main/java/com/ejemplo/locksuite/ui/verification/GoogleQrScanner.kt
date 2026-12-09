@@ -103,11 +103,13 @@ private const val REJECT_NOTICE_MS = 2500L
 @Composable
 fun GoogleQrScannerScreen(
     onVerificationUrl: (String) -> Unit,
+    onFidoUri: (String) -> Unit = {},
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnUrl by rememberUpdatedState(onVerificationUrl)
+    val currentOnFido by rememberUpdatedState(onFidoUri)
 
     val blockedByPolicy = remember { isCameraBlockedByPolicy(context) }
     var hasPermission by remember { mutableStateOf(hasCameraPermission(context)) }
@@ -241,6 +243,7 @@ fun GoogleQrScannerScreen(
                                 QrFrameAnalyzer(
                                     delivered = delivered,
                                     onAccepted = { url -> mainHandler.post { currentOnUrl(url) } },
+                                    onFido = { fidoUri -> mainHandler.post { currentOnFido(fidoUri) } },
                                     onRejected = { raw, msg ->
                                         if (isGoogleDomainQr(raw)) {
                                             val candidate = if ("://" in raw) raw else "https://$raw"
@@ -299,6 +302,7 @@ fun GoogleQrScannerScreen(
 private class QrFrameAnalyzer(
     private val delivered: AtomicBoolean,
     private val onAccepted: (String) -> Unit,
+    private val onFido: (String) -> Unit,
     private val onRejected: (String, String) -> Unit
 ) : ImageAnalysis.Analyzer {
 
@@ -335,6 +339,14 @@ private class QrFrameAnalyzer(
             ) ?: return
 
             val trimmed = text.trim()
+            val fidoUri = GoogleVerificationPolicy.parseFidoHybridUri(trimmed)
+            if (fidoUri != null) {
+                if (delivered.compareAndSet(false, true)) {
+                    Log.i(TAG, "QR Passkey FIDO aceptado: ${GoogleVerificationPolicy.describeForLog(fidoUri)}")
+                    onFido(fidoUri)
+                }
+                return
+            }
             val normalized = GoogleVerificationPolicy.normalizeManualInputUrl(trimmed)
             if (normalized != null) {
                 if (delivered.compareAndSet(false, true)) {
@@ -369,8 +381,7 @@ private fun rejectionMessage(text: String): String {
     val lower = text.lowercase(Locale.ROOT)
     return when {
         lower.startsWith("fido:") ->
-            "Ese código es de una llave de acceso (passkey), no de la verificación por SMS o video. " +
-                    "En la computadora elegí otra forma de verificar."
+            "Ese código QR de llave de acceso (passkey) no tiene un formato válido o está incompleto."
         isGoogleDomainQr(text) ->
             "Ese código es de Google, pero no es una verificación que este celular pueda abrir."
         else ->

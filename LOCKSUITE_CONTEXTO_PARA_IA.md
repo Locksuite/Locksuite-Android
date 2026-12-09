@@ -3494,20 +3494,32 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
      - `PolicyManager.setLockSuiteSuspended()` serializado con `suspendLock` y registrado con `DiagLog.i("suspend", ...)`; en `DashboardActivity.kt`, `syncDeviceInfo` y el switch «Suspensión activa» corren en `Dispatchers.IO` (`NonCancellable`) con resincronización visual (`suspendSwitchSyncKey`) y `Toast` ante fallo.
 - **Pendiente para tachar B.150:** desplegar junto con los cambios de la sesión paralela (`.\deploy_all.ps1`) y confirmar en el equipo afectado conectividad por datos móviles, lectura de «Red» en `celular.html` y suspensión/arranque fluido en MediaTek.
 
+### B.151 — Passkeys Bluetooth (`FIDO:/...` caBLE v2) entregados exclusivamente a Google Play Services (`9/12/2026`) — implementado, probado (`55 suites / 593 pruebas`) y compilado en release (`assembleRelease`); pendiente confirmación en equipo físico
+
+- **Cómo funciona y por qué mantiene el confinamiento kosher:**
+  - Los códigos QR de Passkeys Bluetooth (`FIDO:/<dígitos>`, estándar FIDO CTAP 2.2 / caBLE v2) no son URLs web sino payloads CBOR decimales manejados nativamente por `com.google.android.gms` (`HybridAuthenticateActivity`), con verificación biométrica/PIN del teléfono y túnel cifrado WebSocket sobre `cable.ua5v.com`.
+  - **`GoogleVerificationPolicy.kt`:** agregada `GMS_PACKAGE = "com.google.android.gms"` y `parseFidoHybridUri(raw)` (`^fido:/([0-9]{20,1024})$`, sin espacios/barras invertidas/host/parámetros), devolviendo `fido:/<dígitos>` en minúsculas. Jamás pasa `isNavigationAllowed`, `isEntryUrlAllowed`, `isSubframeNavigationAllowed`, `isResourceAllowed`, `normalizeManualInputUrl` ni `isSmsHandoffContext`. `describeForLog` oculta el esquema `fido` (`fido:(oculto)`) para nunca filtrar secretos efímeros en logs o `Layer3Audit`.
+  - **`GoogleQrScanner.kt` y `GoogleVerificationActivity.kt`:** aceptan el QR `FIDO:/...` (tanto por escáner como por entrada manual) y lo entregan mediante `handOffFidoPasskey()` exclusivamente con `Intent(ACTION_VIEW, uri.normalizeScheme()).setPackage("com.google.android.gms")` (con respaldo en mayúsculas si un GMS viejo lo exige y verificación previa `resolveActivity`), chequeando `UserManager.DISALLOW_BLUETOOTH` (aviso claro si el admin lo bloqueó) y `KeyguardManager.isDeviceSecure`, con anti-rebote de `2,5 s` y registro en `Layer3Audit`. No se declara `scheme="fido"` en `AndroidManifest.xml` para no duplicar selectores frente a la cámara nativa cuando GMS ya está disponible.
+  - **`WhitelistCatalog.kt` y `admin-backend/public/catalog.js`:** agregado `"cable.ua5v.com"` a `WhitelistCatalog.INFRASTRUCTURE` (túnel oficial Google Android caBLE v2 para que funcione también en modo lista blanca estricta); regenerado `catalog.js` y subido cache-buster a `catalog.js?v=6` en `tienda.html` y `celular.html`.
+- **Verificación en PC (9/12/2026):**
+  - `.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --no-daemon`: `BUILD SUCCESSFUL`, **55 suites / 593 pruebas / 0 fallos / 0 errores / 0 saltadas** (`GoogleVerificationPolicyTest`: `42/42`; `QrLuminanceDecoderTest`: `9/9`) y APK release compilado con R8 y firmado.
+  - Todos los chequeos `tools/check_{command,profile,whitelist,diag}_sync.py`, `gen_catalog_js.py --check`, `gen_policies_js.py --check` y `node --check admin-backend/public/catalog.js` en verde.
+- **Pendiente para tachar B.151:** escanear un QR `FIDO:/...` real de Passkey en equipo físico confirmando emparejamiento Bluetooth con Google Play Services, aviso ante `DISALLOW_BLUETOOTH`, funcionamiento bajo lista blanca estricta (`cable.ua5v.com`) y bloqueo absoluto de cualquier `FIDO:/` malformado o intento de abrir navegador.
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**9/12 — Revisión, correcciones y commit selectivo de datos móviles / MediaTek (`B.150`), dejando pendiente el despliegue conjunto.**
+**9/12 — Verificador de Google (`B.149`) + Passkeys Bluetooth `FIDO:/...` (`B.151`).**
 
-- **Qué se hizo:**
-  - Se revisó la tanda sin commitear de datos móviles/MediaTek y se corrigieron 3 hallazgos detectados: preservación de `fallbackNetwork` e IPv6-only fallback en `NetworkForwarder.resolveUpstreamDns()`, liberación de `bindSocket` tras segundo fallo en `shouldKeepBindingAfterFailure()` (evita regresión de Wi-Fi agujero negro), y `suspendLock` + resincronización visual/Toast de error en `PolicyManager` / `DashboardActivity`.
-  - Se agregaron 2 pruebas unitarias en `NetworkForwarderTest.kt` (`isIpv6OnlyAddresses_...`, `shouldKeepBindingAfterFailure_...`).
-  - Se commitearon selectivamente únicamente los 10 archivos de `B.150` + `LOCKSUITE_CONTEXTO_PARA_IA.md` (sin push ni `deploy_all.ps1`), dejando intactos los archivos en curso de la sesión paralela.
+- **Qué se hizo y verificó en PC:**
+  - **Diagnóstico y arreglo de QR + blindaje kosher (`B.149`, commit `556fe14`):** se decodificó el QR real de la captura (`https://accounts.google.com/shorturl?ns=1&sc=3fdbQqqNJkZRRqir9&src=1` + `g.co/verify/3a56APfy`), se ampliaron los flujos oficiales de verificación (`shorturl`, `/shorturl/error`, `g.co/verify/<código>`, `g.co/signin-selfie`, `g.co/sc`, `g.co/recover`, `g.co/verifyage`, `age-verification`, `security-code`, saltos `AddSession`/`reauth`/`signinchooser`) y se reforzó el confinamiento (`ServiceWorkerController`, `onPageCommitVisible`, cierre anti-bucle SPA, bloqueo de `FORBIDDEN_PATH_PREFIXES` en `isResourceAllowed`, retiro de redirectores 302 de subrecursos y bloqueo de `ogs.google.com` y rutas de escape).
+  - **Passkeys Bluetooth `FIDO:/...` (`B.151`):** se agregó `parseFidoHybridUri` + ocultamiento en `describeForLog` (`GoogleVerificationPolicy.kt`), soporte en escáner y entrada manual con entrega exclusiva a `com.google.android.gms` (`handOffFidoPasskey` con chequeo de `DISALLOW_BLUETOOTH`) en `GoogleQrScanner.kt` / `GoogleVerificationActivity.kt`, alta de `"cable.ua5v.com"` en `WhitelistCatalog.INFRASTRUCTURE` y regeneración de `catalog.js` (`?v=6` en `tienda.html` / `celular.html`).
+  - **Pruebas y compilación:** `.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --no-daemon` en verde (`BUILD SUCCESSFUL`, **55 suites / 593 pruebas / 0 fallos / 0 errores / 0 saltadas**, `GoogleVerificationPolicyTest`: `42/42`, `QrLuminanceDecoderTest`: `9/9`) junto a `check_*_sync.py`, `gen_catalog_js.py --check`, `gen_policies_js.py --check` y `node --check`.
 - **Pendiente para cerrar:**
-  - La sesión paralela debe terminar sus cambios en curso (`GoogleVerification*`, `WhitelistCatalog.kt`), regenerar `catalog.js` si aplica, correr pruebas/checks y ejecutar `.\deploy_all.ps1` para desplegar `B.149` + `B.150` + sus cambios juntos.
-  - Siguen pendientes de confirmación en equipo físico `B.149` (y `B.147`) y `B.150`.
+  - Ejecutar `.\deploy_all.ps1` cuando corresponda para compilar/publicar juntos `B.149`, `B.150` y `B.151`.
+  - Confirmar en equipo físico `B.147` / `B.149` / `B.150` / `B.151`.
 
 

@@ -166,6 +166,8 @@ object WhitelistCatalog {
         // ── El propio LockSuite: panel, base de datos, OTA, tienda espejo, login del panel y cuentas Google. ──
         "accounts.google.com",
         "oauth2.googleapis.com",
+        // Túnel WebSocket oficial de Google Play Services para Passkeys Bluetooth (FIDO2 hybrid / caBLE v2).
+        "cable.ua5v.com",
         "locksuite.download",
         "locksuite-nueva.web.app",
         "locksuite-nueva.firebaseapp.com",

@@ -137,4 +137,16 @@ class QrLuminanceDecoderTest {
         assertEquals("https://g.co/verify/MOCK3a56", norm2)
         assertTrue(GoogleVerificationPolicy.isEntryUrlAllowed(norm2))
     }
+
+    @Test
+    fun `lee QR FIDO Passkey Bluetooth desde cuadro 720p y lo valida sin abrir WebView`() {
+        val fidoQr = "FIDO:/" + "0123456789".repeat(16)
+        val (d, s) = frame(encode(fidoQr, 480), 1280, 720, rowPadding = 16)
+        val decoded = QrLuminanceDecoder.decode(d, s, 1280, 720)
+        assertEquals(fidoQr, decoded)
+        val parsed = GoogleVerificationPolicy.parseFidoHybridUri(decoded)
+        assertEquals("fido:/" + "0123456789".repeat(16), parsed)
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed(parsed))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed(parsed))
+    }
 }

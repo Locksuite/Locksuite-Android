@@ -811,4 +811,38 @@ class GoogleVerificationPolicyTest {
             assertFalse("No debe bajar subrecurso $url", GoogleVerificationPolicy.isResourceAllowed(url))
         }
     }
+
+    @Test
+    fun `parseFidoHybridUri acepta QR FIDO caBLE v2 y bloquea variantes maliciosas y WebView`() {
+        val sampleDigits = "130864001234567890123456789012345678901234567890"
+        val upperFido = "FIDO:/$sampleDigits"
+        val expectedLower = "fido:/$sampleDigits"
+
+        assertEquals(expectedLower, GoogleVerificationPolicy.parseFidoHybridUri(upperFido))
+        assertEquals(expectedLower, GoogleVerificationPolicy.parseFidoHybridUri("  fido:/$sampleDigits  "))
+
+        // Jamás filtra los dígitos del secreto efímero en logs
+        assertEquals("fido:(oculto)", GoogleVerificationPolicy.describeForLog(upperFido))
+        assertFalse(GoogleVerificationPolicy.describeForLog(upperFido).contains("13086400"))
+
+        // Jamás abre WebView ni entra como navegación / recurso / SMS
+        assertFalse(GoogleVerificationPolicy.isNavigationAllowed(upperFido))
+        assertFalse(GoogleVerificationPolicy.isEntryUrlAllowed(upperFido))
+        assertFalse(GoogleVerificationPolicy.isSubframeNavigationAllowed(upperFido))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed(upperFido))
+        assertFalse(GoogleVerificationPolicy.normalizeManualInputUrl(upperFido) != null)
+        assertFalse(GoogleVerificationPolicy.isSmsHandoffContext(upperFido))
+
+        // Formas maliciosas o inválidas rechazadas
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri(null))
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri(""))
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri("FIDO:/12345")) // demasiado corto
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri("FIDO://$sampleDigits")) // con doble barra / host
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri("FIDO:/${sampleDigits}abc")) // letras
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri("FIDO:/$sampleDigits?url=https://evil.com"))
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri("FIDO:/$sampleDigits/extra"))
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri("FIDO:/$sampleDigits\\x"))
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri("intent://fido/#Intent;end"))
+        assertNull(GoogleVerificationPolicy.parseFidoHybridUri("https://accounts.google.com/shorturl?ns=1&sc=MOCK123"))
+    }
 }

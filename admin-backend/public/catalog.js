@@ -445,6 +445,7 @@ window.LOCKSUITE_CATALOG = {
     "globalsign.com",
     "accounts.google.com",
     "oauth2.googleapis.com",
+    "cable.ua5v.com",
     "locksuite.download",
     "locksuite-nueva.web.app",
     "locksuite-nueva.firebaseapp.com",

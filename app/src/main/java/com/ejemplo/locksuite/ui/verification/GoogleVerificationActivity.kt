@@ -160,6 +160,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         private const val STATE_MODE = "verif_mode"
         private const val SAFETY_TIMEOUT_MS = 30 * 60 * 1000L
         private const val SMS_DEBOUNCE_MS = 2500L
+        private const val FIDO_DEBOUNCE_MS = 2500L
         private const val BLOCK_TOAST_DEBOUNCE_MS = 2500L
 
         /**
@@ -227,6 +228,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     private var pendingVideoPermissionRequest: PermissionRequest? = null
 
     private var lastSmsHandoffAt = 0L
+    private var lastFidoHandoffAt = 0L
     private var lastBlockToastAt = 0L
     private var lastUnauthorizedBounceAt = 0L
     private var unauthorizedBounceBurst = 0
@@ -424,6 +426,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                             mode.value = Mode.MENU
                         },
                         onUrlReady = { url -> openVerification(url) },
+                        onFidoReady = { fidoUri -> handOffFidoPasskey(fidoUri) },
                         onOpenWebApproval = { openVerification(GoogleVerificationPolicy.WEB_APPROVAL_URL) },
                         onOpenDeviceCode = { openVerification(GoogleVerificationPolicy.DEVICE_CODE_URL) },
                         onSignOut = { signOutSavedAccount() },
@@ -819,6 +822,94 @@ class GoogleVerificationActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Entrega un QR Passkey Bluetooth (`fido:/<dígitos>`) exclusivamente a Google Play
+     * Services (`com.google.android.gms`), que ejecuta el diálogo nativo caBLE v2 con
+     * Bluetooth LE y verificación biométrica/PIN — sin abrir ningún navegador ni WebView.
+     */
+    private fun handOffFidoPasskey(rawFidoUri: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastFidoHandoffAt < FIDO_DEBOUNCE_MS) return
+        lastFidoHandoffAt = now
+
+        val validFido = GoogleVerificationPolicy.parseFidoHybridUri(rawFidoUri)
+        if (validFido == null) {
+            audit("Passkey FIDO rechazado: formato no válido", blocked = true)
+            Toast.makeText(this, "🚫 Código QR de Passkey no válido", Toast.LENGTH_SHORT).show()
+            mode.value = Mode.MENU
+            return
+        }
+
+        val um = getSystemService(Context.USER_SERVICE) as? UserManager
+        if (um?.hasUserRestriction(UserManager.DISALLOW_BLUETOOTH) == true) {
+            Log.w(TAG, "Passkey Bluetooth pedido con DISALLOW_BLUETOOTH puesto")
+            audit("Passkey Bluetooth bloqueado por política (DISALLOW_BLUETOOTH)", blocked = true)
+            Toast.makeText(
+                this,
+                "El Bluetooth está bloqueado por el administrador. Pedile que lo habilite un momento para usar Passkey.",
+                Toast.LENGTH_LONG
+            ).show()
+            mode.value = Mode.MENU
+            return
+        }
+
+        val lowerIntent = Intent(Intent.ACTION_VIEW, Uri.parse(validFido).normalizeScheme()).apply {
+            setPackage(GoogleVerificationPolicy.GMS_PACKAGE)
+        }
+        val targetIntent = if (lowerIntent.resolveActivity(packageManager) != null) {
+            lowerIntent
+        } else {
+            val upperUri = "FIDO:/" + validFido.substringAfter(":/")
+            val upperIntent = Intent(Intent.ACTION_VIEW, Uri.parse(upperUri)).apply {
+                setPackage(GoogleVerificationPolicy.GMS_PACKAGE)
+            }
+            if (upperIntent.resolveActivity(packageManager) != null) upperIntent else null
+        }
+
+        if (targetIntent == null) {
+            Log.w(TAG, "Google Play Services no expone handler para Passkey FIDO")
+            audit("Passkey Bluetooth sin soporte en Google Play Services", blocked = true)
+            Toast.makeText(
+                this,
+                "Este celular no tiene Google Play Services actualizado para verificar Passkeys por Bluetooth. Elegí otro método en la computadora.",
+                Toast.LENGTH_LONG
+            ).show()
+            mode.value = Mode.MENU
+            return
+        }
+
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        val hasDeviceLock = try {
+            km?.isDeviceSecure == true
+        } catch (_: Exception) {
+            true
+        }
+
+        try {
+            startActivity(targetIntent)
+            Log.i(TAG, "Passkey Bluetooth entregado a Google Play Services")
+            audit("Passkey Bluetooth entregado a Google Play Services", blocked = false)
+            Toast.makeText(
+                this,
+                if (hasDeviceLock) {
+                    "Confirmá el Passkey por Bluetooth en Google Play Services y volvé a la computadora."
+                } else {
+                    "Abriendo Passkey por Bluetooth (si Google pide PIN/patrón, configuralo en Ajustes)."
+                },
+                Toast.LENGTH_LONG
+            ).show()
+            mode.value = Mode.MENU
+        } catch (e: ActivityNotFoundException) {
+            audit("Passkey Bluetooth falló al abrir Google Play Services", blocked = true)
+            Toast.makeText(this, "No se pudo abrir Google Play Services para Passkey.", Toast.LENGTH_LONG).show()
+            mode.value = Mode.MENU
+        } catch (e: Exception) {
+            Log.w(TAG, "Error lanzando Passkey Bluetooth: ${e.message}")
+            Toast.makeText(this, "No se pudo iniciar la verificación Passkey.", Toast.LENGTH_LONG).show()
+            mode.value = Mode.MENU
+        }
+    }
+
     private fun logBlocked(url: String?, where: String) {
         val shown = GoogleVerificationPolicy.describeForLog(url)
         Log.w(TAG, "Bloqueado ($where): $shown")
@@ -876,6 +967,7 @@ fun GoogleVerificationScreen(
     onStartScan: () -> Unit,
     onBackToMenu: () -> Unit,
     onUrlReady: (String) -> Unit,
+    onFidoReady: (String) -> Unit = {},
     onOpenWebApproval: () -> Unit,
     onOpenDeviceCode: () -> Unit,
     onSignOut: () -> Unit,
@@ -1017,6 +1109,7 @@ fun GoogleVerificationScreen(
 
             mode == GoogleVerificationActivity.Mode.SCAN -> GoogleQrScannerScreen(
                 onVerificationUrl = onUrlReady,
+                onFidoUri = onFidoReady,
                 onCancel = onBackToMenu
             )
 
@@ -1024,6 +1117,7 @@ fun GoogleVerificationScreen(
                 hasSavedAccount = hasSavedAccount,
                 onStartScan = onStartScan,
                 onUrlReady = onUrlReady,
+                onFidoReady = onFidoReady,
                 onOpenWebApproval = onOpenWebApproval,
                 onOpenDeviceCode = onOpenDeviceCode,
                 onSignOut = onSignOut
@@ -1037,6 +1131,7 @@ private fun VerificationStartPanel(
     hasSavedAccount: Boolean,
     onStartScan: () -> Unit,
     onUrlReady: (String) -> Unit,
+    onFidoReady: (String) -> Unit,
     onOpenWebApproval: () -> Unit,
     onOpenDeviceCode: () -> Unit,
     onSignOut: () -> Unit
@@ -1058,11 +1153,16 @@ private fun VerificationStartPanel(
 
     val submitManual: () -> Unit = {
         focusManager.clearFocus()
-        val normalized = GoogleVerificationPolicy.normalizeManualInputUrl(inputUrl)
-        if (normalized != null) {
-            onUrlReady(normalized)
+        val fidoUri = GoogleVerificationPolicy.parseFidoHybridUri(inputUrl)
+        if (fidoUri != null) {
+            onFidoReady(fidoUri)
         } else {
-            errorMessage = "Solo se permiten enlaces de verificación de Google (g.co/verify/..., selfie.app.google/..., g.co/verifyaccount, g.co/sc, google.com/device, accounts.google.com/...)."
+            val normalized = GoogleVerificationPolicy.normalizeManualInputUrl(inputUrl)
+            if (normalized != null) {
+                onUrlReady(normalized)
+            } else {
+                errorMessage = "Solo se permiten enlaces de verificación de Google (g.co/verify/..., selfie.app.google/..., g.co/verifyaccount, g.co/sc, google.com/device, accounts.google.com/...)."
+            }
         }
     }
 
@@ -1214,7 +1314,7 @@ private fun VerificationStartPanel(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Usá esta app solo para verificaciones de Google: códigos QR (SMS o video selfie) y aprobaciones al entrar a tu cuenta desde otro equipo.",
+                    text = "Usá esta app solo para verificaciones de Google: códigos QR (SMS, video selfie o Passkeys Bluetooth) y aprobaciones al entrar a tu cuenta desde otro equipo.",
                     color = Color(0xFFB0B0B0),
                     fontSize = 13.sp,
                     lineHeight = 19.sp
