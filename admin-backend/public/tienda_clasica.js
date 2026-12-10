@@ -639,6 +639,13 @@
     const syncBtn = $("tc-sync-fleet");
     if (syncBtn) {
       syncBtn.addEventListener("click", async function () {
+        try {
+          const snap = await LS.db.ref("devices").once("value");
+          S.devices = snap.val() || {};
+        } catch (e) {
+          LS.toast("No se pudo leer la lista de celulares: " + e.message, "error");
+          return;
+        }
         const ids = Object.keys(S.devices || {});
         if (!ids.length) {
           LS.toast("No hay celulares registrados.", "error");
@@ -696,9 +703,6 @@
       const val = snap.val() || [];
       S.allowedSet = new Set(Array.isArray(val) ? val : Object.values(val));
       render();
-    });
-    LS.db.ref("devices").on("value", (snap) => {
-      S.devices = snap.val() || {};
     });
   });
 })();

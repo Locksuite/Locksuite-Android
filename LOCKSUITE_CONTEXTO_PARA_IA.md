@@ -3506,20 +3506,40 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   - Todos los chequeos `tools/check_{command,profile,whitelist,diag}_sync.py`, `gen_catalog_js.py --check`, `gen_policies_js.py --check` y `node --check admin-backend/public/catalog.js` en verde.
 - **Pendiente para tachar B.151:** escanear un QR `FIDO:/...` real de Passkey en equipo físico confirmando emparejamiento Bluetooth con Google Play Services, aviso ante `DISALLOW_BLUETOOTH`, funcionamiento bajo lista blanca estricta (`cable.ua5v.com`) y bloqueo absoluto de cualquier `FIDO:/` malformado o intento de abrir navegador.
 
+### B.152 — Optimización integral a cuota gratuita (`$0/mes`) en Firebase Blaze y Cloudflare R2 (`9/12/2026`)
+
+- **Problemas atacados (auditoría de `adminMeta/usageLimitsReport`):**
+  1. **Cloud Storage (`22.27 GB / 5 GB Always Free`, `270` objetos):** `collectCatalogPackages` pre-cacheaba hasta 120 juegos/apps de usuario instaladas en la flota (`139` paquetes extra = `~19.05 GB`), cuando el catálogo oficial de Tienda Play + extras + Android Auto + `custom` pesa solo `~3.22 GB` (`22` paquetes, `41` objetos).
+  2. **Tráfico saliente de Cloud Functions (`28.14 GB`) y descarga futura desde GCS (`100 GB/mes`):** `auroraSyncCatalogScheduled` resincronizaba toda la flota extra cada 12 h y los celulares descargaban prioritariamente desde GCS/Firebase Hosting (`10 GB/mes`) antes que desde Cloudflare R2 (`store.locksuite.download` / `ota.locksuite.download`, `$0` egress ilimitado).
+  3. **Tráfico saliente y peso de `/devices` en RTDB (`5.184 MB` totales, `~6.7 GB/mes` proyectado):** `devices/<id>/apps` + `devices/<id>/info/apps` duplicaban el inventario de apps (`~4.8 MB` de los `5.18 MB`), penalizando `despertarEquiposSilenciosos` (cada 15 min) y oyentes globales de `.on("value")` en `tienda.js`, `tienda_clasica.js` y `dominios.js`.
+- **Cambios aplicados sin afectar compatibilidad con versiones anteriores (`< 0.7.15`):**
+  - **Caché Tienda Play y TTL 48 h (`admin-backend/functions/aurora_sync.js`, `index.js`, `usage_limits.js`):**
+    - `collectCatalogPackages` cambia su valor por defecto a `includeFleetInstalled = false` (pasado explícitamente desde `auroraSyncCatalogScheduled` y `syncCatalog`). Se mantiene sincronizado el catálogo oficial (`globalSettings/playStore/apps`, `playStoreExtras`, `storeApps`, Android Auto y `custom`), mientras que las apps pedidas bajo demanda por un celular (`deviceSyncPackage` / `deviceSyncMissing` / `syncPackage`) reciben `demandSyncedAt` con TTL de **48 h** (`DEMAND_CACHE_TTL_MS`), depurándose al vencer en el siguiente cron. Se redujo `GCS_OBSOLETE_GRACE_MS` de 7 días a **48 h** (`2 días`).
+    - `materializeVariant` conserva `apkUrl` en GCS para clientes `< 0.7.11` (por su whitelist estricto) y añade `fallbackUrls: ["https://store.locksuite.download/..."]`.
+    - `deviceSyncPackage` y `deviceSyncMissing` leen `deviceApps/<deviceId>` con respaldo automático a `devices/<id>/apps` e `info/apps`; `usage_limits.js` incluye `"deviceApps"` en `readNonSecretRtdbNodes`.
+  - **Separación de inventario `deviceApps/<id>` (`database.rules.json`, `FirebaseDeviceSync.kt`, panel web):**
+    - Nueva raíz `"deviceApps"` en `database.rules.json` (lectura de admins; lectura y escritura por `$device_id` solo para el `ownerUid` dueño de `devices/$device_id` o admins) con 7 comprobaciones positivas/negativas en `tools/rules_tests/test_rules.mjs`.
+    - `FirebaseDeviceSync.kt` (`syncAppsListInternal`) publica `appsMap` en `deviceApps/<id>` y purga una sola vez por proceso `devices/<id>/apps` e `devices/<id>/info/apps`.
+    - Panel (`app.js?v=62`, `celular.js?v=23`, `diag_remoto.js?v=2` + cache-busters en `index.html`, `celular.html`, `tienda.html`): suscripción bajo demanda a `deviceApps/<selectedDeviceId>` al abrir barra lateral o modal de actualizaciones (con limpieza al cerrar, soporte en archivar/eliminar/restaurar y guardado de perfiles), manteniendo respaldo transparente a `device.apps` para equipos aún en `< 0.7.15`.
+    - `tienda.js?v=4`, `tienda_clasica.js?v=4` y `dominios.js` reemplazan los oyentes permanentes `.on("value")` sobre `/devices` por lectura puntual `.once("value")` al pulsar enviar a la flota.
+  - **Prioridad Cloudflare R2 en OTA y Tienda (`OtaUrlResolver.kt`, `version.json`, `app.js`, `instalar_locksuite.bat`, `sync_ota_r2.py`, `tools/sync_store_r2.py`, `deploy_all.ps1`):**
+    - `OtaUrlResolver.expandDownloadUrls()` prioriza `https://ota.locksuite.download/...` y `https://store.locksuite.download/...` sobre `web.app`, `firebaseapp.com`, `storage.googleapis.com` y GitHub Releases, conservando ambos como respaldo automático (`OtaUrlResolverTest.kt`).
+    - `version.json`, `QR_APK_URL` (`app.js`), `instalar_locksuite.bat` y `deploy_all.ps1` apuntan por defecto a `ota.locksuite.download`; `sync_ota_r2.py` sube binarios antes de `version.json`/`version.txt` y `deploy_all.ps1` sincroniza OTA R2 antes del deploy de Firebase Hosting y espeja activos `aurora/` con `tools/sync_store_r2.py --prune`.
+    - Creado `tools/migrate_free_tier_cleanup.py` (soporta `--dry-run`, `--store-only` y `--apply`) para purgar extras no-catálogo de GCS y migrar `devices/*/{apps,info/apps}` hacia `deviceApps/*`.
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**9/12 — Verificador de Google (`B.149`) + Passkeys Bluetooth `FIDO:/...` (`B.151`).**
+**9/12 — Optimización integral a cuota gratuita `$0/mes` (`B.152`).**
 
-- **Qué se hizo y verificó en PC:**
-  - **Diagnóstico y arreglo de QR + blindaje kosher (`B.149`, commit `556fe14`):** se decodificó el QR real de la captura (`https://accounts.google.com/shorturl?ns=1&sc=3fdbQqqNJkZRRqir9&src=1` + `g.co/verify/3a56APfy`), se ampliaron los flujos oficiales de verificación (`shorturl`, `/shorturl/error`, `g.co/verify/<código>`, `g.co/signin-selfie`, `g.co/sc`, `g.co/recover`, `g.co/verifyage`, `age-verification`, `security-code`, saltos `AddSession`/`reauth`/`signinchooser`) y se reforzó el confinamiento (`ServiceWorkerController`, `onPageCommitVisible`, cierre anti-bucle SPA, bloqueo de `FORBIDDEN_PATH_PREFIXES` en `isResourceAllowed`, retiro de redirectores 302 de subrecursos y bloqueo de `ogs.google.com` y rutas de escape).
-  - **Passkeys Bluetooth `FIDO:/...` (`B.151`):** se agregó `parseFidoHybridUri` + ocultamiento en `describeForLog` (`GoogleVerificationPolicy.kt`), soporte en escáner y entrada manual con entrega exclusiva a `com.google.android.gms` (`handOffFidoPasskey` con chequeo de `DISALLOW_BLUETOOTH`) en `GoogleQrScanner.kt` / `GoogleVerificationActivity.kt`, alta de `"cable.ua5v.com"` en `WhitelistCatalog.INFRASTRUCTURE` y regeneración de `catalog.js` (`?v=6` en `tienda.html` / `celular.html`).
-  - **Pruebas y compilación:** `.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --no-daemon` en verde (`BUILD SUCCESSFUL`, **55 suites / 593 pruebas / 0 fallos / 0 errores / 0 saltadas**, `GoogleVerificationPolicyTest`: `42/42`, `QrLuminanceDecoderTest`: `9/9`) junto a `check_*_sync.py`, `gen_catalog_js.py --check`, `gen_policies_js.py --check` y `node --check`.
-- **Pendiente para cerrar:**
-  - Ejecutar `.\deploy_all.ps1` cuando corresponda para compilar/publicar juntos `B.149`, `B.150` y `B.151`.
-  - Confirmar en equipo físico `B.147` / `B.149` / `B.150` / `B.151`.
+- **Qué se implementó y verificó en PC:**
+  - **Tienda & GCS (< 5 GB):** `aurora_sync.js`, `index.js` y `usage_limits.js` dejan de pre-cachear extras de flota por defecto (`includeFleetInstalled = false`), añaden TTL de 48 h bajo demanda (`demandSyncedAt`), rebajan la ventana de huérfanos a 48 h y añaden `fallbackUrls` a `store.locksuite.download`; purgados 139 paquetes no-catálogo (229 objetos, `-19.05 GB`) quedando `3.22 GB` (41 objetos) en GCS.
+  - **RTDB y Panel (`deviceApps/<id>`):** agregada regla segura `deviceApps` en `database.rules.json`, escritura en `deviceApps/<id>` + limpieza legacy en `FirebaseDeviceSync.kt`, suscripción perezosa en `app.js?v=62` / `celular.js?v=23` / `diag_remoto.js?v=2`, carga bajo clic en `tienda.js?v=4` / `tienda_clasica.js?v=4` / `dominios.js` y migración de inventarios.
+  - **Prioridad Cloudflare R2 (`$0` egress):** actualizado `OtaUrlResolver.kt` (+ `OtaUrlResolverTest.kt`), `version.json`, `QR_APK_URL`, `instalar_locksuite.bat`, `sync_ota_r2.py`, creado `tools/sync_store_r2.py` e integrado todo en `deploy_all.ps1`.
+  - **Pruebas locales en verde:** todos los `check_*.py` (incluidos `check_diag_sync.py` 30/30 y `gen_*_js.py --check`), los 11 `tools/test_*.js` (incluidos `test_functions_index` 38, `test_aurora_gplay` 8, `test_store_sources` 14, `test_usage_limits` 8), las 7 reglas nuevas de `deviceApps` en `test_rules.mjs` y `.\gradlew.bat :app:testDebugUnitTest --no-daemon` (`BUILD SUCCESSFUL`).
+- **Pendiente:** completar despliegue con `deploy_all.ps1`, migración en vivo de `deviceApps/` (`migrate_free_tier_cleanup.py --apply`), espejo a R2 `locksuite-store` y confirmación en vivo de `B.147`/`B.149`/`B.150`/`B.151`/`B.152`.
 
 

@@ -255,7 +255,7 @@ function test(name, fn) {
         assert.strictEqual(prefix, "aurora/");
         return [[
           { name: "aurora/com_ok/2_arm64_v8a.apks", metadata: { size: "1000", updated: daysAgo(15) }, delete: async () => deleted.push("active") },
-          { name: "aurora/com_ok/1_arm64_v8a.apks", metadata: { size: "5000", updated: daysAgo(3) }, delete: async () => deleted.push("grace") },
+          { name: "aurora/com_ok/1_arm64_v8a.apks", metadata: { size: "5000", updated: daysAgo(1) }, delete: async () => deleted.push("grace") },
           { name: "aurora/com_ok/0_arm64_v8a.apks", metadata: { size: "9000", updated: daysAgo(9) }, delete: async () => deleted.push("expired_orphan") },
           { name: "aurora/custom/s1.apk", metadata: { size: "4000", updated: daysAgo(20) }, delete: async () => deleted.push("store_active") },
         ]];

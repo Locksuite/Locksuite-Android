@@ -33,15 +33,15 @@ class OtaUrlResolverTest {
     }
 
     @Test
-    fun `expandDownloadUrls genera espejos automaticos para Hosting, Store GCS y GitHub clasico`() {
+    fun `expandDownloadUrls prioriza Cloudflare R2 sobre Hosting, Store GCS y GitHub clasico`() {
         val otaUrls = OtaUrlResolver.expandDownloadUrls(
             "https://locksuite-nueva.web.app/locksuite-latest.apk",
             listOf("https://ota.locksuite.download/locksuite-latest.apk")
         )
         assertEquals(
             listOf(
-                "https://locksuite-nueva.web.app/locksuite-latest.apk",
                 "https://ota.locksuite.download/locksuite-latest.apk",
+                "https://locksuite-nueva.web.app/locksuite-latest.apk",
                 "https://locksuite-nueva.firebaseapp.com/locksuite-latest.apk"
             ),
             otaUrls
@@ -52,8 +52,8 @@ class OtaUrlResolverTest {
         )
         assertEquals(
             listOf(
-                "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_waze/100_arm64_v8a.apks",
-                "https://store.locksuite.download/aurora/com_waze/100_arm64_v8a.apks"
+                "https://store.locksuite.download/aurora/com_waze/100_arm64_v8a.apks",
+                "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_waze/100_arm64_v8a.apks"
             ),
             storeUrls
         )
@@ -63,9 +63,9 @@ class OtaUrlResolverTest {
         )
         assertEquals(
             listOf(
-                "https://github.com/Locksuite/Locksuite-Android/releases/download/store-apks-v1/Waze_5.11.5.1.apk",
+                "https://store.locksuite.download/classic/Waze_5.11.5.1.apk",
                 "https://ota.locksuite.download/classic/Waze_5.11.5.1.apk",
-                "https://store.locksuite.download/classic/Waze_5.11.5.1.apk"
+                "https://github.com/Locksuite/Locksuite-Android/releases/download/store-apks-v1/Waze_5.11.5.1.apk"
             ),
             ghUrls
         )

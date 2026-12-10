@@ -41,9 +41,8 @@ if str(SCRIPT_DIR) not in sys.path:
 from backup_locksuite import make_r2_client, sha256_file  # noqa: E402
 
 # (ruta_relativa_local, clave_r2, content_type, cache_control)
+# Nota: subimos binarios primero y version.json / version.txt al FINAL para evitar descargas 404/viejas.
 PUBLIC_OTA_FILES: list[tuple[str, str, str, str]] = [
-    ("version.json", "version.json", "application/json; charset=utf-8", "no-cache, max-age=30"),
-    ("version.txt", "version.txt", "text/plain; charset=utf-8", "no-cache, max-age=30"),
     ("instalar_locksuite.bat", "instalar_locksuite.bat", "application/octet-stream", "public, max-age=300"),
     ("locksuite-latest.apk", "locksuite-latest.apk", "application/vnd.android.package-archive", "public, max-age=300"),
     ("LockSuite_MDM.apk", "LockSuite_MDM.apk", "application/vnd.android.package-archive", "public, max-age=300"),
@@ -52,6 +51,8 @@ PUBLIC_OTA_FILES: list[tuple[str, str, str, str]] = [
     ("wallpapers.apk", "wallpapers.apk", "application/vnd.android.package-archive", "public, max-age=3600"),
     ("FoxMessages.apk", "FoxMessages.apk", "application/vnd.android.package-archive", "public, max-age=3600"),
     ("FoxSearch.apk", "FoxSearch.apk", "application/vnd.android.package-archive", "public, max-age=3600"),
+    ("version.txt", "version.txt", "text/plain; charset=utf-8", "no-cache, max-age=30"),
+    ("version.json", "version.json", "application/json; charset=utf-8", "no-cache, max-age=30"),
 ]
 
 

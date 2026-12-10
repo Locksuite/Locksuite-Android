@@ -460,6 +460,13 @@
   /* ── Enviar a la flota ───────────────────────────────────────────────── */
   $("t-enviar").addEventListener("click", async function () {
     if (S.desdeLaVieja || diff().total) { LS.toast("Guardá los cambios primero.", "error"); return; }
+    try {
+      const snap = await LS.db.ref("devices").once("value");
+      S.devices = snap.val() || {};
+    } catch (e) {
+      LS.toast("No se pudo leer la lista de celulares: " + e.message, "error");
+      return;
+    }
     const ids = Object.keys(S.devices);
     if (!ids.length) { LS.toast("No hay celulares.", "error"); return; }
     if (!confirm("¿Avisarles a los " + ids.length + " celulares que relean la Tienda Play?\n\n" +
@@ -532,7 +539,6 @@
   }
 
   LS.requireAuth(function () {
-    LS.db.ref("devices").on("value", (snap) => { S.devices = snap.val() || {}; });
     cargar();
   });
 

@@ -1104,6 +1104,7 @@ async function readNonSecretRtdbNodes(db) {
   // Leemos primero las claves raíz o nodos conocidos en paralelo.
   const knownKeys = [
     "devices",
+    "deviceApps",
     "deviceDiag",
     "auroraStore",
     "commandLog",

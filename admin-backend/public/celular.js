@@ -1198,7 +1198,9 @@
   }
 
   function leerInstaladas() {
-    const inv = S.device.apps || (S.device.info && S.device.info.apps) ||
+    const legacyApps = S.device.apps && Object.keys(S.device.apps).length ? S.device.apps : null;
+    const legacyInfoApps = S.device.info && S.device.info.apps && Object.keys(S.device.info.apps).length ? S.device.info.apps : null;
+    const inv = legacyApps || legacyInfoApps || S.deviceApps ||
       S.device.installedApps || (S.device.info && S.device.info.installedApps) || [];
     const mapa = {};
     if (Array.isArray(inv)) {
@@ -2917,6 +2919,13 @@
       pintarTodo();
     }, (err) => {
       LS.toast("No se pudo leer el celular: " + err.message, "error");
+    });
+
+    LS.db.ref("deviceApps/" + deviceId).on("value", (snap) => {
+      if (S.ui.cerrado) return;
+      S.deviceApps = snap.val() || null;
+      leerInstaladas();
+      pintarTodo();
     });
 
     LS.db.ref("storeApps").on("value", (snap) => {

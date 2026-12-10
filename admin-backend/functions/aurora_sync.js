@@ -22,12 +22,14 @@ const apkInspect = require("./apk_inspect_node");
 const storeSources = require("./store_sources");
 
 const STORE_APKS_BUCKET = "locksuite-nueva-store-apks";
+const STORE_R2_PUBLIC_ORIGIN = "https://store.locksuite.download";
 const PROFILE_ORDER = ["arm64_v8a", "armeabi_v7a"];
 const PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 const ANDROID_AUTO_PKG = "com.google.android.projection.gearhead";
 const FLEET_COMPAT_SDK = 29;
 const FLEET_COMPAT_FALLBACK_SDK = 30;
-const GCS_OBSOLETE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+const GCS_OBSOLETE_GRACE_MS = 2 * 24 * 60 * 60 * 1000;
+const DEMAND_CACHE_TTL_MS = 48 * 60 * 60 * 1000;
 const AURORA_RECHECK_INTERVAL_MS = 72 * 60 * 60 * 1000;
 const ERROR_BACKOFF_BASE_MS = 24 * 60 * 60 * 1000;
 const ERROR_BACKOFF_MAX_MS = 7 * 24 * 60 * 60 * 1000;
@@ -580,15 +582,42 @@ function pickLegacyVariantCandidate(items) {
   })[0];
 }
 
+function withStoreFallbackUrls(objectPath, existingFallbacks = null) {
+  const out = [];
+  const seen = new Set();
+  const push = (u) => {
+    const clean = typeof u === "string" ? u.trim() : "";
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+  if (typeof objectPath === "string" && objectPath.startsWith("aurora/")) {
+    push(`${STORE_R2_PUBLIC_ORIGIN}/${objectPath}`);
+  }
+  const existing = Array.isArray(existingFallbacks)
+    ? existingFallbacks
+    : (existingFallbacks && typeof existingFallbacks === "object" ? Object.values(existingFallbacks) : []);
+  for (const u of existing) push(u);
+  return out;
+}
+
+function shouldRetainDemandEntry(entry, now = Date.now()) {
+  if (!entry || typeof entry !== "object") return false;
+  const ts = Number(entry.demandSyncedAt || 0);
+  return Number.isFinite(ts) && ts > 0 && now - ts < DEMAND_CACHE_TTL_MS;
+}
+
 async function materializeVariant(bucket, pkgKeyStr, variantKey, item, fallbackAbis) {
   if (item._reusedVariant) {
     const rv = item._reusedVariant;
     const sp = storagePathFromVariant(rv, pkgKeyStr, variantKey);
     const sigArr = Array.from(getVariantSigners(rv));
+    const fbUrls = withStoreFallbackUrls(sp, rv.fallbackUrls);
     const out = {
       ...rv,
       storagePath: sp,
       minSdk: typeof item.minSdk === "number" ? item.minSdk : (typeof rv.minSdk === "number" ? rv.minSdk : 0),
+      ...(fbUrls.length > 0 ? { fallbackUrls: fbUrls } : {}),
       ...(sigArr.length > 0 ? { signerSha256s: sigArr } : {}),
     };
     return { variant: out, keepPath: sp };
@@ -597,8 +626,10 @@ async function materializeVariant(bucket, pkgKeyStr, variantKey, item, fallbackA
   const objectPath = `aurora/${pkgKeyStr}/${item.versionCode}_${variantKey}.${ext}`;
   const apkUrl = await uploadToBucket(bucket, objectPath, item.filePath, ext);
   const sigArr = Array.from(getVariantSigners(item));
+  const fbUrls = withStoreFallbackUrls(objectPath);
   const out = {
     apkUrl,
+    ...(fbUrls.length > 0 ? { fallbackUrls: fbUrls } : {}),
     storagePath: objectPath,
     sha256: item.sha256,
     sizeBytes: item.sizeBytes,
@@ -642,6 +673,7 @@ async function syncSinglePackage({
   fetchImpl = globalThis.fetch,
   allowAurora = true,
   onAuroraUsed = null,
+  markDemand = false,
 }) {
   const key = pkgKey(packageName);
   const pkgRef = db.ref(`auroraStore/packages/${key}`);
@@ -721,6 +753,9 @@ async function syncSinglePackage({
 
     // Si ya viene de un espejo y el espejo está al día, no bajar nada.
     if (!isLegacyPrimaryAurora && mirrors.length > 0 && mirrorMatchesExisting) {
+      if (markDemand) {
+        await pkgRef.update({ demandSyncedAt: now });
+      }
       return {
         packageName,
         ok: true,
@@ -736,6 +771,9 @@ async function syncSinglePackage({
     const mirrorCanReplaceAurora = knownMirrorVc > 0 && knownMirrorVc >= existingVc;
     const withinAuroraCooldown = now - Number(existing.updatedAt || 0) < AURORA_RECHECK_INTERVAL_MS;
     if (isLegacyPrimaryAurora && mirrors.length > 0 && !mirrorCanReplaceAurora && (!allowAurora || withinAuroraCooldown)) {
+      if (markDemand) {
+        await pkgRef.update({ demandSyncedAt: now });
+      }
       return {
         packageName,
         ok: true,
@@ -1173,6 +1211,7 @@ async function syncSinglePackage({
         "No se pudo descargar el APK desde ningún servidor.";
       if (existing && existing.variants && Object.keys(existing.variants).length > 0) {
         const upd = { lastSyncError: errMsg, lastSyncAttemptAt: now, failCount: nextFailCount, lastFailedAt: now };
+        if (markDemand) upd.demandSyncedAt = now;
         if (latestKnownVc > 0) {
           upd.latestVersionCode = latestKnownVc;
           if (latestKnownVn) upd.latestVersionName = latestKnownVn;
@@ -1290,6 +1329,10 @@ async function syncSinglePackage({
     const topVc = highestBuiltVariant ? Number(highestBuiltVariant.versionCode) : primaryVariant.versionCode;
     const topVn = (highestBuiltVariant && highestBuiltVariant.versionName) || primaryVariant.versionName || "";
 
+    const demandTs = markDemand
+      ? now
+      : (shouldRetainDemandEntry(existing, now) ? Number(existing.demandSyncedAt) : 0);
+
     const node = {
       packageName,
       title: resolvedTitle,
@@ -1300,6 +1343,7 @@ async function syncSinglePackage({
       primarySource,
       status: "ready",
       updatedAt: now,
+      ...(demandTs > 0 ? { demandSyncedAt: demandTs } : {}),
       ...(!compatHadError && (compatChecked || !needsAnyCompat) ? { compatCheckedAt: now } : {}),
       hasObb: [...cleanPool64, ...cleanPool32].some((b) => !!b.hasObb),
       variants,
@@ -1408,7 +1452,7 @@ function isNonStoreFleetJunk(pkg) {
 async function collectCatalogPackages(
   db,
   neverOffered = new Set(),
-  { includeFleetInstalled = true, maxFleetExtras = 120 } = {}
+  { includeFleetInstalled = false, maxFleetExtras = 120 } = {}
 ) {
   const catalogPkgs = new Set();
   const blockedPkgs = new Set();
@@ -1621,6 +1665,7 @@ module.exports = {
   SYSTEM_EXCLUDE_PACKAGES,
   FLEET_COMPAT_SDK,
   GCS_OBSOLETE_GRACE_MS,
+  DEMAND_CACHE_TTL_MS,
   AURORA_RECHECK_INTERVAL_MS,
   ERROR_BACKOFF_BASE_MS,
   ERROR_BACKOFF_MAX_MS,
@@ -1634,6 +1679,7 @@ module.exports = {
   signersCompatible,
   hasSignerMismatch,
   shouldSkipErrorBackoff,
+  shouldRetainDemandEntry,
   syncSinglePackage,
   deletePackageArtifacts,
   purgeExpiredObsoleteAuroraObjects,

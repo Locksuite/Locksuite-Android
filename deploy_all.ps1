@@ -142,8 +142,10 @@ if (Test-Path $versionJsonFile) {
     } else {
         $jsonContent | Add-Member -NotePropertyName "sha256" -NotePropertyValue $apkSha256
     }
+    $jsonContent.url = "https://ota.locksuite.download/locksuite-latest.apk"
+    $jsonContent.installerBat = "https://ota.locksuite.download/instalar_locksuite.bat"
     $fallbackApks = @(
-        "https://ota.locksuite.download/locksuite-latest.apk",
+        "https://locksuite-nueva.web.app/locksuite-latest.apk",
         "https://locksuite-nueva.firebaseapp.com/locksuite-latest.apk"
     )
     if ($jsonContent.PSObject.Properties.Name -contains "fallbackUrls") {
@@ -156,6 +158,18 @@ if (Test-Path $versionJsonFile) {
     Write-Host "version.json actualizado con sha256." -ForegroundColor Green
 } else {
     Write-Warning "No se encontro version.json para actualizar."
+}
+
+# 5b. Sincronizar espejo OTA publico en Cloudflare R2 ANTES que Hosting (para que version.json ya apunte a APK vivo en ota.locksuite.download)
+$otaR2Ok = $false
+if (Test-Path "tools/sync_ota_r2.py") {
+    Write-Host "Sincronizando OTA publico en Cloudflare R2 (ota.locksuite.download)..." -ForegroundColor Yellow
+    try {
+        Invoke-NativeChecked "sync_ota_r2.py" { python tools/sync_ota_r2.py --verify-https }
+        $otaR2Ok = $true
+    } catch {
+        Write-Warning "Fallo la sincronizacion de ota.locksuite.download (R2): $_. El fallback en Firebase seguira operando."
+    }
 }
 
 # 6. Desplegar en Firebase
@@ -189,18 +203,6 @@ try {
     Pop-Location
 }
 
-# 6b. Sincronizar espejo OTA publico en Cloudflare R2 (ota.locksuite.download)
-$otaR2Ok = $false
-if (Test-Path "tools/sync_ota_r2.py") {
-    Write-Host "Sincronizando OTA publico en Cloudflare R2 (ota.locksuite.download)..." -ForegroundColor Yellow
-    try {
-        Invoke-NativeChecked "sync_ota_r2.py" { python tools/sync_ota_r2.py --verify-https }
-        $otaR2Ok = $true
-    } catch {
-        Write-Warning "Fallo la sincronizacion de ota.locksuite.download (R2): $_. Firebase sigue publicado."
-    }
-}
-
 # 6c. Sincronizar panel web completo e instalador en Cloudflare R2 (panel.locksuite.download)
 $panelR2Ok = $false
 if (Test-Path "tools/sync_panel_r2.py") {
@@ -210,6 +212,18 @@ if (Test-Path "tools/sync_panel_r2.py") {
         $panelR2Ok = $true
     } catch {
         Write-Warning "Fallo la sincronizacion de panel.locksuite.download (R2): $_. Firebase sigue publicado."
+    }
+}
+
+# 6d. Espejar binarios activos aurora/ en Cloudflare R2 (store.locksuite.download) y podar obsoletos
+$storeR2Ok = $false
+if (Test-Path "tools/sync_store_r2.py") {
+    Write-Host "Sincronizando Tienda Aurora en Cloudflare R2 (store.locksuite.download)..." -ForegroundColor Yellow
+    try {
+        Invoke-NativeChecked "sync_store_r2.py" { python tools/sync_store_r2.py --prune }
+        $storeR2Ok = $true
+    } catch {
+        Write-Warning "Fallo la sincronizacion de store.locksuite.download (R2): $_. GCS seguira operando."
     }
 }
 
@@ -268,6 +282,7 @@ Write-Host ("  Firebase Hosting/DB : OK") -ForegroundColor Green
 Write-Host ("  Firebase Functions  : " + $(if ($functionsOk) { "OK" } else { "CON ADVERTENCIA (ver arriba)" })) -ForegroundColor $(if ($functionsOk) { "Green" } else { "Yellow" })
 Write-Host ("  Cloudflare OTA R2   : " + $(if ($otaR2Ok) { "OK (ota.locksuite.download)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($otaR2Ok) { "Green" } else { "Yellow" })
 Write-Host ("  Cloudflare Panel R2 : " + $(if ($panelR2Ok) { "OK (panel.locksuite.download)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($panelR2Ok) { "Green" } else { "Yellow" })
+Write-Host ("  Cloudflare Store R2 : " + $(if ($storeR2Ok) { "OK (store.locksuite.download)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($storeR2Ok) { "Green" } else { "Yellow" })
 Write-Host ("  GitHub (origin)     : " + $(if ($githubOk) { "OK (main + $releaseTag)" } else { "FALLA" })) -ForegroundColor $(if ($githubOk) { "Green" } else { "Red" })
 Write-Host ("  GitLab (gitlab)     : " + $(if ($gitlabOk) { "OK (main + $releaseTag)" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($gitlabOk) { "Green" } else { "Yellow" })
 Write-Host ("  Respaldo R2 + Local : " + $(if ($backupOk) { "OK" } else { "ADVERTENCIA - revisar" })) -ForegroundColor $(if ($backupOk) { "Green" } else { "Yellow" })

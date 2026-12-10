@@ -342,9 +342,13 @@
   }
 
   /** Las apps del celular, para elegir cuáles revisar sin escribir el nombre del paquete. */
-  function cargarApps() {
-    LS.db.ref("devices/" + deviceId + "/apps").once("value").then((snap) => {
-      const v = snap.val() || {};
+  async function cargarApps() {
+    try {
+      let v = (await LS.db.ref("deviceApps/" + deviceId).once("value")).val();
+      if (!v || !Object.keys(v).length) {
+        v = (await LS.db.ref("devices/" + deviceId + "/apps").once("value")).val();
+      }
+      v = v || {};
       const apps = Object.keys(v).map((k) => {
         const a = v[k] || {};
         return { pkg: typeof a.packageName === "string" && a.packageName ? a.packageName : LS.keyPkg(k),
@@ -353,7 +357,7 @@
       apps.sort((a, b) => (b.usuario - a.usuario) || (a.label || a.pkg).localeCompare(b.label || b.pkg));
       $("dr-pkg-sel").innerHTML = '<option value="">＋ elegir una app del celular…</option>' + apps.map((a) =>
         '<option value="' + esc(a.pkg) + '">' + esc((a.label ? a.label + " — " : "") + a.pkg) + "</option>").join("");
-    }).catch(() => { /* sin la lista se escribe a mano: no es grave */ });
+    } catch (_) { /* sin la lista se escribe a mano: no es grave */ }
   }
 
   const sec = document.querySelector('.ls-section[data-sec="diag"]');

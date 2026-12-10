@@ -417,11 +417,11 @@ test("aurora_sync deduplicates identical universal APK, splits multi-ABI APKs, s
   assert.strictEqual(dbRoot.auroraStore.packages.com_locksuite_maps.lastSyncError, undefined);
 });
 
-test("GCS grace window retains recent superseded objects for 7 days and prunes expired ones", async () => {
+test("GCS grace window retains recent superseded objects for 48 hours and prunes expired ones", async () => {
   const now = Date.UTC(2026, 10, 30, 12, 0, 0);
   const gcsObjects = {
-    "aurora/com_grace/100_universal.apk": { data: Buffer.from("old-within-grace"), created: new Date(now - 2 * 24 * 3600 * 1000).toISOString() },
-    "aurora/com_grace/50_universal.apk": { data: Buffer.from("expired"), created: new Date(now - 8 * 24 * 3600 * 1000).toISOString() },
+    "aurora/com_grace/100_universal.apk": { data: Buffer.from("old-within-grace"), created: new Date(now - 24 * 3600 * 1000).toISOString() },
+    "aurora/com_grace/50_universal.apk": { data: Buffer.from("expired"), created: new Date(now - 3 * 24 * 3600 * 1000).toISOString() },
   };
   const dbRoot = {};
   const db = {
@@ -494,9 +494,53 @@ test("GCS grace window retains recent superseded objects for 7 days and prunes e
     now,
     mirrorProviders: [],
   });
-  assert.ok(gcsObjects["aurora/com_grace/100_universal.apk"], "URL reciente (< 7 días) debe conservarse para evitar HTTP 404");
-  assert.strictEqual(gcsObjects["aurora/com_grace/50_universal.apk"], undefined, "URL vencida (> 7 días) debe depurarse");
+  assert.ok(gcsObjects["aurora/com_grace/100_universal.apk"], "URL reciente (< 48 h) debe conservarse para evitar HTTP 404");
+  assert.strictEqual(gcsObjects["aurora/com_grace/50_universal.apk"], undefined, "URL vencida (> 48 h) debe depurarse");
   assert.ok(gcsObjects["aurora/com_grace/200_universal.apk"]);
+});
+
+test("on-demand TTL retention & fallbackUrls R2 mirror work as expected", async () => {
+  const now = Date.UTC(2026, 11, 9, 12, 0, 0);
+  assert.strictEqual(auroraSync.shouldRetainDemandEntry({ demandSyncedAt: now - 47 * 3600 * 1000 }, now), true);
+  assert.strictEqual(auroraSync.shouldRetainDemandEntry({ demandSyncedAt: now - 49 * 3600 * 1000 }, now), false);
+  assert.strictEqual(auroraSync.shouldRetainDemandEntry({ updatedAt: now }, now), false);
+
+  const dbRoot = {
+    globalSettings: { playStore: { apps: { com_waze: { packageName: "com.waze", status: "enabled" } } } },
+    devices: {
+      dev1: {
+        apps: {
+          com_extra_game: { packageName: "com.extra.game", appType: "Usuario" },
+        },
+      },
+    },
+  };
+  const mockDb = {
+    ref(p) {
+      const segs = p.split("/").filter(Boolean);
+      const getAt = () => segs.reduce((acc, s) => (acc && typeof acc === "object" ? acc[s] : null), dbRoot);
+      const setAt = (val) => {
+        let cur = dbRoot;
+        for (let i = 0; i < segs.length - 1; i++) {
+          if (!cur[segs[i]] || typeof cur[segs[i]] !== "object") cur[segs[i]] = {};
+          cur = cur[segs[i]];
+        }
+        if (val === null) delete cur[segs[segs.length - 1]];
+        else cur[segs[segs.length - 1]] = JSON.parse(JSON.stringify(val));
+      };
+      return {
+        async once() { const v = getAt(); return { exists: () => v != null, val: () => (v == null ? null : JSON.parse(JSON.stringify(v))) }; },
+        async set(v) { setAt(v); },
+        async update(obj) { const cur = getAt() || {}; Object.assign(cur, obj); setAt(cur); },
+        async remove() { setAt(null); },
+      };
+    },
+  };
+  const catDefault = await auroraSync.collectCatalogPackages(mockDb);
+  assert.ok(catDefault.includes("com.waze"));
+  assert.ok(!catDefault.includes("com.extra.game"), "Por defecto NO pre-sincroniza juegos/apps de usuarios de la flota");
+  const catWithFleet = await auroraSync.collectCatalogPackages(mockDb, new Set(), { includeFleetInstalled: true });
+  assert.ok(catWithFleet.includes("com.extra.game"), "Con includeFleetInstalled=true sí las incluye si se pide explícitamente");
 });
 
 (async () => {

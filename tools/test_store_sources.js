@@ -412,7 +412,7 @@ test("collectCatalogPackages includes catalog, Android Auto, fleet user apps, sa
   });
 
   const neverOffered = new Set(["com.google.android.gms", "com.android.vending", "com.ejemplo.locksuite"]);
-  const list = await auroraSync.collectCatalogPackages(db, neverOffered);
+  const list = await auroraSync.collectCatalogPackages(db, neverOffered, { includeFleetInstalled: true });
 
   assert.ok(list.includes("com.waze"));
   assert.ok(list.includes("com.extra.ok"));
@@ -661,7 +661,7 @@ test("orderPackagesForSync prevents starvation and collectCatalogPackages filter
       },
     },
   });
-  const list = await auroraSync.collectCatalogPackages(db, new Set());
+  const list = await auroraSync.collectCatalogPackages(db, new Set(), { includeFleetInstalled: true });
   assert.ok(list.includes("com.whatsapp"));
   assert.ok(!list.includes("android.autoinstalls.config.Cat.S22FLIP"));
   assert.ok(!list.includes("com.sec.android.app.clockpackage"));
@@ -841,7 +841,7 @@ test("Aurora cooldown (72h), allowAurora=false cap, error backoff and fleet junk
   assert.strictEqual(auroraSync.shouldSkipErrorBackoff(db.root.auroraStore.packages.com_missing_everywhere, now), true);
   assert.strictEqual(auroraSync.shouldSkipErrorBackoff(db.root.auroraStore.packages.com_missing_everywhere, now + 24 * 3600 * 1000), false);
 
-  const fleet = await auroraSync.collectCatalogPackages(db, new Set());
+  const fleet = await auroraSync.collectCatalogPackages(db, new Set(), { includeFleetInstalled: true });
   assert.ok(fleet.includes("com.whatsapp"));
   assert.ok(!fleet.includes("com.kosherbooki.realbrowser"));
   assert.ok(!fleet.includes("com.waze.PLUS"));

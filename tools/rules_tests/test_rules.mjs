@@ -81,6 +81,15 @@ await check("diag ATAQUE: equipo sin nodo devices (D9) no tiene dueño", set(ref
 await check("diag: el panel lee el registro", get(ref(adm, "deviceDiag/D1")), true);
 await check("diag: el panel puede vaciar el registro de un equipo", remove(ref(adm, "deviceDiag/D1/events")), true);
 
+// ── deviceApps (inventario de apps separado de devices/) ──
+await check("deviceApps: el celular dueño escribe y lee su propio inventario", set(ref(dev, "deviceApps/D1/com_waze"), { packageName: "com.waze", label: "Waze" }), true);
+await check("deviceApps: el celular dueño puede leer deviceApps/D1", get(ref(dev, "deviceApps/D1")), true);
+await check("deviceApps: el celular NO escribe en el inventario de otro equipo", set(ref(dev, "deviceApps/D2/com_waze"), { packageName: "com.waze" }), false);
+await check("deviceApps ATAQUE: ajeno no lee ni escribe deviceApps/D1", get(ref(evil, "deviceApps/D1")), false);
+await check("deviceApps ATAQUE: ajeno no escribe deviceApps/D1", set(ref(evil, "deviceApps/D1/com_waze"), { packageName: "com.waze" }), false);
+await check("deviceApps ATAQUE: equipo sin devices/D9 no tiene dueño", set(ref(evil, "deviceApps/D9/com_waze"), { packageName: "com.waze" }), false);
+await check("deviceApps: el panel lee y limpia deviceApps/D1", get(ref(adm, "deviceApps/D1")), true);
+
 // ── ataques que TIENEN que fallar ──
 await check("ATAQUE: secuestrar devices/D1 (fcmToken)", update(ref(evil, "devices/D1"), { ownerUid: "evil", fcmToken: "robado" }), false);
 await check("ATAQUE: escribir pinHash de D1", update(ref(evil, "deviceSecrets/D1"), { ownerUid: "evil", pinHash: "x" }), false);

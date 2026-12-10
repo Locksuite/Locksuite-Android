@@ -1316,17 +1316,18 @@ exports.auroraStore = onRequest(
         }
 
         const key = auroraSync.pkgKey(pkg);
-        const [globalAppsSnap, globalWlSnap, storeAppsSnap, pkgSnap] = await Promise.all([
+        const [globalAppsSnap, globalWlSnap, storeAppsSnap, pkgSnap, devAppSnap] = await Promise.all([
           db.ref(`globalSettings/playStore/apps/${key}`).once("value"),
           db.ref(`globalSettings/whitelist/customApps/${key}`).once("value"),
           db.ref(`storeApps/${key}`).once("value"),
           db.ref(`auroraStore/packages/${key}`).once("value"),
+          db.ref(`deviceApps/${deviceId}/${key}`).once("value"),
         ]);
         const gApp = globalAppsSnap.val();
         const gWl = globalWlSnap.val();
         const sApp = storeAppsSnap.val();
         const devExtra = dev.playStoreExtras && dev.playStoreExtras[key];
-        const devApp = dev.apps && dev.apps[key];
+        const devApp = devAppSnap.val() || (dev.apps && dev.apps[key]) || (dev.info && dev.info.apps && dev.info.apps[key]);
         const devWl = dev.whitelist && dev.whitelist[key];
 
         const gAppStatus = String((gApp && gApp.status) || "").trim().toLowerCase();
@@ -1381,6 +1382,15 @@ exports.auroraStore = onRequest(
           );
 
         if (hasMatchNow && now - Number(existing.updatedAt || 0) < 10 * 60_000) {
+          if (
+            !gApp &&
+            !devExtra &&
+            !sApp &&
+            pkg !== auroraSync.ANDROID_AUTO_PKG &&
+            (!existing.demandSyncedAt || now - Number(existing.demandSyncedAt) > 3600_000)
+          ) {
+            await db.ref(`auroraStore/packages/${key}/demandSyncedAt`).set(now);
+          }
           res.json({
             success: true,
             result: {
@@ -1435,6 +1445,7 @@ exports.auroraStore = onRequest(
               db,
               bucket,
               force: !!failedUrl,
+              markDemand: true,
             });
           })().finally(() => {
             inFlightDeviceSyncs.delete(flightKey);
@@ -1475,14 +1486,16 @@ exports.auroraStore = onRequest(
           ? body.abis.filter((x) => typeof x === "string" && x.length <= 24).slice(0, 6)
           : [];
 
-        const [globalAppsSnap, globalWlSnap, auroraPkgsSnap] = await Promise.all([
+        const [globalAppsSnap, globalWlSnap, auroraPkgsSnap, devAppsSnap] = await Promise.all([
           db.ref("globalSettings/playStore/apps").once("value"),
           db.ref("globalSettings/whitelist/customApps").once("value"),
           db.ref("auroraStore/packages").once("value"),
+          db.ref(`deviceApps/${deviceId}`).once("value"),
         ]);
         const globalApps = globalAppsSnap.val() || {};
         const globalWl = globalWlSnap.val() || {};
         const auroraPkgs = auroraPkgsSnap.val() || {};
+        const devAppsMap = devAppsSnap.val() || dev.apps || (dev.info && dev.info.apps) || {};
 
         const now = Date.now();
         const toSync = [];
@@ -1502,7 +1515,7 @@ exports.auroraStore = onRequest(
           const gApp = globalApps[key];
           const gWl = globalWl[key];
           const devExtra = dev.playStoreExtras && dev.playStoreExtras[key];
-          const devApp = dev.apps && dev.apps[key];
+          const devApp = devAppsMap[key];
           const devWl = dev.whitelist && dev.whitelist[key];
 
           const gAppStatus = String((gApp && gApp.status) || "").trim().toLowerCase();
@@ -1583,6 +1596,7 @@ exports.auroraStore = onRequest(
               db,
               bucket,
               allowAurora: false,
+              markDemand: true,
             });
             const savedSnap = await db.ref(`auroraStore/packages/${key}`).once("value");
             if (savedSnap.exists()) {
@@ -1720,6 +1734,7 @@ exports.auroraStore = onRequest(
           db,
           bucket,
           force: !!body.force,
+          markDemand: true,
         });
         const savedSnap = await db.ref(`auroraStore/packages/${auroraSync.pkgKey(pkg)}`).once("value");
         res.json({ success: !!result.ok, result, packageData: savedSnap.val() || null });
@@ -1747,7 +1762,7 @@ exports.auroraStore = onRequest(
           }
           allPkgs = Array.from(uniq);
         } else {
-          allPkgs = await auroraSync.collectCatalogPackages(db, CLASSIC_NEVER_OFFERED);
+          allPkgs = await auroraSync.collectCatalogPackages(db, CLASSIC_NEVER_OFFERED, { includeFleetInstalled: false });
         }
 
         const batch = allPkgs.slice(offset, offset + limit);
@@ -1863,7 +1878,7 @@ exports.auroraSyncCatalogScheduled = onSchedule(
     const [secSnap, existingSnap, rawCatalogPkgs] = await Promise.all([
       db.ref(AURORA_SECRET_PATH).once("value"),
       db.ref("auroraStore/packages").once("value"),
-      auroraSync.collectCatalogPackages(db, CLASSIC_NEVER_OFFERED),
+      auroraSync.collectCatalogPackages(db, CLASSIC_NEVER_OFFERED, { includeFleetInstalled: false }),
     ]);
     const secret = secSnap.val();
     const existingMap = existingSnap.val() || {};
@@ -1955,21 +1970,26 @@ exports.auroraSyncCatalogScheduled = onSchedule(
       Array.from({ length: Math.min(CONCURRENCY, Math.max(1, catalogPkgs.length)) }, () => worker())
     );
 
-    // Limpiar paquetes eliminados hace tiempo solo si completamos la recorrida entera sin timeout
+    // Limpiar paquetes eliminados o caché bajo demanda vencida (> 48 h) si completamos la recorrida entera sin timeout
     let removed = 0;
     if (!budgetHit) {
+      const cleanupNow = Date.now();
       const freshSnap = await db.ref("auroraStore/packages").once("value");
       const fresh = freshSnap.val() || {};
       for (const [key, entry] of Object.entries(fresh)) {
         const pkg = (entry && entry.packageName) || key.replace(/_/g, ".");
-        if (!catalogSet.has(pkg)) {
+        if (
+          !catalogSet.has(pkg) &&
+          !(entry && entry.primarySource === "custom") &&
+          !auroraSync.shouldRetainDemandEntry(entry, cleanupNow)
+        ) {
           await auroraSync.deletePackageArtifacts({ packageName: pkg, db, bucket });
           removed++;
         }
       }
     }
 
-    // Barrido global de archivos huérfanos vencidos (> 7 días) en GCS aunque budgetHit sea true o el paquete haya estado upToDate.
+    // Barrido global de archivos huérfanos vencidos (> 48 h) en GCS aunque budgetHit sea true o el paquete haya estado upToDate.
     const sweepRes = await auroraSync.purgeExpiredObsoleteAuroraObjects({ db, bucket });
 
     const metaUpdate = {

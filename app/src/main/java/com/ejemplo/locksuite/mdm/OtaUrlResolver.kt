@@ -69,8 +69,8 @@ object OtaUrlResolver {
 
     /**
      * Construye la lista ordenada de URLs candidatas para descargar un APK sin duplicados:
-     * primero [primaryUrl], luego [explicitFallbacks] válidas y finalmente espejos equivalentes
-     * derivados automáticamente entre `locksuite.download` (Cloudflare) y Google/GitHub.
+     * prioriza los espejos Cloudflare R2 (`ota.locksuite.download` / `store.locksuite.download`)
+     * para mantener el tráfico en cuota gratuita y usa Google/GitHub como respaldo automático.
      */
     fun expandDownloadUrls(
         primaryUrl: String,
@@ -83,25 +83,28 @@ object OtaUrlResolver {
             if (isSafeHttpsUrl(trimmed)) ordered.add(trimmed)
         }
 
-        val cleanPrimary = primaryUrl.trim()
-        addIfSafe(cleanPrimary)
-        for (fb in explicitFallbacks) addIfSafe(fb)
+        val seeds = LinkedHashSet<String>().apply {
+            val cleanPrimary = primaryUrl.trim()
+            if (isSafeHttpsUrl(cleanPrimary)) add(cleanPrimary)
+            for (fb in explicitFallbacks) {
+                val trimmed = fb.trim()
+                if (isSafeHttpsUrl(trimmed)) add(trimmed)
+            }
+        }
 
-        val seeds = ordered.toList()
-        for (seed in seeds) {
+        fun expandSeed(seed: String) {
             for (prefix in OTA_HOSTING_PREFIXES) {
                 if (seed.startsWith(prefix)) {
                     val rel = seed.removePrefix(prefix)
                     if (rel.isNotEmpty()) {
-                        for (mirror in OTA_HOSTING_PREFIXES) {
-                            // panel.locksuite.download se usa solo si aparece explícito o para panel;
-                            // los archivos OTA/assets viven en ota.locksuite.download, web.app y firebaseapp.com.
-                            if (mirror != "https://panel.locksuite.download/") {
-                                addIfSafe(mirror + rel)
-                            }
+                        addIfSafe("https://ota.locksuite.download/$rel")
+                        if (seed.startsWith("https://panel.locksuite.download/")) {
+                            addIfSafe(seed)
                         }
+                        addIfSafe("https://locksuite-nueva.web.app/$rel")
+                        addIfSafe("https://locksuite-nueva.firebaseapp.com/$rel")
+                        return
                     }
-                    break
                 }
             }
             for (prefix in STORE_BUCKET_PREFIXES) {
@@ -111,17 +114,24 @@ object OtaUrlResolver {
                         for (mirror in STORE_BUCKET_PREFIXES) {
                             addIfSafe(mirror + rel)
                         }
+                        return
                     }
-                    break
                 }
             }
             if (seed.startsWith(GITHUB_CLASSIC_PREFIX)) {
                 val fileName = seed.removePrefix(GITHUB_CLASSIC_PREFIX)
                 if (fileName.isNotEmpty()) {
-                    addIfSafe("https://ota.locksuite.download/classic/$fileName")
                     addIfSafe("https://store.locksuite.download/classic/$fileName")
+                    addIfSafe("https://ota.locksuite.download/classic/$fileName")
+                    addIfSafe(seed)
+                    return
                 }
             }
+            addIfSafe(seed)
+        }
+
+        for (seed in seeds) {
+            expandSeed(seed)
         }
         return ordered.toList()
     }

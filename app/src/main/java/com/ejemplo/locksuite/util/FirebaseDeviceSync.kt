@@ -41,6 +41,7 @@ object FirebaseDeviceSync {
     @Volatile private var consecutiveFcmFailures = 0
     @Volatile private var lastSyncedAppsHash: String? = null
     @Volatile private var lastSyncedAppsAtMs: Long = 0L
+    @Volatile private var legacyAppsCleared = false
     @Volatile private var lastExitInfoTimestamp: Long = -1L
     @Volatile private var lastExitInfoMap: Map<String, Any>? = null
     @Volatile private var lastPushedSecretFingerprint: String? = null
@@ -51,6 +52,7 @@ object FirebaseDeviceSync {
     fun invalidateAppsSyncCache() {
         lastSyncedAppsHash = null
         lastSyncedAppsAtMs = 0L
+        legacyAppsCleared = false
     }
 
     /**
@@ -1228,21 +1230,28 @@ object FirebaseDeviceSync {
             withAuth {
                 val authUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
                 val id = deviceId(context)
-                val payload = mutableMapOf<String, Any>(
-                    "apps" to appsMap,
-                    "info/apps" to appsMap
-                )
-                if (authUid.isNotEmpty()) {
-                    payload["ownerUid"] = authUid
-                    payload["info/ownerUid"] = authUid
-                }
-                FirebaseDatabase.getInstance()
-                    .getReference("devices/$id")
-                    .updateChildren(payload)
+                val db = FirebaseDatabase.getInstance()
+                db.getReference("deviceApps/$id")
+                    .setValue(appsMap)
                     .addOnSuccessListener {
                         if (appsHash != null) {
                             lastSyncedAppsHash = appsHash
                             lastSyncedAppsAtMs = android.os.SystemClock.elapsedRealtime()
+                        }
+                        // Purga en segundo plano la copia duplicada histórica bajo devices/$id/{apps,info/apps}
+                        // una sola vez por ciclo de vida para achicar el nodo raíz `devices`.
+                        if (!legacyAppsCleared) {
+                            val clearLegacy = mutableMapOf<String, Any?>(
+                                "apps" to null,
+                                "info/apps" to null
+                            )
+                            if (authUid.isNotEmpty()) {
+                                clearLegacy["ownerUid"] = authUid
+                            }
+                            db.getReference("devices/$id")
+                                .updateChildren(clearLegacy)
+                                .addOnSuccessListener { legacyAppsCleared = true }
+                                .addOnFailureListener { it.printStackTrace() }
                         }
                     }
                     .addOnFailureListener { it.printStackTrace() }

@@ -51,11 +51,12 @@ echo [i] Dispositivo: %BRAND% %MODEL%
 echo.
 
 :: ─── Descargar APK ───────────────────────────────────────
-set "APK_URL=https://locksuite-nueva.web.app/locksuite-latest.apk"
+set "APK_URL=https://ota.locksuite.download/locksuite-latest.apk"
+set "APK_FALLBACK_URL=https://locksuite-nueva.web.app/locksuite-latest.apk"
 set "APK_FILE=%TEMP%\locksuite-install.apk"
 
 echo [*] Descargando ultima version de LockSuite...
-powershell -Command "& {Invoke-WebRequest -Uri '%APK_URL%' -OutFile '%APK_FILE%' -UseBasicParsing}"
+powershell -Command "& {try { Invoke-WebRequest -Uri '%APK_URL%' -OutFile '%APK_FILE%' -UseBasicParsing } catch { Invoke-WebRequest -Uri '%APK_FALLBACK_URL%' -OutFile '%APK_FILE%' -UseBasicParsing }}"
 
 if not exist "%APK_FILE%" (
     echo [ERROR] No se pudo descargar el APK. Verifica tu conexion a internet.

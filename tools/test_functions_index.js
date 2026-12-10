@@ -819,6 +819,61 @@ test("deviceSyncMissing autentica equipo, filtra bloqueadas/junk/listas, usa sol
   }
 });
 
+test("deviceSyncPackage y deviceSyncMissing leen deviceApps/<id> cuando devices/<id>/apps fue migrado y propagan markDemand", async () => {
+  seedWorld();
+  state.db.devices[DEV].ownerUid = "dev-uid";
+  state.db.deviceApps = {
+    [DEV]: {
+      com_demanda_uno: { packageName: "com.demanda.uno", appType: "Usuario" },
+      com_demanda_dos: { packageName: "com.demanda.dos", appType: "Usuario" },
+    },
+  };
+  const auroraSync = require(path.join(FN_DIR, "aurora_sync.js"));
+  const origSyncSingle = auroraSync.syncSinglePackage;
+  const seenCalls = [];
+  auroraSync.syncSinglePackage = async (opts) => {
+    seenCalls.push({ packageName: opts.packageName, markDemand: !!opts.markDemand });
+    const k = auroraSync.pkgKey(opts.packageName);
+    setAt(state.db, `auroraStore/packages/${k}`, {
+      packageName: opts.packageName,
+      status: "ready",
+      versionCode: 50,
+      demandSyncedAt: state.now,
+      updatedAt: state.now,
+      variants: {
+        arm64_v8a: {
+          apkUrl: `https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/${k}/50.apk`,
+          sha256: "d".repeat(64),
+          versionCode: 50,
+          minSdk: 24,
+          abis: ["arm64-v8a"],
+        },
+      },
+    });
+    return { ok: true };
+  };
+  try {
+    const rMissing = await call(fn.auroraStore, {
+      headers: { authorization: "Bearer tok-dev" },
+      body: { action: "deviceSyncMissing", deviceId: DEV, deviceSdk: 30, abis: ["arm64-v8a"], packages: ["com.demanda.uno"] },
+    });
+    assert.strictEqual(rMissing.statusCode, 200);
+    assert.strictEqual(rMissing.body.checked, 1);
+
+    const rPkg = await call(fn.auroraStore, {
+      headers: { authorization: "Bearer tok-dev" },
+      body: { action: "deviceSyncPackage", deviceId: DEV, deviceSdk: 30, abis: ["arm64-v8a"], packageName: "com.demanda.dos" },
+    });
+    assert.strictEqual(rPkg.statusCode, 200);
+    assert.deepStrictEqual(seenCalls, [
+      { packageName: "com.demanda.uno", markDemand: true },
+      { packageName: "com.demanda.dos", markDemand: true },
+    ]);
+  } finally {
+    auroraSync.syncSinglePackage = origSyncSingle;
+  }
+});
+
 test("usageMetrics exige token administrador válido y verifica configuración Cloudflare", async () => {
   seedWorld();
   // Sin token -> 401

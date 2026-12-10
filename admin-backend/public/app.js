@@ -61,8 +61,42 @@ function field(device, key, fallback = null) {
     return fallback;
 }
 
-function appsOf(device) {
-    return field(device, "apps", {});
+let deviceAppsCache = {};
+let activeDeviceAppsId = null;
+let activeDeviceAppsRef = null;
+let activeDeviceAppsCb = null;
+
+function subscribeDeviceApps(deviceId) {
+    if (!deviceId) return;
+    if (activeDeviceAppsId === deviceId && activeDeviceAppsRef) return;
+    unsubscribeDeviceApps();
+    activeDeviceAppsId = deviceId;
+    activeDeviceAppsRef = database.ref(`deviceApps/${deviceId}`);
+    activeDeviceAppsCb = activeDeviceAppsRef.on("value", snap => {
+        deviceAppsCache[deviceId] = snap.val() || {};
+        if (selectedDeviceId === deviceId && currentDevicesData[deviceId]) {
+            updateSidebarUI(deviceId, currentDevicesData[deviceId]);
+        }
+        if (activeUpdateModalDeviceId === deviceId) {
+            renderAppsUpdateModalList(appsOf(currentDevicesData[deviceId] || {}, deviceId));
+        }
+    });
+}
+
+function unsubscribeDeviceApps() {
+    if (activeDeviceAppsRef && activeDeviceAppsCb) {
+        activeDeviceAppsRef.off("value", activeDeviceAppsCb);
+    }
+    activeDeviceAppsId = null;
+    activeDeviceAppsRef = null;
+    activeDeviceAppsCb = null;
+}
+
+function appsOf(device, deviceId = selectedDeviceId) {
+    const legacy = field(device, "apps", null);
+    if (legacy && typeof legacy === "object" && Object.keys(legacy).length > 0) return legacy;
+    const separated = deviceId && deviceAppsCache[deviceId];
+    return separated && typeof separated === "object" ? separated : {};
 }
 
 function arrayOrCsv(value) {
@@ -421,6 +455,7 @@ const TEXTO_PIN_NO_PUBLICADO =
 
 async function openDeviceSidebar(e, t) {
     selectedDeviceId = e;
+    subscribeDeviceApps(e);
 
     // 10/9/2026 — el enlace a la ficha completa apunta a ESTE equipo. Con guard,
     // por lo mismo de arriba: si index.html y app.js se despliegan desfasados, el
@@ -520,6 +555,7 @@ async function openDeviceSidebar(e, t) {
 
 function closeDeviceSidebar() {
     selectedDeviceId = null, sidebar.classList.add("hidden"), sidebar.classList.remove("expanded");
+    if (!activeUpdateModalDeviceId) unsubscribeDeviceApps();
 }
 
 function updateSidebarUI(e, t) {
@@ -580,7 +616,7 @@ function updateSidebarUI(e, t) {
             if (raw !== undefined) {
                 e.checked = raw === true;
             } else {
-                const v = appsOf(t).com_android_vending;
+                const v = appsOf(t, e).com_android_vending;
                 e.checked = v ? (v.isSuspended === true || v.isHidden === true) : field(t, "installAppsBlocked", false) === true;
             }
             return;
@@ -730,7 +766,7 @@ function updateSidebarUI(e, t) {
             flowCard.classList.remove("hidden");
             const appEl = document.getElementById("update-flow-app");
             const statusEl = document.getElementById("update-flow-status");
-            const apps = appsOf(t);
+            const apps = appsOf(t, e);
             const entry = apps[(flow.packageName || "").replace(/\./g, "_")];
             if (appEl) appEl.textContent = (entry && entry.label ? entry.label : (flow.packageName || "")) + ((flow.source === "local") ? "  ·  iniciada desde el celular" : "  ·  iniciada desde el panel");
             if (statusEl) statusEl.textContent = flow.statusText || flow.stage || "";
@@ -775,7 +811,7 @@ function updateSidebarUI(e, t) {
             lastResultCard.classList.add("hidden");
         }
     }
-    const apps = appsOf(t);
+    const apps = appsOf(t, e);
     const i = apps.com_android_vending || null,
         d = field(t, "installAppsBlocked", false) === true;
     playstoreHidden.checked = i ? i.isHidden === true : d, playstoreSuspended.checked = i ? i.isSuspended === true : d;
@@ -1586,6 +1622,7 @@ let activeUpdateModalSearchQuery = "";
 function openAppsUpdateModal(deviceId, deviceData) {
     activeUpdateModalDeviceId = deviceId;
     activeUpdateModalSearchQuery = "";
+    subscribeDeviceApps(deviceId);
     
     const modal = document.getElementById("apps-update-modal");
     const title = document.getElementById("apps-update-device-name");
@@ -1603,14 +1640,15 @@ function openAppsUpdateModal(deviceId, deviceData) {
     closeBtn.onclick = () => {
         modal.classList.add("hidden");
         activeUpdateModalDeviceId = null;
+        if (!selectedDeviceId) unsubscribeDeviceApps();
     };
     
     searchInput.oninput = (ev) => {
         activeUpdateModalSearchQuery = ev.target.value.toLowerCase();
-        renderAppsUpdateModalList(deviceData.apps || {});
+        renderAppsUpdateModalList(appsOf(currentDevicesData[deviceId] || deviceData, deviceId));
     };
     
-    renderAppsUpdateModalList(deviceData.apps || {});
+    renderAppsUpdateModalList(appsOf(deviceData, deviceId));
 }
 
 function renderAppsUpdateModalList(apps) {
@@ -1732,7 +1770,7 @@ function traducirErrorAuth(e) {
     } [e] || "No se pudo iniciar sesión."
 }
 appSearchInput.addEventListener("input", e => {
-    currentSearchQuery = e.target.value.toLowerCase(), selectedDeviceId && currentDevicesData[selectedDeviceId] && renderAppsList(currentDevicesData[selectedDeviceId].apps || {})
+    currentSearchQuery = e.target.value.toLowerCase(), selectedDeviceId && currentDevicesData[selectedDeviceId] && renderAppsList(appsOf(currentDevicesData[selectedDeviceId], selectedDeviceId))
 });
 document.querySelectorAll(".apps-filters .filter-chip").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -1740,7 +1778,7 @@ document.querySelectorAll(".apps-filters .filter-chip").forEach(btn => {
         btn.classList.add("active");
         currentAppFilter = btn.getAttribute("data-filter");
         if (selectedDeviceId && currentDevicesData[selectedDeviceId]) {
-            renderAppsList(currentDevicesData[selectedDeviceId].apps || {});
+            renderAppsList(appsOf(currentDevicesData[selectedDeviceId], selectedDeviceId));
         }
     });
 });
@@ -2366,14 +2404,22 @@ if (sidebarArchiveBtn) {
         sidebarArchiveBtn.disabled = true;
         sidebarStatusMsg.textContent = "Archivando...";
         try {
-            // Copiar datos a archivedDevices y borrar de devices
-            const snapshot = await database.ref(`devices/${selectedDeviceId}`).once("value");
+            // Copiar datos a archivedDevices y borrar de devices y deviceApps
+            const [snapshot, appsSnap] = await Promise.all([
+                database.ref(`devices/${selectedDeviceId}`).once("value"),
+                database.ref(`deviceApps/${selectedDeviceId}`).once("value")
+            ]);
             const data = snapshot.val();
             if (data) {
+                if (!data.apps && appsSnap.val()) {
+                    data.apps = appsSnap.val();
+                }
                 data._archivedAt = new Date().toISOString();
                 await database.ref(`archivedDevices/${selectedDeviceId}`).set(data);
             }
             await database.ref(`devices/${selectedDeviceId}`).remove();
+            await database.ref(`deviceApps/${selectedDeviceId}`).remove().catch(() => {});
+            delete deviceAppsCache[selectedDeviceId];
             sidebarStatusMsg.textContent = "✔ Dispositivo archivado.";
             closeDeviceSidebar();
         } catch (e) {
@@ -2398,6 +2444,8 @@ if (sidebarDeleteBtn) {
         sidebarStatusMsg.textContent = "Eliminando...";
         try {
             await database.ref(`devices/${selectedDeviceId}`).remove();
+            await database.ref(`deviceApps/${selectedDeviceId}`).remove().catch(() => {});
+            delete deviceAppsCache[selectedDeviceId];
             await database.ref(`deviceSecrets/${selectedDeviceId}`).remove().catch(() => {});
             // 6/11/2026 (B.110): "todos los datos del dispositivo" incluye su registro de errores y claims.
             await database.ref(`deviceDiag/${selectedDeviceId}`).remove().catch(() => {});
@@ -3036,6 +3084,15 @@ if (savePresetBtn) {
         if (!name || !name.trim()) return;
 
         const dev = currentDevicesData[targetId];
+        let targetApps = appsOf(dev, targetId);
+        if (!targetApps || Object.keys(targetApps).length === 0) {
+            try {
+                const appsSnap = await database.ref(`deviceApps/${targetId}`).once("value");
+                targetApps = appsSnap.val() || {};
+            } catch (_) {
+                targetApps = {};
+            }
+        }
         const dataObj = {
             restrictions: {
                 no_factory_reset: !!dev.factoryResetBlocked,
@@ -3140,8 +3197,8 @@ if (savePresetBtn) {
             whitelistEnabled: !!dev.whitelistEnabled,
             whitelistSimulation: dev.whitelistSimulation !== false,
             whitelistSharedCdn: dev.whitelistSharedCdn !== false,
-            perAppInternetBlocked: Object.values(dev.apps || {})
-                .filter(a => a.isInternetBlocked && supportsAppInternetBlock(a.packageName))
+            perAppInternetBlocked: Object.values(targetApps || {})
+                .filter(a => a && a.isInternetBlocked && supportsAppInternetBlock(a.packageName))
                 .map(a => a.packageName)
         };
 
@@ -3963,7 +4020,11 @@ async function restoreArchivedDevice(deviceId, device, button) {
                 delete restoredData.info.trustedAdmins;
             }
             
-            // Escribir en devices y borrar de archivedDevices
+            // Escribir apps en deviceApps y datos base en devices, y borrar de archivedDevices
+            if (restoredData.apps && typeof restoredData.apps === "object") {
+                await database.ref(`deviceApps/${deviceId}`).set(restoredData.apps);
+                delete restoredData.apps;
+            }
             await database.ref(`devices/${deviceId}`).set(restoredData);
             await database.ref(`archivedDevices/${deviceId}`).remove();
         } catch (err) {
@@ -3986,6 +4047,7 @@ async function deleteArchivedDevicePermanently(deviceId, name, button) {
         await database.ref(`deviceSecrets/${deviceId}`).remove().catch(() => {});
         // 6/11/2026 (B.110): también su registro de errores (el aviso promete borrar "todos los registros").
         await database.ref(`deviceDiag/${deviceId}`).remove().catch(() => {});
+        await database.ref(`deviceApps/${deviceId}`).remove().catch(() => {});
     } catch (err) {
         alert("Error al eliminar dispositivo: " + err.message);
         button.disabled = false;
@@ -4293,7 +4355,7 @@ async function syncStoreAllowedPackage(pkg, permitir) {
 // `signatureChecksum` (ver ApkSignatureVerifier.checksumDeFirmaParaQr). El primer
 // equipo se da de alta por ADB como siempre, y desde ahí el panel ya tiene el dato.
 
-const QR_APK_URL = ((typeof location !== "undefined" && /^https:\/\/(panel\.locksuite\.download|locksuite-nueva\.(web\.app|firebaseapp\.com))$/.test(location.origin)) ? location.origin : "https://locksuite-nueva.web.app") + "/locksuite-latest.apk";
+const QR_APK_URL = ((typeof location !== "undefined" && location.origin === "https://panel.locksuite.download") ? location.origin : "https://ota.locksuite.download") + "/locksuite-latest.apk";
 const QR_COMPONENTE = "com.ejemplo.locksuite/com.ejemplo.locksuite.receiver.DeviceAdminReceiver";
 // ⚠️ Tiene que coincidir EXACTA con DeviceAdminReceiver.EXTRA_NIVEL_PERFIL. Una clave
 // desalineada no da error: el equipo se enrola y queda sin configurar (bug de B.28).
