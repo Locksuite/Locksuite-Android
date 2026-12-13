@@ -55,12 +55,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import com.ejemplo.locksuite.mdm.AppController
 import com.ejemplo.locksuite.mdm.AppInfoData
 import com.ejemplo.locksuite.mdm.EnrollmentProfiles
 import com.ejemplo.locksuite.mdm.PolicyManager
 import com.ejemplo.locksuite.mdm.PolicySpec
+import com.ejemplo.locksuite.provisioning.LocalProvisioningProbe
+import com.ejemplo.locksuite.provisioning.adb.AdbPairingNotificationService
+import com.ejemplo.locksuite.provisioning.adb.WirelessDebugLocator
+import com.ejemplo.locksuite.provisioning.adb.WirelessProvisioningState
 import com.ejemplo.locksuite.security.SessionManager
 import com.ejemplo.locksuite.util.PrefsHelper
 import com.ejemplo.locksuite.util.LocaleManager
@@ -190,7 +195,11 @@ class DashboardActivity : ComponentActivity() {
         super.onResume()
         isLaunchingInternalFlow = false
         try {
-            com.ejemplo.locksuite.mdm.PolicyManager(this).restoreTemporaryVpnUnlockIfPending()
+            val pm = com.ejemplo.locksuite.mdm.PolicyManager(this)
+            pm.restoreTemporaryVpnUnlockIfPending()
+            if (!WirelessProvisioningState.current().serviceRunning) {
+                pm.restoreTemporaryDebuggingUnlockIfPending()
+            }
         } catch (_: Exception) { }
         bumpVpnUiRefresh()
         if (!SessionManager.isActive()) {
@@ -3671,6 +3680,102 @@ fun ServicesTabContent(
                             modifier = Modifier.height(36.dp)
                         ) {
                             Text("Configurar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Concesión de permisos privilegiados sin PC en equipos enrolados por QR (Android 11+)
+                    val isDeviceOwnerHere = remember(vpnRefreshTick) {
+                        try {
+                            (context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager)
+                                .isDeviceOwnerApp(context.packageName)
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                    val hasWriteSecure = remember(vpnRefreshTick) {
+                        LocalProvisioningProbe.hasWriteSecureSettings(context)
+                    }
+                    if (isDeviceOwnerHere && WirelessDebugLocator.isSupported() && !hasWriteSecure) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        val wirelessState by WirelessProvisioningState.snapshot.collectAsState()
+                        val appCtx = remember(context) { context.applicationContext }
+
+                        fun launchQrPrivilegedGrant() {
+                            DashboardActivity.isLaunchingInternalFlow = true
+                            AdbPairingNotificationService.start(
+                                appCtx,
+                                WirelessProvisioningState.Mode.GRANT_PRIVILEGED_PERMISSIONS
+                            )
+                            AdbPairingNotificationService.openDeveloperSettings(context)
+                        }
+
+                        val notifLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.RequestPermission()
+                        ) { _ ->
+                            launchQrPrivilegedGrant()
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Permisos MDM (QR / Sin PC)", color = Color.White, fontSize = 14.sp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFD35400))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "PENDIENTE",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                val desc = if (wirelessState.serviceRunning &&
+                                    wirelessState.mode == WirelessProvisioningState.Mode.GRANT_PRIVILEGED_PERMISSIONS &&
+                                    wirelessState.statusMessage.isNotBlank()
+                                ) {
+                                    wirelessState.statusMessage
+                                } else {
+                                    "Falta WRITE_SECURE_SETTINGS (típico tras alta por QR). Concedelo con Depuración inalámbrica sin conectar una PC."
+                                }
+                                Text(
+                                    desc,
+                                    color = Color.LightGray,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+
+                            val navyDark = Color(0xFF0E141B)
+                            Button(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            android.Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        DashboardActivity.isLaunchingInternalFlow = true
+                                        notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        launchQrPrivilegedGrant()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = navyDark),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Text("Conceder", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

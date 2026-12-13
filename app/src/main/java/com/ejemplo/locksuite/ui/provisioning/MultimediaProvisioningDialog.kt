@@ -1,12 +1,15 @@
 package com.ejemplo.locksuite.ui.provisioning
 
-import android.content.Context
-import android.content.Intent
-import android.provider.Settings
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,13 +18,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import com.ejemplo.locksuite.provisioning.LocalProvisioningProbe
 import com.ejemplo.locksuite.provisioning.MultimediaDeviceOwnerActivator
+import com.ejemplo.locksuite.provisioning.adb.AdbPairingNotificationService
 import com.ejemplo.locksuite.provisioning.adb.ClassicAdbChannelOpener
+import com.ejemplo.locksuite.provisioning.adb.WirelessDebugLocator
+import com.ejemplo.locksuite.provisioning.adb.WirelessProvisioningState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,6 +64,24 @@ fun MultimediaProvisioningDialog(
     var pendingRestore by remember {
         mutableStateOf(MultimediaDeviceOwnerActivator.getPendingRestorePackages(context))
     }
+    val wirelessState by WirelessProvisioningState.snapshot.collectAsState()
+    var manualCodeInput by remember { mutableStateOf("") }
+    var manualPortInput by remember { mutableStateOf("") }
+
+    fun launchWirelessPairingFlow() {
+        AdbPairingNotificationService.start(
+            appContext,
+            WirelessProvisioningState.Mode.ACTIVATE_DEVICE_OWNER
+        )
+        AdbPairingNotificationService.openDeveloperSettings(context)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Incluso si el usuario rechaza notificaciones, iniciamos el servicio y ofrecemos el ingreso manual en este diálogo.
+        launchWirelessPairingFlow()
+    }
 
     val navyDark = Color(0xFF0E141B)
     val navyCard = Color(0xFF1A222C)
@@ -81,7 +107,7 @@ fun MultimediaProvisioningDialog(
             }
             isBusy = false
             if (rep.isAlreadyDeviceOwner) {
-                onActivated()
+                currentOnActivated()
             }
         }
     }
@@ -134,6 +160,21 @@ fun MultimediaProvisioningDialog(
 
     LaunchedEffect(Unit) {
         refreshProbe()
+    }
+
+    LaunchedEffect(wirelessState.pairingPort) {
+        val detectedPort = wirelessState.pairingPort
+        if (detectedPort != null && manualPortInput.isBlank()) {
+            manualPortInput = detectedPort.toString()
+        }
+    }
+
+    LaunchedEffect(wirelessState.phase) {
+        if (wirelessState.phase == WirelessProvisioningState.Phase.SUCCEEDED &&
+            wirelessState.mode == WirelessProvisioningState.Mode.ACTIVATE_DEVICE_OWNER
+        ) {
+            refreshProbe()
+        }
     }
 
     Dialog(
@@ -209,8 +250,8 @@ fun MultimediaProvisioningDialog(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "• Root (su): ${if (rep.rootAvailable) "Sí" else "No"}   " +
-                                    "• Puerto ADB local: ${rep.adbOpenPort?.toString() ?: "Cerrado"}   " +
-                                    "• Depuración USB: ${if (rep.adbEnabledInSettings) "Activa" else "Inactiva"}",
+                                    "• Puerto ADB 5555: ${rep.adbOpenPort?.toString() ?: "Cerrado"}   " +
+                                    "• Dep. inalámbrica: ${if (!rep.wirelessDebugSupported) "Android <11" else if (rep.wirelessDebugEnabled) "Activa" else "Inactiva"}",
                                 color = Color.White.copy(alpha = 0.65f),
                                 fontSize = 12.sp
                             )
@@ -302,6 +343,179 @@ fun MultimediaProvisioningDialog(
                     )
                 }
 
+                // Emparejamiento ADB inalámbrico nativo (Android 11+, sin PC ni puerto 5555)
+                if (WirelessDebugLocator.isSupported()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = navyCard),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "📡 Android 11+: Depuración inalámbrica (Sin PC)",
+                                color = accentGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "1. Tocá el botón de abajo para iniciar la notificación interactiva y abrir Opciones de Desarrollador.\n" +
+                                    "2. Activá «Depuración inalámbrica» y entrá en «Emparejar dispositivo con código de vinculación».\n" +
+                                    "3. Sin salir de Ajustes, bajá la barra de notificaciones, tocá «Ingresar código», escribí los 6 dígitos y enviá.",
+                                color = Color.White.copy(alpha = 0.82f),
+                                fontSize = 12.sp
+                            )
+
+                            if (wirelessState.statusMessage.isNotBlank() &&
+                                wirelessState.mode == WirelessProvisioningState.Mode.ACTIVATE_DEVICE_OWNER
+                            ) {
+                                Text(
+                                    text = wirelessState.statusMessage,
+                                    color = when (wirelessState.phase) {
+                                        WirelessProvisioningState.Phase.SUCCEEDED -> okGreen
+                                        WirelessProvisioningState.Phase.ERROR -> alertRed
+                                        else -> Color.White
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            if (!wirelessState.errorMessage.isNullOrBlank() &&
+                                wirelessState.mode == WirelessProvisioningState.Mode.ACTIVATE_DEVICE_OWNER
+                            ) {
+                                Text(
+                                    text = wirelessState.errorMessage!!,
+                                    color = alertRed,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermissionLauncher.launch(
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        )
+                                    } else {
+                                        launchWirelessPairingFlow()
+                                    }
+                                },
+                                enabled = !isBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accentGold,
+                                    contentColor = navyDark
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "📡 Iniciar emparejamiento inalámbrico",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+
+                            if (wirelessState.serviceRunning &&
+                                wirelessState.mode == WirelessProvisioningState.Mode.ACTIVATE_DEVICE_OWNER
+                            ) {
+                                Text(
+                                    text = "Alternativa en pantalla dividida / sin notificación:",
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 11.sp
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = manualCodeInput,
+                                        onValueChange = { value ->
+                                            if (value.length <= 6 && value.all { it.isDigit() }) {
+                                                manualCodeInput = value
+                                            }
+                                        },
+                                        label = { Text("Código 6 díg.", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White,
+                                            focusedBorderColor = accentGold,
+                                            unfocusedBorderColor = Color.White.copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier.weight(1.2f)
+                                    )
+                                    OutlinedTextField(
+                                        value = manualPortInput,
+                                        onValueChange = { value ->
+                                            if (value.length <= 5 && value.all { it.isDigit() }) {
+                                                manualPortInput = value
+                                            }
+                                        },
+                                        label = { Text("Puerto", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White,
+                                            focusedBorderColor = accentGold,
+                                            unfocusedBorderColor = Color.White.copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val parsedPort = manualPortInput.toIntOrNull()
+                                            AdbPairingNotificationService.submitCode(
+                                                context = appContext,
+                                                code = manualCodeInput,
+                                                manualPort = parsedPort
+                                            )
+                                        },
+                                        enabled = manualCodeInput.isNotBlank(),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF27AE60),
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Emparejar y activar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    TextButton(
+                                        onClick = { AdbPairingNotificationService.stop(appContext) }
+                                    ) {
+                                        Text("Detener", color = alertRed, fontSize = 12.sp)
+                                    }
+                                }
+                                if (wirelessState.connectPort != null) {
+                                    TextButton(
+                                        onClick = { AdbPairingNotificationService.connectExisting(appContext) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            "Ya emparejé antes · Conectar al puerto ${wirelessState.connectPort}",
+                                            color = accentGold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Paso guiado para abrir el puerto 5555 sin PC
                 Card(
                     colors = CardDefaults.cardColors(containerColor = navyCard),
@@ -351,7 +565,7 @@ fun MultimediaProvisioningDialog(
                                                 if (!dialogAlive.get()) return@withContext
                                                 statusTitle = "Apaga y vuelve a encender «Depuración por USB»"
                                                 statusDetail = "Vigilando el puerto local 5555 durante 5 minutos…"
-                                                openDeveloperSettingsSafely(context)
+                                                AdbPairingNotificationService.openDeveloperSettings(context)
                                             }
                                             val opened = ClassicAdbChannelOpener.waitForLoopbackPort(
                                                 port = prep.port,
@@ -410,21 +624,6 @@ fun MultimediaProvisioningDialog(
                     }
                 }
             }
-        }
-    }
-}
-
-private fun openDeveloperSettingsSafely(context: Context) {
-    val intents = listOf(
-        Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
-        Intent(Settings.ACTION_SETTINGS)
-    )
-    for (intent in intents) {
-        try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            return
-        } catch (_: Exception) {
         }
     }
 }

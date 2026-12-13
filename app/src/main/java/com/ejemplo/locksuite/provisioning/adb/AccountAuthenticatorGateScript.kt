@@ -11,6 +11,7 @@ object AccountAuthenticatorGateScript {
     const val MARKER_DISABLE_ABORTED = "__LS_DISABLE_ABORTED__"
     const val MARKER_MULTI_USER_ABORT = "__LS_MULTI_USER_ABORT__:"
     const val MARKER_DPM_EXIT_PREFIX = "__LS_DPM_EXIT__:"
+    const val MARKER_PRIV_GRANT_DONE = "__LS_PRIV_GRANT_DONE__"
 
     data class ParsedOutput(
         val dpmOutput: String,
@@ -28,11 +29,15 @@ object AccountAuthenticatorGateScript {
     }
 
     private fun validateComponent(packageName: String, adminComponent: String) {
-        require(packageName.matches(Regex("^[a-zA-Z0-9_.]+$"))) {
-            "Nombre de paquete inválido: $packageName"
-        }
+        validatePackageName(packageName)
         require(adminComponent.matches(Regex("^[a-zA-Z0-9_./\\$]+$"))) {
             "Componente admin inválido: $adminComponent"
+        }
+    }
+
+    private fun validatePackageName(packageName: String) {
+        require(packageName.matches(Regex("^[a-zA-Z0-9_.]+$"))) {
+            "Nombre de paquete inválido: $packageName"
         }
     }
 
@@ -99,32 +104,55 @@ object AccountAuthenticatorGateScript {
                     "echo \""
             ).append(MARKER_DPM_EXIT_PREFIX).append("\$DPM_RC\"; " +
                     "restore_snapshot active; " +
-                    "if [ \"\$DPM_RC\" -eq 0 ]; then " +
-                    "appops set \"\$SELF\" ACCESS_RESTRICTED_SETTINGS allow >/dev/null 2>&1 || true; " +
-                    "pm grant \"\$SELF\" android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true; " +
-                    "pm grant \"\$SELF\" android.permission.PACKAGE_USAGE_STATS >/dev/null 2>&1 || true; " +
-                    "appops set \"\$SELF\" GET_USAGE_STATS allow >/dev/null 2>&1 || true; " +
-                    "appops set \"\$SELF\" PACKAGE_USAGE_STATS allow >/dev/null 2>&1 || true; " +
-                    "appops set \"\$SELF\" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true; " +
-                    "appops set \"\$SELF\" WRITE_SETTINGS allow >/dev/null 2>&1 || true; " +
-                    "appops set \"\$SELF\" REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1 || true; " +
-                    "appops set \"\$SELF\" ACTIVATE_VPN allow >/dev/null 2>&1 || true; " +
-                    "pm grant \"\$SELF\" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true; " +
-                    "pm grant \"\$SELF\" android.permission.CAMERA >/dev/null 2>&1 || true; " +
-                    "dumpsys deviceidle whitelist +\"\$SELF\" >/dev/null 2>&1 || true; " +
-                    "cmd deviceidle whitelist +\"\$SELF\" >/dev/null 2>&1 || true; " +
-                    "COMP=\"\$SELF/\$SELF.service.LockSuiteAccessibilityService\"; " +
-                    "CUR_A11Y=\$(settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\\r'); " +
-                    "if [ -z \"\$CUR_A11Y\" ] || [ \"\$CUR_A11Y\" = 'null' ]; then " +
-                    "settings put secure enabled_accessibility_services \"\$COMP\" >/dev/null 2>&1 || true; " +
-                    "else case \":\$CUR_A11Y:\" in *\":\$COMP:\"*|*\":\$SELF/.service.LockSuiteAccessibilityService:\"*) ;; " +
-                    "*) settings put secure enabled_accessibility_services \"\$CUR_A11Y:\$COMP\" >/dev/null 2>&1 || true ;; esac; fi; " +
-                    "settings put secure accessibility_enabled 1 >/dev/null 2>&1 || true; " +
-                    "(am start-foreground-service -n \"\$SELF/.service.WatchdogForegroundService\" >/dev/null 2>&1 || " +
-                    "am startservice -n \"\$SELF/.service.WatchdogForegroundService\" >/dev/null 2>&1 || true); " +
-                    "fi; " +
-                    "exit \"\$DPM_RC\"")
+                    "if [ \"\$DPM_RC\" -eq 0 ]; then ")
+            appendPostActivationPrivileges()
+            append(
+                "fi; " +
+                    "exit \"\$DPM_RC\""
+            )
         }
+    }
+
+    /**
+     * Genera solo la concesión de permisos privilegiados (`WRITE_SECURE_SETTINGS`, `ACTIVATE_VPN`,
+     * `ACCESS_RESTRICTED_SETTINGS`, accesibilidad y optimización de batería) para equipos que ya
+     * son Device Owner (p. ej., enrolamiento por QR).
+     */
+    fun buildPrivilegedGrantOnly(packageName: String): String {
+        validatePackageName(packageName)
+        return buildString {
+            append("SELF='").append(packageName).append("'; ")
+            append("appops set \"\$SELF\" 10008 allow >/dev/null 2>&1 || true; ")
+            appendPostActivationPrivileges()
+            append("echo \"").append(MARKER_PRIV_GRANT_DONE).append("\"; exit 0")
+        }
+    }
+
+    private fun StringBuilder.appendPostActivationPrivileges() {
+        append(
+            "appops set \"\$SELF\" ACCESS_RESTRICTED_SETTINGS allow >/dev/null 2>&1 || true; " +
+                "pm grant \"\$SELF\" android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true; " +
+                "pm grant \"\$SELF\" android.permission.PACKAGE_USAGE_STATS >/dev/null 2>&1 || true; " +
+                "appops set \"\$SELF\" GET_USAGE_STATS allow >/dev/null 2>&1 || true; " +
+                "appops set \"\$SELF\" PACKAGE_USAGE_STATS allow >/dev/null 2>&1 || true; " +
+                "appops set \"\$SELF\" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true; " +
+                "appops set \"\$SELF\" WRITE_SETTINGS allow >/dev/null 2>&1 || true; " +
+                "appops set \"\$SELF\" REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1 || true; " +
+                "appops set \"\$SELF\" ACTIVATE_VPN allow >/dev/null 2>&1 || true; " +
+                "pm grant \"\$SELF\" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true; " +
+                "pm grant \"\$SELF\" android.permission.CAMERA >/dev/null 2>&1 || true; " +
+                "dumpsys deviceidle whitelist +\"\$SELF\" >/dev/null 2>&1 || true; " +
+                "cmd deviceidle whitelist +\"\$SELF\" >/dev/null 2>&1 || true; " +
+                "COMP=\"\$SELF/\$SELF.service.LockSuiteAccessibilityService\"; " +
+                "CUR_A11Y=\$(settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\\r'); " +
+                "if [ -z \"\$CUR_A11Y\" ] || [ \"\$CUR_A11Y\" = 'null' ]; then " +
+                "settings put secure enabled_accessibility_services \"\$COMP\" >/dev/null 2>&1 || true; " +
+                "else case \":\$CUR_A11Y:\" in *\":\$COMP:\"*|*\":\$SELF/.service.LockSuiteAccessibilityService:\"*) ;; " +
+                "*) settings put secure enabled_accessibility_services \"\$CUR_A11Y:\$COMP\" >/dev/null 2>&1 || true ;; esac; fi; " +
+                "settings put secure accessibility_enabled 1 >/dev/null 2>&1 || true; " +
+                "(am start-foreground-service -n \"\$SELF/.service.WatchdogForegroundService\" >/dev/null 2>&1 || " +
+                "am startservice -n \"\$SELF/.service.WatchdogForegroundService\" >/dev/null 2>&1 || true); "
+        )
     }
 
     fun buildRestoration(extraPackages: Collection<String> = emptyList()): String {

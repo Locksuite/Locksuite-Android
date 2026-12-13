@@ -10,8 +10,10 @@ object AdbProtocol {
     const val A_CLSE = 0x45534c43
     const val A_WRTE = 0x45545257
     const val A_AUTH = 0x48545541
+    const val A_STLS = 0x53544c53
 
     const val VERSION = 0x01000001
+    const val STLS_VERSION = 0x01000000
     const val MAX_DATA = 4096
 
     const val AUTH_TOKEN = 1
@@ -29,6 +31,7 @@ object AdbProtocol {
         A_CLSE -> "CLSE"
         A_WRTE -> "WRTE"
         A_AUTH -> "AUTH"
+        A_STLS -> "STLS"
         else -> "0x${Integer.toHexString(cmd)}"
     }
 

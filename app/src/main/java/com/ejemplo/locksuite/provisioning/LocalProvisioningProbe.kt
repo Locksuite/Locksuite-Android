@@ -1,8 +1,13 @@
 package com.ejemplo.locksuite.provisioning
 
+import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import com.ejemplo.locksuite.provisioning.adb.ClassicAdbChannelOpener
+import com.ejemplo.locksuite.provisioning.adb.WirelessDebugLocator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -21,7 +26,9 @@ object LocalProvisioningProbe {
         val rootAvailable: Boolean,
         val adbOpenPort: Int?,
         val adbConfiguredPort: Int?,
-        val adbEnabledInSettings: Boolean
+        val adbEnabledInSettings: Boolean,
+        val wirelessDebugSupported: Boolean = WirelessDebugLocator.isSupported(),
+        val wirelessDebugEnabled: Boolean = false
     ) {
         val recommendedPath: RecommendedPath
             get() = when {
@@ -38,12 +45,19 @@ object LocalProvisioningProbe {
         val snap = ClassicAdbChannelOpener.inspect(context)
         val rootOk = if (snap.suBinaryPresent) testRootId() else false
 
+        val wifiDebugEnabled = try {
+            Settings.Global.getInt(context.applicationContext.contentResolver, "adb_wifi_enabled", 0) == 1
+        } catch (_: Exception) {
+            false
+        }
         Report(
             isAlreadyDeviceOwner = isDo,
             rootAvailable = rootOk,
             adbOpenPort = snap.openPort,
             adbConfiguredPort = snap.configuredPort,
-            adbEnabledInSettings = snap.adbEnabledInSettings
+            adbEnabledInSettings = snap.adbEnabledInSettings,
+            wirelessDebugSupported = WirelessDebugLocator.isSupported(),
+            wirelessDebugEnabled = wifiDebugEnabled
         )
     }
 
@@ -64,4 +78,12 @@ object LocalProvisioningProbe {
             false
         }
     }
+
+    fun hasWriteSecureSettings(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
 }

@@ -44,13 +44,22 @@ class AdbAuthKey private constructor(private val keyPair: KeyPair) {
     }
 
     fun encodePublicKey(): ByteArray {
+        return "${publicKeyLine()}\u0000".toByteArray(StandardCharsets.UTF_8)
+    }
+
+    /** Clave pública en el formato `<base64> <comentario>` requerido por PeerInfo de pairing ADB. */
+    fun publicKeyLine(): String {
         val rsaPub = keyPair.public as RSAPublicKey
         val structBytes = encodeAndroidRsaPublicKey(rsaPub.modulus, rsaPub.publicExponent)
         val b64 = Base64.encodeToString(structBytes, Base64.NO_WRAP)
-        return "$b64 locksuite@device\u0000".toByteArray(StandardCharsets.UTF_8)
+        return "$b64 locksuite@device"
     }
 
+    internal fun rawKeyPair(): KeyPair = keyPair
+
     companion object {
+        internal fun fromKeyPair(keyPair: KeyPair): AdbAuthKey = AdbAuthKey(keyPair)
+
         private const val KEY_LENGTH_BITS = 2048
         private const val KEY_LENGTH_BYTES = 256
         private const val KEY_LENGTH_WORDS = 64

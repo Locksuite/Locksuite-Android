@@ -29,8 +29,12 @@ class PolicyManager(private val context: Context) {
         private const val KEY_VPN_TEMP_UNLOCK_UNTIL_ELAPSED = "vpn_config_temp_unlock_until_elapsed"
         private const val KEY_VPN_TEMP_UNLOCK_BOOT_COUNT = "vpn_config_temp_unlock_boot_count"
         private const val KEY_VPN_TEMP_UNLOCK_WAS_BLOCKED = "vpn_config_temp_unlock_was_blocked"
+        private const val KEY_ADB_TEMP_UNLOCK_UNTIL_ELAPSED = "adb_debug_temp_unlock_until_elapsed"
+        private const val KEY_ADB_TEMP_UNLOCK_BOOT_COUNT = "adb_debug_temp_unlock_boot_count"
+        private const val KEY_ADB_TEMP_UNLOCK_WAS_BLOCKED = "adb_debug_temp_unlock_was_blocked"
         private const val KEY_POPULAR_NON_KOSHER_PENDING_APPLY = "popular_non_kosher_pending_apply"
         internal const val VPN_TEMP_UNLOCK_WINDOW_MS = 60_000L
+        internal const val ADB_TEMP_UNLOCK_WINDOW_MS = 180_000L
         const val KEY_PROFILE_AUTO_BLOCK_WAZE_DIDI = "profile_auto_block_waze_didi"
         const val KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX = "webview_manual_unblock_"
         const val KEY_PLAY_STORE_A11Y_BLOCKED = "play_store_accessibility_blocked"
@@ -556,8 +560,14 @@ class PolicyManager(private val context: Context) {
     fun setUninstallAppsBlocked(block: Boolean) =
         setRestriction(UserManager.DISALLOW_UNINSTALL_APPS, block)
 
-    fun setDebuggingFeaturesBlocked(block: Boolean) =
-        setRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES, block)
+    fun setDebuggingFeaturesBlocked(block: Boolean): Boolean {
+        PrefsHelper.getMdmPrefs(context).edit()
+            .remove(KEY_ADB_TEMP_UNLOCK_UNTIL_ELAPSED)
+            .remove(KEY_ADB_TEMP_UNLOCK_BOOT_COUNT)
+            .remove(KEY_ADB_TEMP_UNLOCK_WAS_BLOCKED)
+            .apply()
+        return setRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES, block)
+    }
 
     fun isUserSwitchBlocked(): Boolean =
         isRestrictionEnabled(UserManager.DISALLOW_USER_SWITCH)
@@ -1269,6 +1279,9 @@ class PolicyManager(private val context: Context) {
                 ) {
                     return@filter false
                 }
+                if (r == UserManager.DISALLOW_DEBUGGING_FEATURES && isTemporaryDebuggingUnlockActive()) {
+                    return@filter false
+                }
                 val pedida = if (r in PROFILE_CREATION_RESTRICTIONS) userSwitchBlocked else isRestrictionEnabled(r)
                 // Solo interesa el caso peligroso: la pedimos y NO está puesta.
                 // Al revés (puesta sin pedirla) puede ser política de otro origen y no es
@@ -1441,6 +1454,75 @@ class PolicyManager(private val context: Context) {
             legacyUntilWall = prefs.getLong(KEY_VPN_TEMP_UNLOCK_UNTIL, 0L),
             nowWall = System.currentTimeMillis()
         )
+    }
+
+    /** Indica si la ventana temporal para conceder permisos vía ADB inalámbrico sigue activa. */
+    fun isTemporaryDebuggingUnlockActive(): Boolean {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        return isTempVpnUnlockActive(
+            untilElapsed = prefs.getLong(KEY_ADB_TEMP_UNLOCK_UNTIL_ELAPSED, 0L),
+            savedBootCount = prefs.getInt(KEY_ADB_TEMP_UNLOCK_BOOT_COUNT, -1),
+            nowElapsed = android.os.SystemClock.elapsedRealtime(),
+            currentBootCount = currentBootCount(),
+            legacyUntilWall = 0L,
+            nowWall = 0L,
+            maxWindowMs = ADB_TEMP_UNLOCK_WINDOW_MS
+        )
+    }
+
+    /**
+     * Levanta temporalmente `DISALLOW_DEBUGGING_FEATURES` durante 3 minutos para permitir que
+     * equipos enrolados por QR otorguen permisos privilegiados (`WRITE_SECURE_SETTINGS`,
+     * `ACTIVATE_VPN`) por ADB inalámbrico sin PC. `reapplyAllRestrictions()` restaura el bloqueo
+     * automáticamente al vencer el plazo o reiniciar.
+     */
+    fun beginTemporaryDebuggingUnlock(): Boolean {
+        if (!dpm.isDeviceOwnerApp(context.packageName)) return false
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        val wasBlocked = isRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES) ||
+            try {
+                dpm.getUserRestrictions(adminComponent).getBoolean(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
+            } catch (_: Exception) {
+                false
+            }
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        prefs.edit()
+            .putLong(KEY_ADB_TEMP_UNLOCK_UNTIL_ELAPSED, nowElapsed + ADB_TEMP_UNLOCK_WINDOW_MS)
+            .putInt(KEY_ADB_TEMP_UNLOCK_BOOT_COUNT, currentBootCount())
+            .putBoolean(KEY_ADB_TEMP_UNLOCK_WAS_BLOCKED, wasBlocked)
+            .apply()
+        return try {
+            dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_DEBUGGING_FEATURES)
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "No se pudo abrir temporalmente DISALLOW_DEBUGGING_FEATURES: ${e.message}")
+            false
+        }
+    }
+
+    /** Restaura `DISALLOW_DEBUGGING_FEATURES` si estaba activo antes de la ventana ADB inalámbrica. */
+    fun finishTemporaryDebuggingUnlock() {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        val shouldBlock = prefs.getBoolean(KEY_ADB_TEMP_UNLOCK_WAS_BLOCKED, false) ||
+            isRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES)
+        prefs.edit()
+            .remove(KEY_ADB_TEMP_UNLOCK_UNTIL_ELAPSED)
+            .remove(KEY_ADB_TEMP_UNLOCK_BOOT_COUNT)
+            .remove(KEY_ADB_TEMP_UNLOCK_WAS_BLOCKED)
+            .apply()
+        if (shouldBlock && dpm.isDeviceOwnerApp(context.packageName)) {
+            setRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES, true)
+        }
+    }
+
+    /** Reaplica el bloqueo al volver al Dashboard si quedó una ventana temporal pendiente sin servicio activo. */
+    fun restoreTemporaryDebuggingUnlockIfPending() {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        val hasPending = prefs.contains(KEY_ADB_TEMP_UNLOCK_UNTIL_ELAPSED) ||
+            prefs.getBoolean(KEY_ADB_TEMP_UNLOCK_WAS_BLOCKED, false)
+        if (hasPending) {
+            finishTemporaryDebuggingUnlock()
+        }
     }
 
     private fun tryPrepareVpnSilentlyAsDeviceOwner() {
@@ -3320,6 +3402,9 @@ class PolicyManager(private val context: Context) {
                 return@forEach
             }
             if (restriction == UserManager.DISALLOW_CONFIG_VPN && isTemporaryVpnUnlockActive()) {
+                return@forEach
+            }
+            if (restriction == UserManager.DISALLOW_DEBUGGING_FEATURES && isTemporaryDebuggingUnlockActive()) {
                 return@forEach
             }
             if (PolicyReconciler.hayQueAplicar(

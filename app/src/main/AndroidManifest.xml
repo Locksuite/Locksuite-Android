@@ -125,6 +125,16 @@
                 android:value="mdm_watchdog_accessibility_policy_monitor" />
         </service>
 
+        <!-- SERVICIO DE NOTIFICACIÓN INTERACTIVA PARA ADB INALÁMBRICO (ANDROID 11+) -->
+        <service
+            android:name=".provisioning.adb.AdbPairingNotificationService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="adb_wireless_provisioning_pairing" />
+        </service>
+
         <!-- FIREBASE MESSAGING SERVICE -->
         <service
             android:name=".service.LockSuiteFirebaseService"

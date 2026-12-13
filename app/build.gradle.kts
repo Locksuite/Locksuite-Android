@@ -150,6 +150,10 @@ dependencies {
     implementation(libs.androidx.camera.view)
     implementation(libs.zxing.core)
     implementation(libs.androidx.webkit)
+    // ADB inalámbrico (TLS 1.3 + exportKeyingMaterial + cert X.509 compatible API 30+)
+    implementation(libs.bouncycastle.bcprov)
+    implementation(libs.bouncycastle.bcpkix)
+    implementation(libs.bouncycastle.bctls)
 }
 
 

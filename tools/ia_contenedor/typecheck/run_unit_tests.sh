@@ -30,7 +30,7 @@ SUITES=(
   "com.ejemplo.locksuite.mdm.AndroidAutoStubsTest|mdm/AndroidAutoStubs.kt|mdm/AndroidAutoStubsTest.kt"
   "com.ejemplo.locksuite.mdm.PinCloudSyncPolicyTest|mdm/PinCloudSyncPolicy.kt|mdm/PinCloudSyncPolicyTest.kt"
   "com.ejemplo.locksuite.util.SignInGateTest|util/SignInGate.kt|util/SignInGateTest.kt"
-  "com.ejemplo.locksuite.provisioning.MultimediaProvisioningTest|provisioning/adb/AdbProtocol.kt provisioning/adb/AdbFrameStream.kt provisioning/adb/AdbAuthKey.kt provisioning/adb/AccountAuthenticatorGateScript.kt|provisioning/MultimediaProvisioningTest.kt"
+  "com.ejemplo.locksuite.provisioning.MultimediaProvisioningTest|provisioning/adb/AdbProtocol.kt provisioning/adb/AdbFrameStream.kt provisioning/adb/AdbAuthKey.kt provisioning/adb/AccountAuthenticatorGateScript.kt provisioning/adb/Ed25519Group.kt provisioning/adb/Spake2Context.kt provisioning/adb/AdbPairingCipher.kt provisioning/adb/AdbPairingCodec.kt provisioning/adb/WirelessDebugLocator.kt provisioning/adb/WirelessProvisioningState.kt|provisioning/MultimediaProvisioningTest.kt"
   # 6/11/2026 (B.110) — registro de diagnóstico remoto (paquete diag, solo la parte pura)
   "com.ejemplo.locksuite.diag.DiagEventTest|diag/DiagEvent.kt|diag/DiagEventTest.kt"
   "com.ejemplo.locksuite.diag.DiagSanitizerTest|diag/DiagSanitizer.kt|diag/DiagSanitizerTest.kt"
