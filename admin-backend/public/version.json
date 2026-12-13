@@ -1,12 +1,12 @@
 {
-    "versionCode":  178,
-    "versionName":  "0.7.15",
+    "versionCode":  179,
+    "versionName":  "0.7.16",
     "url":  "https://ota.locksuite.download/locksuite-latest.apk",
     "fallbackUrls":  [
                          "https://locksuite-nueva.web.app/locksuite-latest.apk",
                          "https://locksuite-nueva.firebaseapp.com/locksuite-latest.apk"
                      ],
-    "updatedAt":  "2026-12-10T03:01:58Z",
+    "updatedAt":  "2026-12-13T12:24:26Z",
     "installerBat":  "https://ota.locksuite.download/instalar_locksuite.bat",
-    "sha256":  "7b1c8b27a48a80d632795c7bda4a87938a883d921cbff319b65949cabaccd620"
+    "sha256":  "0f7ef424b41067110575895e6c1ada35e76d049567af65ba285f6fa0d7e47f82"
 }
