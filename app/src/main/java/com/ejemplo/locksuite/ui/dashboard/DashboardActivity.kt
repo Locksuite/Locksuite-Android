@@ -3702,6 +3702,12 @@ fun ServicesTabContent(
 
                         fun launchQrPrivilegedGrant() {
                             DashboardActivity.isLaunchingInternalFlow = true
+                            // Levantar DISALLOW_DEBUGGING_FEATURES de forma síncrona ANTES de abrir
+                            // Ajustes para evitar la carrera con el arranque asíncrono del servicio.
+                            try {
+                                PolicyManager(appCtx).beginTemporaryDebuggingUnlock()
+                            } catch (_: Exception) {
+                            }
                             AdbPairingNotificationService.start(
                                 appCtx,
                                 WirelessProvisioningState.Mode.GRANT_PRIVILEGED_PERMISSIONS

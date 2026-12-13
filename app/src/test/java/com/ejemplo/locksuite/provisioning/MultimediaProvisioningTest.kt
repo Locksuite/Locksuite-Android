@@ -287,4 +287,54 @@ class MultimediaProvisioningTest {
         assertFalse(script.contains("dpm set-device-owner"))
         assertFalse(script.contains("pm disable-user"))
     }
+
+    @Test
+    fun adbProtocol_wireConstantsMatchExactLittleEndianAsciiCommands() {
+        fun wireAscii(cmd: Int): String {
+            val bytes = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(cmd).array()
+            return String(bytes, Charsets.US_ASCII)
+        }
+        assertEquals("SYNC", wireAscii(AdbProtocol.A_SYNC))
+        assertEquals("CNXN", wireAscii(AdbProtocol.A_CNXN))
+        assertEquals("OPEN", wireAscii(AdbProtocol.A_OPEN))
+        assertEquals("OKAY", wireAscii(AdbProtocol.A_OKAY))
+        assertEquals("CLSE", wireAscii(AdbProtocol.A_CLSE))
+        assertEquals("WRTE", wireAscii(AdbProtocol.A_WRTE))
+        assertEquals("AUTH", wireAscii(AdbProtocol.A_AUTH))
+        assertEquals("STLS", wireAscii(AdbProtocol.A_STLS))
+        assertEquals(0x534c5453, AdbProtocol.A_STLS)
+    }
+
+    @Test
+    fun buildActivation_fitsWithinAdbMaxDataAndParsesSkippedProtectedAuthenticators() {
+        val script = AccountAuthenticatorGateScript.buildActivation(
+            "com.ejemplo.locksuite",
+            "com.ejemplo.locksuite/com.ejemplo.locksuite.receiver.DeviceAdminReceiver"
+        )
+        val openPayloadSize = "shell:$script\u0000".toByteArray(Charsets.UTF_8).size
+        assertTrue(
+            "El payload A_OPEN ($openPayloadSize B) debe entrar en MAX_DATA (${AdbProtocol.MAX_DATA} B)",
+            openPayloadSize < AdbProtocol.MAX_DATA
+        )
+        assertTrue(script.contains(AccountAuthenticatorGateScript.MARKER_DISABLE_SKIPPED_PREFIX))
+        assertFalse(script.contains("exit 71"))
+
+        val raw = """
+            __LS_DISABLED__:com.google.android.gms
+            __LS_DISABLE_SKIPPED__:com.osp.app.signin
+            Success: Device owner set to package com.ejemplo.locksuite
+            __LS_DPM_EXIT__:0
+            __LS_ENABLED__:com.google.android.gms
+        """.trimIndent()
+        val parsed = AccountAuthenticatorGateScript.parse(raw)
+        assertEquals(0, parsed.dpmExitCode)
+        assertEquals(listOf("com.google.android.gms"), parsed.disabledPackages)
+        assertEquals(listOf("com.osp.app.signin"), parsed.skippedDisablePackages)
+        assertTrue(parsed.restorationClean)
+    }
+
+    @Test
+    fun policyManager_adbTempUnlockWindowMatchesFiveMinutePairingTimeout() {
+        assertEquals(300_000L, com.ejemplo.locksuite.mdm.PolicyManager.ADB_TEMP_UNLOCK_WINDOW_MS)
+    }
 }

@@ -312,9 +312,11 @@ class WirelessAdbTlsTest {
                         val cnxn = plain.readFrame()
                         assertEquals(AdbProtocol.A_CNXN, cnxn.command)
 
-                        plain.writeFrame(AdbProtocol.A_STLS, AdbProtocol.STLS_VERSION, 0)
+                        // Verificar literal de AOSP adb.h (#define A_STLS 0x534C5453 -> "STLS" LE)
+                        val aospStls = 0x534c5453
+                        plain.writeFrame(aospStls, AdbProtocol.STLS_VERSION, 0)
                         val clientStls = plain.readFrame()
-                        assertEquals(AdbProtocol.A_STLS, clientStls.command)
+                        assertEquals(aospStls, clientStls.command)
 
                         val (tlsProto, _) = createMockTlsServer(
                             inputStream = conn.getInputStream(),

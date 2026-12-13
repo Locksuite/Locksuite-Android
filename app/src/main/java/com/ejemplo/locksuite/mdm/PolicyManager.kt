@@ -34,7 +34,7 @@ class PolicyManager(private val context: Context) {
         private const val KEY_ADB_TEMP_UNLOCK_WAS_BLOCKED = "adb_debug_temp_unlock_was_blocked"
         private const val KEY_POPULAR_NON_KOSHER_PENDING_APPLY = "popular_non_kosher_pending_apply"
         internal const val VPN_TEMP_UNLOCK_WINDOW_MS = 60_000L
-        internal const val ADB_TEMP_UNLOCK_WINDOW_MS = 180_000L
+        internal const val ADB_TEMP_UNLOCK_WINDOW_MS = 300_000L
         const val KEY_PROFILE_AUTO_BLOCK_WAZE_DIDI = "profile_auto_block_waze_didi"
         const val KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX = "webview_manual_unblock_"
         const val KEY_PLAY_STORE_A11Y_BLOCKED = "play_store_accessibility_blocked"
@@ -1471,15 +1471,17 @@ class PolicyManager(private val context: Context) {
     }
 
     /**
-     * Levanta temporalmente `DISALLOW_DEBUGGING_FEATURES` durante 3 minutos para permitir que
-     * equipos enrolados por QR otorguen permisos privilegiados (`WRITE_SECURE_SETTINGS`,
-     * `ACTIVATE_VPN`) por ADB inalámbrico sin PC. `reapplyAllRestrictions()` restaura el bloqueo
-     * automáticamente al vencer el plazo o reiniciar.
+     * Levanta temporalmente `DISALLOW_DEBUGGING_FEATURES` durante 5 minutos (alineado con el
+     * timeout de `AdbPairingNotificationService`) para permitir que equipos enrolados por QR
+     * otorguen permisos privilegiados (`WRITE_SECURE_SETTINGS`, `ACTIVATE_VPN`) por ADB
+     * inalámbrico sin PC. `reapplyAllRestrictions()` restaura el bloqueo automáticamente al vencer
+     * el plazo o reiniciar.
      */
     fun beginTemporaryDebuggingUnlock(): Boolean {
         if (!dpm.isDeviceOwnerApp(context.packageName)) return false
         val prefs = PrefsHelper.getMdmPrefs(context)
-        val wasBlocked = isRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES) ||
+        val wasBlocked = prefs.getBoolean(KEY_ADB_TEMP_UNLOCK_WAS_BLOCKED, false) ||
+            isRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES) ||
             try {
                 dpm.getUserRestrictions(adminComponent).getBoolean(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
             } catch (_: Exception) {

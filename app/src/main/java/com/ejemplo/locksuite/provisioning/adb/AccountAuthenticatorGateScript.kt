@@ -6,6 +6,7 @@ object AccountAuthenticatorGateScript {
 
     const val MARKER_RECOVERED_PREFIX = "__LS_RECOVERED__:"
     const val MARKER_DISABLED_PREFIX = "__LS_DISABLED__:"
+    const val MARKER_DISABLE_SKIPPED_PREFIX = "__LS_DISABLE_SKIPPED__:"
     const val MARKER_ENABLED_PREFIX = "__LS_ENABLED__:"
     const val MARKER_RESTORE_FAILED_PREFIX = "__LS_RESTORE_FAILED__:"
     const val MARKER_DISABLE_ABORTED = "__LS_DISABLE_ABORTED__"
@@ -21,7 +22,8 @@ object AccountAuthenticatorGateScript {
         val failedToReenablePackages: List<String>,
         val recoveredFromPreviousRun: List<String>,
         val disableAbortedBeforeDpm: Boolean,
-        val multiUserCount: Int?
+        val multiUserCount: Int?,
+        val skippedDisablePackages: List<String> = emptyList()
     ) {
         val restorationClean: Boolean
             get() = failedToReenablePackages.isEmpty() &&
@@ -79,8 +81,7 @@ object AccountAuthenticatorGateScript {
                     "| sed -n 's/.*packageName=\\([^ ,}]*\\).*/\\1/p' | sort -u); "
             )
             append(
-                "DISABLE_FAIL=0; " +
-                    "for p in \$PKGS; do " +
+                "for p in \$PKGS; do " +
                     "[ -z \"\$p\" ] && continue; " +
                     "[ \"\$p\" = \"\$SELF\" ] && continue; " +
                     "if pm list packages --user 0 -e 2>/dev/null | grep -Fqx \"package:\$p\"; then " +
@@ -89,13 +90,14 @@ object AccountAuthenticatorGateScript {
                     "if pm disable-user --user 0 \"\$p\" >/dev/null 2>&1; then " +
                     "echo \""
             ).append(MARKER_DISABLED_PREFIX).append("\$p\"; " +
-                    "else DISABLE_FAIL=1; break; fi; " +
+                    "else " +
+                    "echo \"").append(MARKER_DISABLE_SKIPPED_PREFIX).append("\$p\"; " +
+                    "grep -Fvx \"\$p\" \"\$SNAPSHOT_TMP\" > \"\$SNAPSHOT_TMP.ok\" 2>/dev/null || true; " +
+                    "mv -f \"\$SNAPSHOT_TMP.ok\" \"\$SNAPSHOT_TMP\" 2>/dev/null || true; " +
+                    "if [ -s \"\$SNAPSHOT_TMP\" ]; then cp \"\$SNAPSHOT_TMP\" \"\$SNAPSHOT\" 2>/dev/null || true; else rm -f \"\$SNAPSHOT\"; fi; " +
+                    "fi; " +
                     "fi; done; " +
-                    "rm -f \"\$SNAPSHOT_TMP\"; ")
-            append(
-                "if [ \"\$DISABLE_FAIL\" -ne 0 ]; then " +
-                    "echo \""
-            ).append(MARKER_DISABLE_ABORTED).append("\"; restore_snapshot active; exit 71; fi; ")
+                    "rm -f \"\$SNAPSHOT_TMP\" \"\$SNAPSHOT_TMP.ok\"; ")
             append(
                 "pm grant \"\$SELF\" android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true; " +
                     "appops set \"\$SELF\" 10008 allow >/dev/null 2>&1 || true; " +
@@ -181,6 +183,7 @@ object AccountAuthenticatorGateScript {
 
     fun parse(rawOutput: String): ParsedOutput {
         val disabled = mutableListOf<String>()
+        val skippedDisable = mutableListOf<String>()
         val enabled = mutableListOf<String>()
         val failed = mutableListOf<String>()
         val recovered = mutableListOf<String>()
@@ -199,6 +202,10 @@ object AccountAuthenticatorGateScript {
                 line.startsWith(MARKER_DISABLED_PREFIX) -> {
                     val pkg = line.removePrefix(MARKER_DISABLED_PREFIX).trim()
                     if (pkg.isNotEmpty()) disabled.add(pkg)
+                }
+                line.startsWith(MARKER_DISABLE_SKIPPED_PREFIX) -> {
+                    val pkg = line.removePrefix(MARKER_DISABLE_SKIPPED_PREFIX).trim()
+                    if (pkg.isNotEmpty()) skippedDisable.add(pkg)
                 }
                 line.startsWith(MARKER_ENABLED_PREFIX) -> {
                     val pkg = line.removePrefix(MARKER_ENABLED_PREFIX).trim()
@@ -231,7 +238,8 @@ object AccountAuthenticatorGateScript {
             failedToReenablePackages = failed.distinct(),
             recoveredFromPreviousRun = recovered.distinct(),
             disableAbortedBeforeDpm = disableAborted,
-            multiUserCount = multiUserCount
+            multiUserCount = multiUserCount,
+            skippedDisablePackages = skippedDisable.distinct()
         )
     }
 }

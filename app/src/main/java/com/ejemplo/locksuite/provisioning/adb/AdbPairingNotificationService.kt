@@ -48,6 +48,9 @@ class AdbPairingNotificationService : Service() {
     private var currentMode: WirelessProvisioningState.Mode =
         WirelessProvisioningState.Mode.ACTIVATE_DEVICE_OWNER
 
+    @Volatile
+    private var isForegroundActive: Boolean = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -59,6 +62,10 @@ class AdbPairingNotificationService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_SUBMIT_CODE -> {
+                ensureForegroundActive(
+                    title = "LockSuite · Emparejando ADB…",
+                    body = "Procesando código de emparejamiento inalámbrico…"
+                )
                 val remoteInputCode = RemoteInput.getResultsFromIntent(intent)
                     ?.getCharSequence(EXTRA_REMOTE_INPUT_CODE)
                     ?.toString()
@@ -74,6 +81,10 @@ class AdbPairingNotificationService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_CONNECT_EXISTING -> {
+                ensureForegroundActive(
+                    title = "LockSuite · Conectando ADB TLS…",
+                    body = "Conectando directamente al canal ADB inalámbrico…"
+                )
                 handleConnectExisting()
                 return START_NOT_STICKY
             }
@@ -143,6 +154,27 @@ class AdbPairingNotificationService : Service() {
                     }
                 }
             },
+            onLost = { lostName ->
+                val current = latestPairingService
+                if (current != null && (lostName.isBlank() || current.serviceName == lostName)) {
+                    latestPairingService = null
+                    val phase = WirelessProvisioningState.current().phase
+                    if (phase == WirelessProvisioningState.Phase.WAITING_PAIRING_CODE) {
+                        updateStateAndNotification(
+                            phase = WirelessProvisioningState.Phase.SEARCHING_PAIRING,
+                            pairingHost = null,
+                            pairingPort = null,
+                            statusMessage = "El diálogo de código anterior se cerró. Abrí «Emparejar dispositivo con código» de nuevo.",
+                            errorMessage = null,
+                            allowReplyInput = true
+                        )
+                    } else {
+                        WirelessProvisioningState.update {
+                            it.copy(pairingHost = null, pairingPort = null)
+                        }
+                    }
+                }
+            },
             onFailure = { reason ->
                 WirelessProvisioningState.update {
                     it.copy(errorMessage = reason)
@@ -157,6 +189,15 @@ class AdbPairingNotificationService : Service() {
                 latestConnectService = service
                 WirelessProvisioningState.update {
                     it.copy(connectHost = service.host, connectPort = service.port)
+                }
+            },
+            onLost = { lostName ->
+                val current = latestConnectService
+                if (current != null && (lostName.isBlank() || current.serviceName == lostName)) {
+                    latestConnectService = null
+                    WirelessProvisioningState.update {
+                        it.copy(connectHost = null, connectPort = null)
+                    }
                 }
             }
         )
@@ -220,9 +261,13 @@ class AdbPairingNotificationService : Service() {
                     return@launch
                 }
                 is AdbPairingClient.PairingResult.TransportError -> {
+                    // El puerto cacheado probablemente cerró o rotó: descartarlo para descubrir el nuevo.
+                    latestPairingService = null
                     updateStateAndNotification(
                         phase = WirelessProvisioningState.Phase.WAITING_PAIRING_CODE,
-                        statusMessage = "⚠️ Error de conexión al emparejar. Reintentá con un código nuevo.",
+                        pairingHost = null,
+                        pairingPort = null,
+                        statusMessage = "⚠️ Error de conexión al emparejar. Reabrí «Emparejar con código» y reintentá.",
                         errorMessage = pairResult.message,
                         allowReplyInput = true
                     )
@@ -357,11 +402,26 @@ class AdbPairingNotificationService : Service() {
                 errorMessage = null,
                 allowReplyInput = false
             )
-            val outcome = MultimediaDeviceOwnerActivator.grantPrivilegedPermissionsOverTls(
+            var outcome = MultimediaDeviceOwnerActivator.grantPrivilegedPermissionsOverTls(
                 context = applicationContext,
                 host = connectSvc.host,
                 connectPort = connectSvc.port
             )
+            if (outcome is MultimediaDeviceOwnerActivator.PrivilegedGrantOutcome.Failed &&
+                outcome.reason.contains("No se pudo conectar")
+            ) {
+                latestConnectService = null
+                delay(700L)
+                val refreshed = awaitConnectService(timeoutMs = 7_000L)
+                if (refreshed != null && refreshed.port != connectSvc.port) {
+                    connectSvc = refreshed
+                    outcome = MultimediaDeviceOwnerActivator.grantPrivilegedPermissionsOverTls(
+                        context = applicationContext,
+                        host = refreshed.host,
+                        connectPort = refreshed.port
+                    )
+                }
+            }
             when (outcome) {
                 is MultimediaDeviceOwnerActivator.PrivilegedGrantOutcome.Granted -> {
                     succeedAndFinish(
@@ -455,6 +515,7 @@ class AdbPairingNotificationService : Service() {
     }
 
     private fun stopSelfCleanly() {
+        isForegroundActive = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -465,6 +526,25 @@ class AdbPairingNotificationService : Service() {
         } catch (_: Exception) {
         }
         stopSelf()
+    }
+
+    private fun ensureForegroundActive(title: String, body: String) {
+        if (isForegroundActive) return
+        val notif = buildProgressNotification(title, body, allowReplyInput = false)
+        promoteToForeground(notif)
+    }
+
+    private fun promoteToForeground(notif: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notif,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notif)
+        }
+        isForegroundActive = true
     }
 
     private fun scheduleInactivityTimeout() {
@@ -526,16 +606,8 @@ class AdbPairingNotificationService : Service() {
             else -> "LockSuite · Aprovisionamiento ADB"
         }
         val notif = buildProgressNotification(title, statusMessage, allowReplyInput)
-        if (promoteForeground) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notif)
-            }
+        if (promoteForeground || !isForegroundActive) {
+            promoteToForeground(notif)
         } else {
             getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notif)
         }
@@ -665,6 +737,7 @@ class AdbPairingNotificationService : Service() {
     }
 
     override fun onDestroy() {
+        isForegroundActive = false
         closeDiscoveries()
         inactivityTimeoutJob?.cancel()
         if (currentMode == WirelessProvisioningState.Mode.GRANT_PRIVILEGED_PERMISSIONS) {

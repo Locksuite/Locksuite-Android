@@ -359,8 +359,14 @@ object MultimediaDeviceOwnerActivator {
                 "Hay múltiples usuarios o perfiles en el equipo (${parsed.multiUserCount}). Elimine los usuarios secundarios o invitados desde Ajustes → Sistema → Usuarios e intente de nuevo."
             parsed.disableAbortedBeforeDpm ->
                 "El sistema impidió pausar temporalmente uno de los servicios de cuentas antes de activar Device Owner."
-            parsed.dpmOutput.contains("Not allowed to set the device owner", ignoreCase = true) ->
-                "Android rechazó el cambio porque aún detecta cuentas o usuarios activos."
+            parsed.dpmOutput.contains("Not allowed to set the device owner", ignoreCase = true) -> {
+                val skippedHint = if (parsed.skippedDisablePackages.isNotEmpty()) {
+                    " Paquetes OEM que no pudieron pausarse: ${parsed.skippedDisablePackages.joinToString(", ")}."
+                } else {
+                    ""
+                }
+                "Android rechazó el cambio porque aún detecta cuentas o usuarios activos.$skippedHint"
+            }
             else ->
                 "El comando dpm set-device-owner no otorgó permisos de Device Owner."
         }

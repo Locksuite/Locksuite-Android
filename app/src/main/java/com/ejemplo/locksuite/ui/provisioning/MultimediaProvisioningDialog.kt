@@ -67,6 +67,7 @@ fun MultimediaProvisioningDialog(
     val wirelessState by WirelessProvisioningState.snapshot.collectAsState()
     var manualCodeInput by remember { mutableStateOf("") }
     var manualPortInput by remember { mutableStateOf("") }
+    var lastAutoFilledPort by remember { mutableStateOf<String?>(null) }
 
     fun launchWirelessPairingFlow() {
         AdbPairingNotificationService.start(
@@ -163,9 +164,13 @@ fun MultimediaProvisioningDialog(
     }
 
     LaunchedEffect(wirelessState.pairingPort) {
-        val detectedPort = wirelessState.pairingPort
-        if (detectedPort != null && manualPortInput.isBlank()) {
-            manualPortInput = detectedPort.toString()
+        val detectedPort = wirelessState.pairingPort?.toString()
+        if (detectedPort != null && (manualPortInput.isBlank() || manualPortInput == lastAutoFilledPort)) {
+            manualPortInput = detectedPort
+            lastAutoFilledPort = detectedPort
+        } else if (detectedPort == null && manualPortInput == lastAutoFilledPort) {
+            manualPortInput = ""
+            lastAutoFilledPort = null
         }
     }
 
@@ -361,7 +366,8 @@ fun MultimediaProvisioningDialog(
                                 fontSize = 13.sp
                             )
                             Text(
-                                text = "1. Tocá el botón de abajo para iniciar la notificación interactiva y abrir Opciones de Desarrollador.\n" +
+                                text = "Requisito: Wi-Fi conectado y Opciones de desarrollador activadas (Ajustes → Acerca del teléfono → 7 toques en Número de compilación).\n" +
+                                    "1. Tocá el botón de abajo para iniciar la notificación interactiva y abrir Opciones de Desarrollador.\n" +
                                     "2. Activá «Depuración inalámbrica» y entrá en «Emparejar dispositivo con código de vinculación».\n" +
                                     "3. Sin salir de Ajustes, bajá la barra de notificaciones, tocá «Ingresar código», escribí los 6 dígitos y enviá.",
                                 color = Color.White.copy(alpha = 0.82f),
