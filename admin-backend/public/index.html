@@ -39,6 +39,9 @@
 
       <p id="login-error" class="error-text"></p>
       <p class="hint">Las cuentas de administrador se crean desde Firebase Console → Authentication.</p>
+      <p class="hint" style="margin-top: 10px;">
+        <a href="instalar-sin-pc.html" target="_blank" rel="noopener" style="color: var(--accent-orange, #F5C438); font-weight: 600; text-decoration: none;">📖 Manual: Instalar LockSuite sin PC (Android 11+) ↗</a>
+      </p>
     </div>
   </div>
 
@@ -1035,14 +1038,41 @@
         <button id="install-guide-close-x" style="background: none; border: none; font-size: 20px; color: var(--text-gray); cursor: pointer; padding: 4px 8px;">✕</button>
       </div>
 
-      <div style="display: flex; gap: 8px; margin-bottom: 14px;">
-        <button id="guide-tab-general" class="main-nav-btn active" type="button" style="flex: 1; padding: 8px 12px; font-size: 13px; font-weight: bold;">📱 Celulares / General</button>
-        <button id="guide-tab-multimedia" class="main-nav-btn" type="button" style="flex: 1; padding: 8px 12px; font-size: 13px; font-weight: bold;">🚗 Multimedia de Autos (Sin PC)</button>
+      <div style="display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap;">
+        <button id="guide-tab-sinpc" class="main-nav-btn active" type="button" style="flex: 1; padding: 8px 10px; font-size: 13px; font-weight: bold;">📡 Celular Sin PC</button>
+        <button id="guide-tab-general" class="main-nav-btn" type="button" style="flex: 1; padding: 8px 10px; font-size: 13px; font-weight: bold;">📱 QR / Cable PC</button>
+        <button id="guide-tab-multimedia" class="main-nav-btn" type="button" style="flex: 1; padding: 8px 10px; font-size: 13px; font-weight: bold;">🚗 Autos (Multimedia)</button>
       </div>
 
       <div id="guide-content-scroll" style="flex: 1; overflow-y: auto; padding-right: 6px; font-size: 13px; line-height: 1.5; color: var(--md-sys-color-on-surface, #e2e8f0);">
+        <!-- Sección Celular Sin PC (Android 11+ Depuración inalámbrica) -->
+        <div id="guide-sec-sinpc">
+          <div style="background: rgba(46, 204, 113, 0.1); border: 1px solid rgba(46, 204, 113, 0.3); border-radius: 12px; padding: 14px; margin-bottom: 12px;">
+            <h3 style="margin-top: 0; margin-bottom: 6px; color: #2ECC71; font-size: 15px;">📡 Instalar en cualquier Android 11+ sin PC ni cables</h3>
+            <p style="margin: 0; font-size: 12.5px;">Usa la <strong>Depuración inalámbrica</strong> del propio teléfono. No necesita computadora, cable USB ni borrar cuentas de Google/WhatsApp. <strong>Requisitos:</strong> Android 11+, estar en Wi-Fi y sin usuarios secundarios ni Dual Messenger.</p>
+          </div>
+
+          <div style="background: var(--md-sys-color-surface-container, rgba(255,255,255,0.04)); border-radius: 12px; padding: 14px; margin-bottom: 12px; border: 1px solid var(--md-sys-color-outline-variant, rgba(255,255,255,0.08));">
+            <h4 style="margin-top: 0; margin-bottom: 8px; color: var(--accent-orange, #F5C438); font-size: 14px;">Paso a paso (5 pasos):</h4>
+            <ol style="margin: 0; padding-left: 20px;">
+              <li style="margin-bottom: 7px;"><strong>Instalar el APK:</strong> Descargá e instalá <a href="https://ota.locksuite.download/locksuite-latest.apk" download style="color: var(--accent-orange, #F5C438); font-weight: bold;">locksuite-latest.apk</a> en el celular.</li>
+              <li style="margin-bottom: 7px;"><strong>Activar Opciones de desarrollador:</strong> <em>Ajustes → Acerca del teléfono → Información de software</em> y tocá <strong>7 veces</strong> en <em>Número de compilación</em>.</li>
+              <li style="margin-bottom: 7px;"><strong>Iniciar desde LockSuite:</strong> Abrí LockSuite → tocá <strong style="color: var(--accent-orange, #F5C438);">«🚗 Instalación fácil (Multimedia / Sin PC)»</strong> → <strong>«📡 Iniciar emparejamiento inalámbrico»</strong> (aceptá el permiso de notificaciones).</li>
+              <li style="margin-bottom: 7px;"><strong>Enviar código de 6 dígitos SIN salir de Ajustes:</strong> En <em>Opciones de desarrollador</em> activá <strong>Depuración inalámbrica</strong> → entrá en <strong>Emparejar dispositivo con código de vinculación</strong> → bajá la barra de notificaciones, tocá <strong>«Ingresar código»</strong>, escribí los 6 dígitos y enviá.</li>
+              <li><strong>Listo:</strong> LockSuite empareja, activa <strong>Device Owner</strong>, concede permisos avanzados, restaura cuentas y apaga la Depuración inalámbrica automáticamente.</li>
+            </ol>
+            <p style="margin: 10px 0 0 0; font-size: 12px; color: var(--text-gray);">
+              <strong>¿Ya instalaste por QR?</strong> En <em>LockSuite → Servicios</em> tocá <strong>«Permisos MDM (QR / Sin PC) → Conceder»</strong> para otorgar <code>WRITE_SECURE_SETTINGS</code> y <code>ACTIVATE_VPN</code> sin PC.
+            </p>
+          </div>
+
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <a href="instalar-sin-pc.html" target="_blank" rel="noopener" class="header-btn" style="flex: 1; text-align: center; text-decoration: none; justify-content: center; background: var(--accent-orange, #F5C438); color: #0E141B; font-weight: bold; padding: 10px 12px; border-radius: 8px;">📖 Abrir manual completo (link público para compartir) ↗</a>
+          </div>
+        </div>
+
         <!-- Sección General -->
-        <div id="guide-sec-general">
+        <div id="guide-sec-general" class="hidden">
           <div style="background: var(--md-sys-color-surface-container, rgba(255,255,255,0.04)); border-radius: 12px; padding: 14px; margin-bottom: 12px; border: 1px solid var(--md-sys-color-outline-variant, rgba(255,255,255,0.08));">
             <h3 style="margin-top: 0; margin-bottom: 8px; color: var(--accent-orange, #F5C438); font-size: 15px;">Método 1 (Recomendado): Alta por Código QR</h3>
             <p style="margin: 0 0 8px 0; color: var(--text-gray);">Para teléfonos nuevos o recién restablecidos de fábrica (sin cuenta de Google configurada aún):</p>
@@ -1116,6 +1146,6 @@
        esos pedidos avisan que no se pueden aprobar desde acá. -->
   <script src="tienda_logic.js?v=4"></script>
   <script src="usage_limits.js?v=1"></script>
-  <script src="app.js?v=62"></script>
+  <script src="app.js?v=63"></script>
 </body>
 </html>

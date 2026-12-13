@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LockSuite MDM — Manual de instalación sin PC (Android 11+)</title>
+  <link rel="icon" type="image/svg+xml" href="installer/images/locksuite-logo.svg" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('ls_theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #0e141b;
+      --surface: #161f29;
+      --surface-2: #1d2835;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #eef2f6;
+      --muted: #9aa8b8;
+      --accent: #f5c438;
+      --accent-ink: #0e141b;
+      --ok: #2ecc71;
+      --ok-bg: rgba(46, 204, 113, 0.12);
+      --ok-border: rgba(46, 204, 113, 0.35);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --warn-border: rgba(245, 158, 11, 0.35);
+      --info: #38bdf8;
+      --info-bg: rgba(56, 189, 248, 0.11);
+      --info-border: rgba(56, 189, 248, 0.32);
+    }
+
+    [data-theme="light"] {
+      --bg: #f3f6fa;
+      --surface: #ffffff;
+      --surface-2: #eef3f8;
+      --border: rgba(15, 23, 42, 0.11);
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #d99b00;
+      --accent-ink: #ffffff;
+      --ok: #15803d;
+      --ok-bg: rgba(21, 128, 61, 0.09);
+      --ok-border: rgba(21, 128, 61, 0.28);
+      --warn: #b45309;
+      --warn-bg: rgba(180, 83, 9, 0.09);
+      --warn-border: rgba(180, 83, 9, 0.28);
+      --info: #0369a1;
+      --info-bg: rgba(3, 105, 161, 0.08);
+      --info-border: rgba(3, 105, 161, 0.26);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 17px;
+    }
+    .brand img { width: 28px; height: 28px; }
+    .brand .accent { color: var(--accent); }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-lg {
+      padding: 13px 20px;
+      font-size: 15px;
+      border-radius: 12px;
+    }
+
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 24px 16px 56px;
+    }
+
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+      margin-bottom: 18px;
+    }
+    .hero-badge {
+      display: inline-block;
+      background: var(--ok-bg);
+      color: var(--ok);
+      border: 1px solid var(--ok-border);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: clamp(22px, 4vw, 30px);
+      line-height: 1.25;
+    }
+    .hero p {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 15px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .hero-meta {
+      margin-top: 12px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .callout {
+      border-radius: 14px;
+      padding: 15px 16px;
+      margin-bottom: 18px;
+      border: 1px solid var(--border);
+      font-size: 13.5px;
+    }
+    .callout h3 {
+      margin: 0 0 8px;
+      font-size: 15px;
+    }
+    .callout ul {
+      margin: 0;
+      padding-left: 20px;
+    }
+    .callout li { margin-bottom: 5px; }
+    .callout-info { background: var(--info-bg); border-color: var(--info-border); }
+    .callout-info h3 { color: var(--info); }
+    .callout-ok { background: var(--ok-bg); border-color: var(--ok-border); }
+    .callout-ok h3 { color: var(--ok); }
+    .callout-warn { background: var(--warn-bg); border-color: var(--warn-border); }
+    .callout-warn h3 { color: var(--warn); }
+
+    .section-title {
+      font-size: 19px;
+      margin: 28px 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 14px;
+      display: grid;
+      grid-template-columns: 42px 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    .step-num {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 800;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .step-body h3 {
+      margin: 2px 0 8px;
+      font-size: 16.5px;
+    }
+    .step-body p {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: var(--text);
+    }
+    .step-body ul, .step-body ol {
+      margin: 6px 0 0;
+      padding-left: 20px;
+      font-size: 13.8px;
+    }
+    .step-body li { margin-bottom: 6px; }
+    .step-tip {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .pill {
+      display: inline-block;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 1px 7px;
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .pill-accent {
+      color: var(--accent);
+      border-color: rgba(245, 196, 56, 0.35);
+    }
+
+    details.faq {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+    }
+    details.faq summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 14.5px;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    details.faq summary::-webkit-details-marker { display: none; }
+    details.faq summary::after {
+      content: "▾";
+      color: var(--accent);
+      font-size: 16px;
+      transition: transform 0.15s ease;
+    }
+    details.faq[open] summary::after { transform: rotate(180deg); }
+    details.faq .faq-body {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    details.faq .faq-body p { margin: 0 0 8px; }
+    details.faq .faq-body p:last-child { margin-bottom: 0; }
+
+    footer {
+      margin-top: 36px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    footer a { color: var(--accent); text-decoration: none; font-weight: 600; }
+
+    @media (max-width: 520px) {
+      .step-card {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+      .step-num { width: 34px; height: 34px; font-size: 15px; }
+      .hero { padding: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html">
+      <img src="installer/images/locksuite-logo.svg" alt="LockSuite" />
+      <span>LockSuite <span class="accent">MDM</span></span>
+    </a>
+    <div class="top-actions">
+      <button id="theme-btn" class="btn btn-secondary" type="button" title="Cambiar tema">☀️ Tema</button>
+      <a class="btn btn-secondary" href="installer/index.html">🔌 Instalador con PC</a>
+      <a class="btn btn-secondary" href="index.html">🔐 Panel Admin</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <span class="hero-badge">📡 Android 11 o superior · Sin cable · Sin PC</span>
+      <h1>Cómo instalar LockSuite MDM sin computadora</h1>
+      <p>
+        Activá LockSuite como administrador total (<strong>Device Owner</strong>) directamente desde el propio celular usando la <strong>Depuración inalámbrica</strong> de Android. No necesitás cable USB, ni PC, ni borrar tus cuentas de Google o WhatsApp.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary btn-lg" href="https://ota.locksuite.download/locksuite-latest.apk" download>
+          ⬇️ Descargar LockSuite APK
+        </a>
+        <a class="btn btn-secondary" href="locksuite-latest.apk" download>
+          Enlace de respaldo (APK)
+        </a>
+      </div>
+      <div class="hero-meta" id="version-meta">
+        Descargá e instalá el APK directamente en el celular que querés configurar.
+      </div>
+    </section>
+
+    <section class="callout callout-info">
+      <h3>✅ Antes de empezar (3 requisitos)</h3>
+      <ul>
+        <li><strong>Android 11 o superior</strong> (API 30+; en Android 10 o anterior usá el <a href="installer/index.html" style="color: var(--accent); font-weight: 600;">Instalador Web con PC</a> o Alta por QR).</li>
+        <li><strong>Estar conectado a una red Wi-Fi</strong> durante el proceso (Android solo permite encender Depuración inalámbrica con Wi-Fi activo).</li>
+        <li><strong>Un solo usuario en el teléfono:</strong> no debe haber usuarios secundarios, modo Invitado, Perfil de trabajo ni <em>Dual Messenger / Apps duales</em> activos.</li>
+      </ul>
+    </section>
+
+    <h2 class="section-title">🧭 Paso a paso en el celular</h2>
+
+    <article class="step-card">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <h3>Descargar e instalar LockSuite</h3>
+        <p>Tocá el botón <strong>«⬇️ Descargar LockSuite APK»</strong> de arriba desde el navegador del teléfono y abrí el archivo descargado.</p>
+        <p>Si Android te pregunta, habilitá <span class="pill">Permitir desde esta fuente</span> y confirmá la instalación.</p>
+      </div>
+    </article>
+
+    <article class="step-card">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <h3>Activar «Opciones de desarrollador»</h3>
+        <p>Si ya tenés Opciones de desarrollador activadas, pasá directo al Paso 3. Si no:</p>
+        <ol>
+          <li>Abrí <span class="pill">Ajustes</span> → <span class="pill">Acerca del teléfono</span> (en Samsung: luego entrá en <span class="pill">Información de software</span>).</li>
+          <li>Tocá <strong>7 veces seguidas</strong> sobre <span class="pill">Número de compilación</span> (en Xiaomi: <span class="pill">Versión de MIUI / HyperOS</span>).</li>
+          <li>Ingresá el PIN/patrón del celular si lo solicita hasta ver el mensaje <em>«¡Ya eres desarrollador!»</em>.</li>
+        </ol>
+      </div>
+    </article>
+
+    <article class="step-card">
+      <div class="step-num">3</div>
+      <div class="step-body">
+        <h3>Iniciar el emparejamiento desde LockSuite</h3>
+        <ol>
+          <li>Abrí la app <strong>LockSuite MDM</strong>.</li>
+          <li>En la pantalla inicial tocá el botón <span class="pill pill-accent">🚗 Instalación fácil (Multimedia / Sin PC)</span>.</li>
+          <li>En la tarjeta <em>«📡 Android 11+: Depuración inalámbrica (Sin PC)»</em> tocá <span class="pill pill-accent">📡 Iniciar emparejamiento inalámbrico</span>.</li>
+          <li>Si Android pide permiso de <strong>Notificaciones</strong>, tocá <strong>Permitir</strong>. LockSuite dejará una notificación fija y te abrirá <em>Opciones de desarrollador</em> automáticamente.</li>
+        </ol>
+      </div>
+    </article>
+
+    <article class="step-card">
+      <div class="step-num">4</div>
+      <div class="step-body">
+        <h3>Encender Depuración inalámbrica y enviar el código de 6 dígitos</h3>
+        <ol>
+          <li>Dentro de <em>Opciones de desarrollador</em>, buscá y activá <span class="pill">Depuración inalámbrica</span> (si pide confirmación para tu red Wi-Fi, tocá <strong>Permitir</strong>).</li>
+          <li>Tocá sobre el texto <strong>«Depuración inalámbrica»</strong> para entrar a su pantalla interna.</li>
+          <li>Tocá <span class="pill">Emparejar dispositivo con código de vinculación</span>. Verás un <strong>código de 6 dígitos</strong> en pantalla.</li>
+          <li><strong>SIN salir de esa pantalla:</strong> deslizá hacia abajo la barra de notificaciones, tocá <span class="pill pill-accent">Ingresar código</span> en la notificación de LockSuite, escribí los <strong>6 dígitos</strong> y tocá enviar.</li>
+        </ol>
+        <div class="step-tip">
+          <strong>⚠️ Muy importante:</strong> no cambies de app para volver a LockSuite antes de enviar el código. Android cierra el diálogo y cambia el puerto en cuanto salís de Ajustes. Por eso se responde desde la notificación.
+        </div>
+      </div>
+    </article>
+
+    <article class="step-card">
+      <div class="step-num">5</div>
+      <div class="step-body">
+        <h3>Esperar la activación automática y crear tu PIN</h3>
+        <p>En pocos segundos LockSuite hará todo automáticamente:</p>
+        <ul>
+          <li>Empareja de forma cifrada (TLS 1.3 + SPAKE2) con el propio teléfono.</li>
+          <li>Pausa por 1 segundo los autenticadores de cuentas (<strong>sin borrar tus cuentas ni datos</strong>), activa <strong>Device Owner</strong> y reactiva las cuentas al instante.</li>
+          <li>Concede los permisos avanzados (<code>WRITE_SECURE_SETTINGS</code>, VPN, Accesibilidad, batería) y <strong>apaga la Depuración inalámbrica</strong> por seguridad.</li>
+        </ul>
+        <p style="margin-top: 8px;">Cuando aparezca la notificación <strong>«¡LockSuite activado sin PC!»</strong>, tocala para volver a LockSuite y crear tu <strong>PIN de Administrador</strong>.</p>
+      </div>
+    </article>
+
+    <section class="callout callout-ok">
+      <h3>🧩 ¿El celular ya se instaló por Código QR y le faltan permisos MDM?</h3>
+      <p style="margin: 0;">
+        Si enrolaste un teléfono de fábrica por QR (que ya es Device Owner, pero Android no permite auto-conceder <code>WRITE_SECURE_SETTINGS</code> sin ADB), entrá a <strong>LockSuite → Servicios</strong> y tocá <strong>«Permisos MDM (QR / Sin PC) → Conceder»</strong>. LockSuite abrirá temporalmente Opciones de desarrollador por 5 minutos, completás el mismo Paso 4 del código de 6 dígitos, y al terminar vuelve a bloquear las opciones de desarrollador automáticamente.
+      </p>
+    </section>
+
+    <h2 class="section-title">🛠️ Solución de problemas frecuentes</h2>
+
+    <details class="faq">
+      <summary>No me aparece el botón «Ingresar código» en la notificación</summary>
+      <div class="faq-body">
+        <p>1. Verificá que hayas aceptado el permiso de notificaciones de LockSuite y desplegá la notificación con dos dedos o con la flechita hacia abajo.</p>
+        <p>2. <strong>Alternativa en pantalla dividida:</strong> abrí <em>Ajustes (Depuración inalámbrica)</em> en la mitad superior de la pantalla y <em>LockSuite</em> en la mitad inferior. En la tarjeta inalámbrica verás los campos manuales <strong>Código 6 díg.</strong> y <strong>Puerto</strong> (el puerto aparece debajo del código, después de los dos puntos, por ej. <code>192.168.1.10:<strong>38421</strong></code>) y el botón <strong>«Emparejar y activar»</strong>.</p>
+      </div>
+    </details>
+
+    <details class="faq">
+      <summary>Tengo un Xiaomi (MIUI / HyperOS) y falla al activar Device Owner</summary>
+      <div class="faq-body">
+        <p>En equipos Xiaomi/Redmi/POCO, además de <em>Depuración inalámbrica</em>, el sistema exige activar <span class="pill">Depuración USB (ajustes de seguridad)</span> dentro de Opciones de desarrollador para permitir comandos <code>dpm</code> y <code>pm grant</code> por ADB.</p>
+        <p>Ese interruptor requiere tener una tarjeta SIM colocada e iniciar sesión temporalmente en una Cuenta Mi (luego de activar LockSuite podés cerrar esa cuenta).</p>
+      </div>
+    </details>
+
+    <details class="faq">
+      <summary>Dice que «hay múltiples usuarios o perfiles» o que «aún detecta cuentas»</summary>
+      <div class="faq-body">
+        <p>Android impide activar Device Owner si existe cualquier usuario secundario (Invitado, Perfil de trabajo, Carpeta segura / <strong>Dual Messenger</strong> en Samsung o <strong>Apps duales</strong> en Xiaomi).</p>
+        <p>Eliminá esos perfiles o apps clonadas desde <em>Ajustes → Sistema → Varios usuarios</em> (o <em>Funciones avanzadas → Dual Messenger</em> en Samsung) y reintentá.</p>
+      </div>
+    </details>
+
+    <details class="faq">
+      <summary>El código dio error o el puerto se cerró</summary>
+      <div class="faq-body">
+        <p>Cada vez que cerrás y volvés a tocar <em>«Emparejar dispositivo con código de vinculación»</em>, Android genera un código y un puerto nuevos. Mantené abierta esa ventana y enviá el código nuevo desde la notificación (LockSuite detecta el nuevo puerto automáticamente).</p>
+      </div>
+    </details>
+
+    <details class="faq">
+      <summary>¿Y si es una pantalla multimedia de auto (TS10, TS18, Topway, Android 10)?</summary>
+      <div class="faq-body">
+        <p>Dentro del mismo diálogo <strong>«🚗 Instalación fácil (Multimedia / Sin PC)»</strong> tenés el modo clásico para pantallas de autos: si la pantalla tiene Root (<code>su</code>), tocá <strong>«⚡ Activar Device Owner Ahora»</strong>; si no tiene Root, usá <strong>«🔧 Preparar puerto 5555 y abrir Opciones de Desarrollador»</strong> y apagá/prendé <em>Depuración por USB</em>.</p>
+      </div>
+    </details>
+
+    <footer>
+      <span>LockSuite MDM · Guía pública de instalación sin PC</span>
+      <div style="display: flex; gap: 14px; flex-wrap: wrap;">
+        <a href="index.html">Panel Admin</a>
+        <a href="installer/index.html">Instalador Web (USB)</a>
+        <a href="https://ota.locksuite.download/locksuite-latest.apk" download>Descargar APK</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('theme-btn');
+      function syncThemeBtn() {
+        var isLight = document.documentElement.getAttribute('data-theme') === 'light';
+        if (btn) btn.textContent = isLight ? '🌙 Oscuro' : '☀️ Claro';
+      }
+      syncThemeBtn();
+      if (btn) {
+        btn.addEventListener('click', function () {
+          var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-theme', next);
+          try { localStorage.setItem('ls_theme', next); } catch (e) {}
+          syncThemeBtn();
+        });
+      }
+
+      fetch('version.json', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (v) {
+          var meta = document.getElementById('version-meta');
+          if (v && v.versionName && meta) {
+            meta.textContent = 'Última versión disponible: LockSuite v' + v.versionName + ' (código ' + v.versionCode + '). Descargala e instalala en el celular a configurar.';
+          }
+        })
+        .catch(function () {});
+    })();
+  </script>
+</body>
+</html>

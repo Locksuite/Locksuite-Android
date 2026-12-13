@@ -2322,15 +2322,17 @@ function initInstallGuideModal() {
     const mobileOpenBtn = document.getElementById("mobile-help-btn");
     const closeBtn = document.getElementById("install-guide-close-btn");
     const closeX = document.getElementById("install-guide-close-x");
+    const tabSinPc = document.getElementById("guide-tab-sinpc");
     const tabGeneral = document.getElementById("guide-tab-general");
     const tabMultimedia = document.getElementById("guide-tab-multimedia");
+    const secSinPc = document.getElementById("guide-sec-sinpc");
     const secGeneral = document.getElementById("guide-sec-general");
     const secMultimedia = document.getElementById("guide-sec-multimedia");
 
     function openModal(defaultTab) {
         if (!modal) return;
         modal.classList.remove("hidden");
-        switchTab(defaultTab || "general");
+        switchTab(defaultTab || "sinpc");
     }
 
     function closeModal() {
@@ -2339,24 +2341,24 @@ function initInstallGuideModal() {
     }
 
     function switchTab(tab) {
-        if (tab === "multimedia") {
-            if (tabMultimedia) tabMultimedia.classList.add("active");
-            if (tabGeneral) tabGeneral.classList.remove("active");
-            if (secMultimedia) secMultimedia.classList.remove("hidden");
-            if (secGeneral) secGeneral.classList.add("hidden");
-        } else {
-            if (tabGeneral) tabGeneral.classList.add("active");
-            if (tabMultimedia) tabMultimedia.classList.remove("active");
-            if (secGeneral) secGeneral.classList.remove("hidden");
-            if (secMultimedia) secMultimedia.classList.add("hidden");
-        }
+        const tabs = [
+            ["sinpc", tabSinPc, secSinPc],
+            ["general", tabGeneral, secGeneral],
+            ["multimedia", tabMultimedia, secMultimedia]
+        ];
+        tabs.forEach(([key, btn, sec]) => {
+            const active = key === tab;
+            if (btn) btn.classList.toggle("active", active);
+            if (sec) sec.classList.toggle("hidden", !active);
+        });
     }
 
-    if (openBtn) openBtn.addEventListener("click", () => openModal("general"));
-    if (mobileOpenBtn) mobileOpenBtn.addEventListener("click", () => openModal("general"));
+    if (openBtn) openBtn.addEventListener("click", () => openModal("sinpc"));
+    if (mobileOpenBtn) mobileOpenBtn.addEventListener("click", () => openModal("sinpc"));
     if (closeBtn) closeBtn.addEventListener("click", closeModal);
     if (closeX) closeX.addEventListener("click", closeModal);
 
+    if (tabSinPc) tabSinPc.addEventListener("click", () => switchTab("sinpc"));
     if (tabGeneral) tabGeneral.addEventListener("click", () => switchTab("general"));
     if (tabMultimedia) tabMultimedia.addEventListener("click", () => switchTab("multimedia"));
 
