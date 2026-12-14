@@ -58,6 +58,12 @@ class BootReceiver : BroadcastReceiver() {
                 return
             }
 
+            try {
+                com.ejemplo.locksuite.provisioning.RomAutoEnroll.applyIfNeeded(context, "BootReceiver $action")
+            } catch (e: Exception) {
+                android.util.Log.w("BootReceiver", "RomAutoEnroll.applyIfNeeded: ${e.message}")
+            }
+
             // 0. ARRANQUE PROTEGIDO — lo PRIMERO de todo al encender el equipo. En una
             // actualización en caliente (ACTION_MY_PACKAGE_REPLACED) el sistema ya está
             // arriba y Always-On VPN + ensureVpnRunning() levantan el túnel en milisegundos;
@@ -146,6 +152,9 @@ class BootReceiver : BroadcastReceiver() {
          */
         fun shouldVpnBeRunning(context: Context): Boolean {
             return try {
+                if (com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+                    return false
+                }
                 val prefs = try {
                     PrefsHelper.getMdmPrefs(context)
                 } catch (e: Exception) {

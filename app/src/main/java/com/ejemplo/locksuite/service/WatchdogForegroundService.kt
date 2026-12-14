@@ -228,14 +228,17 @@ class WatchdogForegroundService : Service() {
                         isScreenInteractive = true
                         postBg {
                             com.ejemplo.locksuite.util.Safe.guard("Watchdog.screenOn") {
-                                com.ejemplo.locksuite.util.CommandMailbox.resumeLiveChannelIfNeeded(applicationContext)
-                                val nowEl = android.os.SystemClock.elapsedRealtime()
-                                if (nowEl - lastSyncTime > 180_000L) {
-                                    lastSyncTime = nowEl
-                                    try {
-                                        com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(applicationContext)
-                                    } catch (e: Exception) {
-                                        e.printStackTrace()
+                                val offlineRom = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+                                if (!offlineRom) {
+                                    com.ejemplo.locksuite.util.CommandMailbox.resumeLiveChannelIfNeeded(applicationContext)
+                                    val nowEl = android.os.SystemClock.elapsedRealtime()
+                                    if (nowEl - lastSyncTime > 180_000L) {
+                                        lastSyncTime = nowEl
+                                        try {
+                                            com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(applicationContext)
+                                        } catch (e: Exception) {
+                                            e.printStackTrace()
+                                        }
                                     }
                                 }
                                 bgHandler?.let { h ->
@@ -439,26 +442,28 @@ class WatchdogForegroundService : Service() {
 
             // Latido para el estado "En línea" del panel (cada 3 min con pantalla encendida; con pantalla
             // apagada lo mantiene WatchdogWorker en ventanas Doze y al encender pantalla recupera al instante).
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (isScreenInteractive && now - lastSyncTime > 180_000L) {
-                lastSyncTime = now
+            if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (isScreenInteractive && now - lastSyncTime > 180_000L) {
+                    lastSyncTime = now
+                    try {
+                        com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(applicationContext)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    }
+                }
+
+                // 26/10/2026 (B.95) — Buzón de comandos EN VIVO para los equipos sin FCM.
+                // Sin FCM, el buzón es la única vía de un comando del panel, y hasta hoy se
+                // revisaba cada 15 min (Worker): "le mando y no pasa nada". Esto pone o saca
+                // un listener sobre devices/<id>/pendingCommands según el equipo tenga FCM o
+                // no. En el caso normal (con FCM) son dos lecturas de preferencias. Ver
+                // util/CommandMailbox.kt.
                 try {
-                    com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(applicationContext)
+                    com.ejemplo.locksuite.util.CommandMailbox.ensureLiveChannel(applicationContext)
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
-            }
-
-            // 26/10/2026 (B.95) — Buzón de comandos EN VIVO para los equipos sin FCM.
-            // Sin FCM, el buzón es la única vía de un comando del panel, y hasta hoy se
-            // revisaba cada 15 min (Worker): "le mando y no pasa nada". Esto pone o saca
-            // un listener sobre devices/<id>/pendingCommands según el equipo tenga FCM o
-            // no. En el caso normal (con FCM) son dos lecturas de preferencias. Ver
-            // util/CommandMailbox.kt.
-            try {
-                com.ejemplo.locksuite.util.CommandMailbox.ensureLiveChannel(applicationContext)
-            } catch (e: Exception) {
-                e.printStackTrace()
             }
 
             if (!workManagerScheduled) {
@@ -627,16 +632,18 @@ class WatchdogForegroundService : Service() {
         }
 
         // Marcar en línea y sincronizar estado en segundo plano (sin bloquear onCreate)
-        handler.post {
-            try {
-                com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(applicationContext)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-            try {
-                com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(applicationContext)
-            } catch (e: Exception) {
-                e.printStackTrace()
+        if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+            handler.post {
+                try {
+                    com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(applicationContext)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                try {
+                    com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(applicationContext)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
             }
         }
     }

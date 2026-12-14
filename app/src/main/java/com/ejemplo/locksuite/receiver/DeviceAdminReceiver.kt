@@ -22,8 +22,15 @@ class DeviceAdminReceiver : DeviceAdminReceiver() {
         Thread({
             try {
                 if (com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(appCtx)) {
-                    com.ejemplo.locksuite.mdm.PolicyManager(appCtx).ensureInitialAutoProvisioning(activateVpnBlock = true)
-                    com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(appCtx)
+                    if (com.ejemplo.locksuite.provisioning.RomAutoEnroll.isRomBuild()) {
+                        com.ejemplo.locksuite.provisioning.RomAutoEnroll.applyIfNeeded(
+                            appCtx,
+                            "DeviceAdminReceiver.onEnabled"
+                        )
+                    } else {
+                        com.ejemplo.locksuite.mdm.PolicyManager(appCtx).ensureInitialAutoProvisioning(activateVpnBlock = true)
+                        com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(appCtx)
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("DeviceAdminReceiver", "onEnabled auto-provision: ${e.message}")

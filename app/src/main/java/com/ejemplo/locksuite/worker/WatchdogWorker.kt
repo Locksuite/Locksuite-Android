@@ -32,7 +32,8 @@ class WatchdogWorker(context: Context, params: WorkerParameters) : Worker(contex
         // Y la alarma de rescate: otro mecanismo distinto de WorkManager (ver util/ProcessHealth).
         com.ejemplo.locksuite.util.ProcessHealth.scheduleRescueIfDue(applicationContext)
 
-        val networkAvailable = hasUsableNetwork(applicationContext)
+        val networkAvailable = !com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode() &&
+            hasUsableNetwork(applicationContext)
 
         if (networkAvailable) {
             try {

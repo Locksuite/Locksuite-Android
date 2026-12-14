@@ -368,6 +368,11 @@ object BootGate {
                 if (um != null && !um.isUserUnlocked) return@synchronized
             }
 
+            if (com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+                healStuckProxy(context, "modo offline ROM")
+                return@synchronized
+            }
+
             // ARREGLO 21/8/2026 — antes que nada, limpiar un proxy huérfano de un
             // arranque anterior. Va ACÁ ARRIBA, antes de todas las salidas tempranas
             // de abajo, justamente porque el caso peligroso es que alguna de ellas

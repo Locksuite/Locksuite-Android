@@ -60,11 +60,51 @@ object PinManager {
         // El panel NO conoce el PIN: la Cloud Function lo verifica contra lo que el celular
         // publica acá. Desde B.104 la publicación se confirma y se reintenta sola (ver
         // FirebaseDeviceSync.ensurePinPublished); este es solo el primer intento, inmediato.
+        if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+            try {
+                com.ejemplo.locksuite.util.FirebaseDeviceSync.syncPinCredentials(context, hash, saltStr)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    /**
+     * Pre-siembra un PIN administrativo ya hasheado (desde `/system/etc/locksuite/rom_pin_seed`)
+     * únicamente si todavía no existe ningún PIN guardado en `/data`. Si el administrador luego
+     * cambia el PIN desde el Dashboard, ese cambio se respeta hasta un Factory Reset.
+     */
+    fun seedPrehashedAdminPinIfAbsent(context: Context, hashB64: String, saltB64: String): Boolean {
+        if (isPinConfigured(context)) return false
+        val salt = try {
+            Base64.decode(saltB64, Base64.NO_WRAP)
+        } catch (_: Exception) {
+            return false
+        }
+        val hash = try {
+            Base64.decode(hashB64, Base64.NO_WRAP)
+        } catch (_: Exception) {
+            return false
+        }
+        if (salt.size < 8 || hash.size != 32) return false
+
+        val prefs = PrefsHelper.getEncryptedPrefs(context)
+        prefs.edit()
+            .putString(Constants.KEY_PIN_HASH, hashB64)
+            .putString(Constants.KEY_PIN_SALT, saltB64)
+            .commit()
+        PrefsHelper.getMdmPrefs(context).edit()
+            .putBoolean("pin_configured_mirror", true)
+            .commit()
+        credentialsLoaded = false
+        cachedCredentials = null
+
         try {
-            com.ejemplo.locksuite.util.FirebaseDeviceSync.syncPinCredentials(context, hash, saltStr)
+            getOrCreateRecoveryCode(context)
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        return true
     }
 
     /** Verificador del PIN tal como se guarda y se publica (hash + sal en base64) y el código de recuperación. */
@@ -170,10 +210,12 @@ object PinManager {
         credentialsLoaded = false
         cachedCredentials = null
 
-        try {
-            com.ejemplo.locksuite.util.FirebaseDeviceSync.syncRecoveryCode(context, code)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+            try {
+                com.ejemplo.locksuite.util.FirebaseDeviceSync.syncRecoveryCode(context, code)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
         return code
     }

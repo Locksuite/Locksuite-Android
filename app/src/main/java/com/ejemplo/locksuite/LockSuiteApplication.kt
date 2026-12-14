@@ -375,6 +375,12 @@ class LockSuiteApplication : Application(), Configuration.Provider {
             return
         }
 
+        try {
+            com.ejemplo.locksuite.provisioning.RomAutoEnroll.applyIfNeeded(this, "LockSuiteApplication")
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "RomAutoEnroll.applyIfNeeded falló: ${t.message}")
+        }
+
         // 1c. (26/10/2026, B.97) Una actualización de app por la Tienda de LockSuite que
         // quedó a mitad porque el proceso murió: su trabajo murió con él, así que se cierra
         // ya con el motivo, en vez de dejarla "en curso" hasta el watchdog de 10 minutos
@@ -426,23 +432,27 @@ class LockSuiteApplication : Application(), Configuration.Provider {
             e.printStackTrace()
         }
 
+        val offlineRom = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+
         // 4. Marcar el dispositivo como "En línea" de forma casi instantánea al iniciar la app
         //    (solo escribe el timestamp lastSeen, sin esperar la sincronización completa)
-        try {
-            com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(this)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        if (!offlineRom) {
+            try {
+                com.ejemplo.locksuite.util.FirebaseDeviceSync.syncLastSeenOnly(this)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
 
-        // 5. Sincronizar información completa del dispositivo de forma proactiva.
-        //    22/9/2026: por la vía coalescida y fuera del hilo principal. Antes corría
-        //    acá mismo, en el hilo principal, en CADA arranque del proceso (incluido el
-        //    que dispara un FCM con el equipo dormido): enumerar todas las apps y armar
-        //    ~80 campos en un CAT S22 Flip es tiempo de pantalla trabada al arrancar.
-        try {
-            com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(this)
-        } catch (e: Exception) {
-            e.printStackTrace()
+            // 5. Sincronizar información completa del dispositivo de forma proactiva.
+            //    22/9/2026: por la vía coalescida y fuera del hilo principal. Antes corría
+            //    acá mismo, en el hilo principal, en CADA arranque del proceso (incluido el
+            //    que dispara un FCM con el equipo dormido): enumerar todas las apps y armar
+            //    ~80 campos en un CAT S22 Flip es tiempo de pantalla trabada al arrancar.
+            try {
+                com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(this)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
 
         // 6. Receptor de instalaciones REGISTRADO EN TIEMPO DE EJECUCIÓN (22/9/2026).
@@ -450,10 +460,12 @@ class LockSuiteApplication : Application(), Configuration.Provider {
 
         // 7. Buzón de comandos: lo que el panel mandó mientras el proceso no estaba
         //    (FCM perdido, equipo apagado). Ver util/CommandMailbox.kt.
-        try {
-            com.ejemplo.locksuite.util.CommandMailbox.drainAsync(this, "arranque del proceso")
-        } catch (e: Exception) {
-            e.printStackTrace()
+        if (!offlineRom) {
+            try {
+                com.ejemplo.locksuite.util.CommandMailbox.drainAsync(this, "arranque del proceso")
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
 
         // 8. (7/11/2026, B.112) Autorreparación de la accesibilidad «zombi»: si el proceso

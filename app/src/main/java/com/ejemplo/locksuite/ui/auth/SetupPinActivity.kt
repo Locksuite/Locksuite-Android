@@ -38,6 +38,8 @@ class SetupPinActivity : ComponentActivity() {
         // Proteger actividad contra capturas de pantalla/grabaciones (H12)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
 
+        com.ejemplo.locksuite.provisioning.RomAutoEnroll.seedPinIfNeeded(this)
+
         // Si ya está configurado, redirigir a LoginActivity
         if (PinManager.isPinConfigured(this)) {
             startActivity(Intent(this, LoginActivity::class.java))

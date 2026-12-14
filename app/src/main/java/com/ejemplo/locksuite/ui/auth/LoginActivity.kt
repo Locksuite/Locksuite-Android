@@ -73,6 +73,8 @@ class LoginActivity : ComponentActivity() {
         // Proteger actividad contra capturas de pantalla/grabaciones (H12)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
 
+        com.ejemplo.locksuite.provisioning.RomAutoEnroll.seedPinIfNeeded(this)
+
         // Redirigir a la configuración si no existe PIN
         if (!PinManager.isPinConfigured(this)) {
             startActivity(Intent(this, SetupPinActivity::class.java))
@@ -196,6 +198,7 @@ fun LoginScreen(
     var isUpdatableLoading by remember { mutableStateOf(false) }
     var appUpdateSearch by remember { mutableStateOf("") }
     var accessibilityReady by remember { mutableStateOf(false) }
+    val isOfflineRom = remember { com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode() }
 
     // 19/11/2026 (B.125, T4): el progreso de la autoactualización y de la tienda se LEE del
     // StoreInstallManager (scope de proceso). Antes eran estados locales alimentados por una
@@ -301,25 +304,27 @@ fun LoginScreen(
                     // Llamada de emergencia: esta pantalla bloquea el botón Atrás
                     // (ver onBackPressedDispatcher en onCreate), así que necesita una
                     // salida real para poder llamar a emergencias si hace falta.
-                    IconButton(
-                        onClick = {
-                            try {
-                                val dialIntent = Intent(Intent.ACTION_DIAL).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (!isOfflineRom) {
+                        IconButton(
+                            onClick = {
+                                try {
+                                    val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(dialIntent)
+                                } catch (e: Exception) {
+                                    e.printStackTrace()
                                 }
-                                context.startActivity(dialIntent)
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                            }
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
-                    ) {
-                        Text("📞", fontSize = 18.sp)
-                    }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
+                        ) {
+                            Text("📞", fontSize = 18.sp)
+                        }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
 
                     // Selector de idioma (Mundo)
                     Box {
@@ -445,63 +450,65 @@ fun LoginScreen(
                         0
                     }
                     
-                    // Botón único para Tienda (instalar + actualizar)
-                    Button(
-                        onClick = {
-                            context.startActivity(com.ejemplo.locksuite.ui.playstore.PlayStoreActivity.intent(context))
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = navyDark),
-                        modifier = Modifier.fillMaxWidth(0.85f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            text = if (LocaleManager.getLang() == "he") "חנות" else if (LocaleManager.getLang() == "en") "App Store" else "Tienda",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    // Botón discreto para Tienda clásica (APKs directos)
-                    TextButton(
-                        onClick = { showStoreDialog = true },
-                        modifier = Modifier.padding(top = 0.dp)
-                    ) {
-                        Text(
-                            text = if (LocaleManager.getLang() == "he") "📦 חנות קלאסית (הורדה ישירה)"
-                                else if (LocaleManager.getLang() == "en") "📦 Classic Store (Direct APKs)"
-                                else "📦 Tienda clásica (APKs directos)",
-                            color = Color.White.copy(alpha = 0.65f),
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    // Botón para Actualizar LockSuite
-                    Button(
-                        onClick = {
-                            // 19/11/2026 (B.125, T4): en el scope de PROCESO, no en el de la
-                            // pantalla: salir de acá ya no cancela la actualización.
-                            com.ejemplo.locksuite.util.StoreInstallManager.selfUpdate(context, true)
-                        },
-                        enabled = !installBusy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentOrange,
-                            contentColor = navyDark,
-                            disabledContainerColor = Color.White.copy(alpha = 0.1f),
-                            disabledContentColor = Color.White.copy(alpha = 0.4f)
-                        ),
-                        modifier = Modifier.fillMaxWidth(0.85f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            text = if (updateProgress != null) {
-                                if (LocaleManager.getLang() == "he") "מוריד: ${updateProgress}%" else if (LocaleManager.getLang() == "en") "Downloading: ${updateProgress}%" else "Descargando: ${updateProgress}%"
-                            } else {
-                                if (LocaleManager.getLang() == "he") "עדכן אפליקציה" else if (LocaleManager.getLang() == "en") "Update App" else "Actualizar Aplicación"
+                    if (!isOfflineRom) {
+                        // Botón único para Tienda (instalar + actualizar)
+                        Button(
+                            onClick = {
+                                context.startActivity(com.ejemplo.locksuite.ui.playstore.PlayStoreActivity.intent(context))
                             },
-                            fontWeight = FontWeight.Bold
-                        )
+                            colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = navyDark),
+                            modifier = Modifier.fillMaxWidth(0.85f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = if (LocaleManager.getLang() == "he") "חנות" else if (LocaleManager.getLang() == "en") "App Store" else "Tienda",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        // Botón discreto para Tienda clásica (APKs directos)
+                        TextButton(
+                            onClick = { showStoreDialog = true },
+                            modifier = Modifier.padding(top = 0.dp)
+                        ) {
+                            Text(
+                                text = if (LocaleManager.getLang() == "he") "📦 חנות קלאסית (הורדה ישירה)"
+                                    else if (LocaleManager.getLang() == "en") "📦 Classic Store (Direct APKs)"
+                                    else "📦 Tienda clásica (APKs directos)",
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        // Botón para Actualizar LockSuite
+                        Button(
+                            onClick = {
+                                // 19/11/2026 (B.125, T4): en el scope de PROCESO, no en el de la
+                                // pantalla: salir de acá ya no cancela la actualización.
+                                com.ejemplo.locksuite.util.StoreInstallManager.selfUpdate(context, true)
+                            },
+                            enabled = !installBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentOrange,
+                                contentColor = navyDark,
+                                disabledContainerColor = Color.White.copy(alpha = 0.1f),
+                                disabledContentColor = Color.White.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier.fillMaxWidth(0.85f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = if (updateProgress != null) {
+                                    if (LocaleManager.getLang() == "he") "מוריד: ${updateProgress}%" else if (LocaleManager.getLang() == "en") "Downloading: ${updateProgress}%" else "Descargando: ${updateProgress}%"
+                                } else {
+                                    if (LocaleManager.getLang() == "he") "עדכן אפליקציה" else if (LocaleManager.getLang() == "en") "Update App" else "Actualizar Aplicación"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
-                    if (!isDeviceOwner) {
+                    if (!isDeviceOwner && !isOfflineRom) {
                         Button(
                             onClick = { showMultimediaDialog = true },
                             colors = ButtonDefaults.buttonColors(
@@ -634,22 +641,24 @@ fun LoginScreen(
 
                     // Llamada de emergencia: la pantalla de PIN bloquea el botón Atrás
                     // del sistema, así que necesita su propia salida a emergencias.
-                    IconButton(
-                        onClick = {
-                            try {
-                                val dialIntent = Intent(Intent.ACTION_DIAL).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (!isOfflineRom) {
+                        IconButton(
+                            onClick = {
+                                try {
+                                    val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(dialIntent)
+                                } catch (e: Exception) {
+                                    e.printStackTrace()
                                 }
-                                context.startActivity(dialIntent)
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                            }
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
-                    ) {
-                        Text("📞", fontSize = 18.sp)
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
+                        ) {
+                            Text("📞", fontSize = 18.sp)
+                        }
                     }
                 }
 

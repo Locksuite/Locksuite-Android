@@ -123,6 +123,12 @@ object DeviceRelease {
             android.util.Log.w(TAG, "No se pudieron parar todos los servicios: ${e.message}")
         }
 
+        if (com.ejemplo.locksuite.provisioning.RomAutoEnroll.isRomBuild()) {
+            try {
+                android.provider.Settings.Global.putInt(appCtx.contentResolver, "lockfox_liberado", 1)
+            } catch (_: Throwable) {}
+        }
+
         // 6. Soltar Device Owner (irreversible).
         var released = false
         try {

@@ -58,6 +58,18 @@ class PolicyManager(private val context: Context) {
             }
         }
 
+        private val ROM_EXTRA_RESTRICTIONS: List<String>
+            get() = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    add("no_add_wifi_config")
+                    add("no_change_wifi_state")
+                    add("no_wifi_direct")
+                }
+            }
+
         /**
          * Comparación en tiempo constante de firmas HMAC en hex, con fallo cerrado ante cadenas
          * vacías o en blanco (evita bypass si el cálculo HMAC devolviera vacío).
@@ -199,7 +211,9 @@ class PolicyManager(private val context: Context) {
         }
         if (enable &&
             (restriction == UserManager.DISALLOW_INSTALL_APPS ||
-                restriction == UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES) &&
+                restriction == UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    restriction == UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)) &&
             TempInstallWindowManager.isActive(context)
         ) {
             saveState(restriction, true)
@@ -3233,8 +3247,113 @@ class PolicyManager(private val context: Context) {
      * Idempotente y protegido para no pisar la configuración de equipos ya en producción que
      * actualizan a esta versión.
      */
+    /**
+     * Aplica en < 2 s el núcleo crítico de restricciones para builds con ROM Kosher integrada,
+     * colocando `DISALLOW_FACTORY_RESET` en primer lugar para que `first_boot.sh` confirme el alta.
+     */
+    fun applyCriticalCoreNow(offlineMode: Boolean = false): Long {
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        if (!dpm.isDeviceOwnerApp(context.packageName)) return 0L
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return 0L
+
+        setRestriction(UserManager.DISALLOW_FACTORY_RESET, true)
+        setRestriction(UserManager.DISALLOW_SAFE_BOOT, true)
+        setRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES, true)
+        prefs.edit().putBoolean("install_apps_blocked_admin", true).apply()
+        setRestriction(UserManager.DISALLOW_INSTALL_APPS, true)
+        setRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES, true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY, true)
+        }
+        setRestriction(UserManager.DISALLOW_CONFIG_WIFI, true)
+        setRestriction(UserManager.DISALLOW_CONFIG_TETHERING, true)
+        setUserSwitchBlocked(true)
+        applySelfUserControlProtection(true)
+
+        if (offlineMode) {
+            setRestriction(UserManager.DISALLOW_CONFIG_VPN, true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                setRestriction("no_add_wifi_config", true)
+                setRestriction("no_change_wifi_state", true)
+                setRestriction("no_wifi_direct", true)
+            }
+        } else {
+            setVpnConfigBlocked(true)
+            disablePrivateDns()
+        }
+        return android.os.SystemClock.elapsedRealtime() - t0
+    }
+
+    /**
+     * Configura por defecto una ROM Kosher offline (p. ej. reproductor M36 Plus sin Wi-Fi):
+     * permisos, accesibilidad protegida, restricciones completas conservando Bluetooth de audio y
+     * carga de archivos por USB/SD, y apagando BootGate/VPN/Tienda para cero drenaje offline.
+     */
+    fun applyOfflineRomDefaultsNow() {
+        synchronized(initialProvisionLock) {
+            try {
+                if (!dpm.isDeviceOwnerApp(context.packageName)) return
+                val prefs = PrefsHelper.getMdmPrefs(context)
+                if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return
+
+                permissionsAutoGranted = false
+                autoGrantDeclaredPermissions()
+                applySelfUserControlProtection(true)
+
+                // Restricciones del sistema operativo para equipo offline
+                setUninstallAppsBlocked(true)
+                setModifyAccountsBlocked(true)
+                setBluetoothBlocked(false) // Permitir auriculares/parlantes BT
+                setBluetoothSharingBlocked(true) // Bloquear envío/recepción de archivos por BT
+                setExternalMediaBlocked(false) // Permitir SD/OTG para música (APKs bloqueados igual)
+                setRestriction(UserManager.DISALLOW_USB_FILE_TRANSFER, false) // Permitir cargar música por USB
+                setAppsControlBlocked(true)
+                setRestriction(UserManager.DISALLOW_NETWORK_RESET, true)
+                setRestriction(UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS, true)
+                setRestriction(UserManager.DISALLOW_CONFIG_PRIVATE_DNS, true)
+                setRestriction(UserManager.DISALLOW_CONFIG_CREDENTIALS, true)
+                setRestriction(UserManager.DISALLOW_CONFIG_VPN, true)
+                setRestriction(UserManager.DISALLOW_OUTGOING_BEAM, true)
+                setRestriction(UserManager.DISALLOW_CONFIG_LOCATION, true)
+                setRestriction(UserManager.DISALLOW_PRINTING, true)
+                setRestriction(UserManager.DISALLOW_AUTOFILL, true)
+                setRestriction(UserManager.DISALLOW_CONTENT_CAPTURE, true)
+                setInstallAppsBlocked(true)
+
+                // Accesibilidad protegida (sin BootGate ni VPN en modo offline)
+                prefs.edit()
+                    .putBoolean("accessibility_protection_enabled", true)
+                    .putBoolean("acc_protect_bounce_settings", true)
+                    .putBoolean("acc_protect_nag", true)
+                    .putBoolean("acc_protect_suspend_all", true)
+                    .putBoolean("settings_evasion_enabled", true)
+                    .putBoolean("boot_gate_enabled", false)
+                    .putBoolean(KEY_INITIAL_AUTO_PROVISION, true)
+                    .commit()
+                applyAccessibilityProtection(true)
+                com.ejemplo.locksuite.util.AccessibilityZombieHealer.reEnableIfPermitted(
+                    context,
+                    allowBeforePin = true
+                )
+                try {
+                    PlayStoreManager.setMode(context, PlayStoreCatalog.MODE_CLOSED)
+                } catch (_: Exception) {}
+
+                reapplyAllRestrictions()
+                com.ejemplo.locksuite.diag.DiagLog.i(
+                    "provision",
+                    "Perfil inicial ROM Kosher offline aplicado (sin VPN/BootGate)"
+                )
+            } catch (e: Exception) {
+                android.util.Log.w("PolicyManager", "applyOfflineRomDefaultsNow: ${e.message}")
+            }
+        }
+    }
+
     @JvmOverloads
     fun ensureInitialAutoProvisioning(activateVpnBlock: Boolean = true) {
+        val effectiveVpn = activateVpnBlock && !com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
         synchronized(initialProvisionLock) {
             try {
                 if (!dpm.isDeviceOwnerApp(context.packageName)) return
@@ -3268,7 +3387,7 @@ class PolicyManager(private val context: Context) {
                     allowBeforePin = true
                 )
 
-                if (activateVpnBlock) {
+                if (effectiveVpn) {
                     setVpnConfigBlocked(true)
                     com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context, force = true)
                 }
@@ -3276,7 +3395,7 @@ class PolicyManager(private val context: Context) {
                 prefs.edit().putBoolean(KEY_INITIAL_AUTO_PROVISION, true).commit()
                 com.ejemplo.locksuite.diag.DiagLog.i(
                     "provision",
-                    "Auto-aprovisionamiento inicial completado (permisos + accesibilidad + VPN=$activateVpnBlock)"
+                    "Auto-aprovisionamiento inicial completado (permisos + accesibilidad + VPN=$effectiveVpn)"
                 )
             } catch (e: Exception) {
                 android.util.Log.w("PolicyManager", "ensureInitialAutoProvisioning: ${e.message}")
@@ -3358,7 +3477,7 @@ class PolicyManager(private val context: Context) {
         // Las del registro declarativo se suman acá, así una restricción nueva sobrevive a
         // un reinicio sin que nadie tenga que acordarse de agregarla a esta lista también.
         // Ver mdm/PolicySpec.kt.
-        val todas = restrictions + PolicySpec.EXTRA_RESTRICTIONS.map { it.restriction }
+        val todas = (restrictions + PolicySpec.EXTRA_RESTRICTIONS.map { it.restriction } + ROM_EXTRA_RESTRICTIONS).distinct()
 
         try {
             TempInstallWindowManager.checkAndExpire(context)
@@ -3400,7 +3519,11 @@ class PolicyManager(private val context: Context) {
             // función (nativa o "programática" según haya apps permitidas). Aplicarla acá
             // también la ponía y la sacaba en la misma vuelta.
             if (restriction == UserManager.DISALLOW_INSTALL_APPS) return@forEach
-            if ((isInstallInProgress || isTempInstallActive) && restriction == UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES) {
+            if ((isInstallInProgress || isTempInstallActive) &&
+                (restriction == UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        restriction == UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY))
+            ) {
                 return@forEach
             }
             if (restriction == UserManager.DISALLOW_CONFIG_VPN && isTemporaryVpnUnlockActive()) {
@@ -3521,7 +3644,9 @@ class PolicyManager(private val context: Context) {
         // 27/9/2026: se compara antes de escribir (ver reafirmarVpnPermanente). La
         // restricción DISALLOW_CONFIG_VPN en sí ya la aseguró el bucle de arriba, que es lo
         // que antes volvía a hacer setVpnConfigBlocked(true) por segunda vez en la vuelta.
-        if (isRestrictionEnabled(UserManager.DISALLOW_CONFIG_VPN)) {
+        if (isRestrictionEnabled(UserManager.DISALLOW_CONFIG_VPN) &&
+            !com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        ) {
             reafirmarVpnPermanente()
         }
 
@@ -4019,7 +4144,7 @@ class PolicyManager(private val context: Context) {
             // cambiar de idioma — justo lo contrario de "queda como si LockSuite no
             // estuviera instalado".
             UserManager.DISALLOW_CONFIG_LOCALE
-        ) + PROFILE_CREATION_RESTRICTIONS + PolicySpec.EXTRA_RESTRICTIONS.map { it.restriction }).distinct()
+        ) + PROFILE_CREATION_RESTRICTIONS + PolicySpec.EXTRA_RESTRICTIONS.map { it.restriction } + ROM_EXTRA_RESTRICTIONS).distinct()
         // ⚠️ 2/9/2026 — Las del registro declarativo se suman acá SIEMPRE, y esto no es
         // opcional: una restricción que se aplica y no se levanta convierte la suspensión
         // en mentira. Es literalmente el defecto S-3 del 1/9 (DISALLOW_CONFIG_LOCALE
@@ -4155,7 +4280,7 @@ class PolicyManager(private val context: Context) {
             // Device Owner que pueda deshacerlo.
             UserManager.DISALLOW_CONFIG_DATE_TIME,
             UserManager.DISALLOW_CONFIG_LOCALE
-        ) + PROFILE_CREATION_RESTRICTIONS + PolicySpec.EXTRA_RESTRICTIONS.map { it.restriction }).distinct()
+        ) + PROFILE_CREATION_RESTRICTIONS + PolicySpec.EXTRA_RESTRICTIONS.map { it.restriction } + ROM_EXTRA_RESTRICTIONS).distinct()
         // ⚠️ 2/9/2026 — Igual que en liftAllForSuspension(): las del registro se suman
         // desde la MISMA lista que las aplica. Este es el defecto P-3 del 1/9 llevado a su
         // conclusión: una restricción que la purga no limpia deja el equipo PEOR que antes
