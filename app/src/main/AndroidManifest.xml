@@ -246,15 +246,18 @@
             android:name=".ui.dashboard.DashboardActivity"
             android:exported="false" />
 
-        <!-- KOSHER LAUNCHER (Home Screen) -->
+        <!-- KOSHER LAUNCHER (Home Screen)
+             Deshabilitado por defecto y sin priority="1000": en /system/priv-app/ (ROM),
+             un HOME habilitado con priority="1000" secuestra el inicio de Android e impide
+             volver al launcher nativo. PolicyManager lo habilita/deshabilita dinámicamente. -->
         <activity
             android:name=".ui.launcher.KosherLauncherActivity"
-            android:enabled="true"
+            android:enabled="false"
             android:exported="true"
             android:launchMode="singleInstance"
             android:stateNotNeeded="true"
             android:theme="@style/Theme.LockSuite">
-            <intent-filter android:priority="1000">
+            <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />

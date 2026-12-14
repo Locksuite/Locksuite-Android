@@ -370,9 +370,18 @@ class LockSuiteApplication : Application(), Configuration.Provider {
         if (purged) {
             android.util.Log.i(TAG, "LockSuite purgado: omitiendo inicialización MDM y servicios.")
             try {
+                com.ejemplo.locksuite.mdm.PolicyManager(this).setKosherLauncherComponentEnabled(false)
+            } catch (_: Throwable) {}
+            try {
                 com.ejemplo.locksuite.util.ProcessHealth.cancelAll(this)
             } catch (_: Throwable) {}
             return
+        }
+
+        try {
+            com.ejemplo.locksuite.mdm.PolicyManager(this).syncKosherLauncherComponentState()
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "syncKosherLauncherComponentState falló: ${t.message}")
         }
 
         try {

@@ -221,4 +221,22 @@ class PolicyReconcilerTest {
         assertTrue(PolicyReconciler.esPermisoRuntimeAConceder(true, denegado, concedido))
         assertTrue(PolicyReconciler.esPermisoRuntimeAConceder(true, null, concedido))
     }
+
+    // ── Componente KosherLauncherActivity (manifest enabled="false") ──────────────────
+
+    @Test
+    fun componenteLauncher_cuandoSeDeseaHabilitadoSoloCambiaSiNoEstaEnabled() {
+        assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(true, 0)) // DEFAULT
+        assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(true, 2)) // DISABLED
+        assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(true, null))
+        assertFalse(PolicyReconciler.hayQueCambiarComponenteLauncher(true, 1)) // ENABLED
+    }
+
+    @Test
+    fun componenteLauncher_cuandoSeDeseaDeshabilitadoSoloCambiaSiEstabaEnabledODesconocido() {
+        assertFalse(PolicyReconciler.hayQueCambiarComponenteLauncher(false, 0)) // DEFAULT (manifest enabled="false")
+        assertFalse(PolicyReconciler.hayQueCambiarComponenteLauncher(false, 2)) // DISABLED
+        assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(false, 1)) // ENABLED
+        assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(false, null))
+    }
 }

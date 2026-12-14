@@ -209,4 +209,26 @@ object PolicyReconciler {
         grantStateActual: Int?,
         estadoConcedido: Int
     ): Boolean = esPeligroso && grantStateActual != estadoConcedido
+
+    /**
+     * ¿Hay que cambiar el estado del componente `KosherLauncherActivity` (manifest `enabled="false"`)?
+     *
+     * - Si se desea HABILITADO: escribir solo si `estadoActual != stateEnabled` (incluye `DEFAULT`, `DISABLED` o `null`).
+     * - Si se desea DESHABILITADO: como el Manifest declara `android:enabled="false"`, tanto `stateDefault`
+     *   como `stateDisabled` dejan el componente deshabilitado; solo escribir si `estadoActual` es otro (p. ej. `ENABLED`) o `null`.
+     */
+    fun hayQueCambiarComponenteLauncher(
+        deseadoHabilitado: Boolean,
+        estadoActual: Int?,
+        stateDefault: Int = 0,
+        stateEnabled: Int = 1,
+        stateDisabled: Int = 2
+    ): Boolean {
+        if (estadoActual == null) return true
+        return if (deseadoHabilitado) {
+            estadoActual != stateEnabled
+        } else {
+            estadoActual != stateDefault && estadoActual != stateDisabled
+        }
+    }
 }

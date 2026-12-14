@@ -1,5 +1,8 @@
 package com.ejemplo.locksuite.provisioning
 
+import android.os.Build
+import android.os.UserManager
+import com.ejemplo.locksuite.mdm.EnrollmentProfiles
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,5 +71,92 @@ class RomAutoEnrollTest {
 
         assertArrayEquals(digest, recomputedHash)
         assertEquals(hashB64, Base64.getEncoder().encodeToString(recomputedHash))
+    }
+
+    @Test
+    fun targetRomRestrictions_offlineApi33IncluyeSoloPerfilSinInstalacionMasWifiCompleto() {
+        val result = RomAutoEnroll.targetRomRestrictions(
+            offlineMode = true,
+            sdkInt = Build.VERSION_CODES.TIRAMISU
+        )
+        assertEquals(UserManager.DISALLOW_FACTORY_RESET, result.first())
+        assertEquals(
+            listOf(
+                UserManager.DISALLOW_FACTORY_RESET,
+                UserManager.DISALLOW_SAFE_BOOT,
+                UserManager.DISALLOW_DEBUGGING_FEATURES,
+                UserManager.DISALLOW_USER_SWITCH,
+                UserManager.DISALLOW_CONFIG_VPN,
+                UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
+                UserManager.DISALLOW_CONFIG_WIFI,
+                "no_add_wifi_config",
+                "no_change_wifi_state",
+                "no_wifi_direct"
+            ),
+            result
+        )
+        val prohibidas = listOf(
+            UserManager.DISALLOW_INSTALL_APPS,
+            UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES,
+            "no_install_unknown_sources_globally",
+            UserManager.DISALLOW_CONFIG_TETHERING,
+            UserManager.DISALLOW_UNINSTALL_APPS,
+            UserManager.DISALLOW_MODIFY_ACCOUNTS,
+            UserManager.DISALLOW_APPS_CONTROL,
+            UserManager.DISALLOW_BLUETOOTH_SHARING,
+            UserManager.DISALLOW_CONFIG_LOCATION,
+            UserManager.DISALLOW_PRINTING,
+            UserManager.DISALLOW_AUTOFILL,
+            UserManager.DISALLOW_CONTENT_CAPTURE,
+            UserManager.DISALLOW_OUTGOING_BEAM,
+            UserManager.DISALLOW_CONFIG_CREDENTIALS,
+            UserManager.DISALLOW_NETWORK_RESET,
+            "no_config_mobile_networks"
+        )
+        for (r in prohibidas) {
+            assertFalse("No debe aplicar $r en Modo ROM", r in result)
+        }
+    }
+
+    @Test
+    fun targetRomRestrictions_offlineApi32IncluyeWifiSinExtrasAndroid13() {
+        val result = RomAutoEnroll.targetRomRestrictions(
+            offlineMode = true,
+            sdkInt = Build.VERSION_CODES.S_V2
+        )
+        assertEquals(
+            listOf(
+                UserManager.DISALLOW_FACTORY_RESET,
+                UserManager.DISALLOW_SAFE_BOOT,
+                UserManager.DISALLOW_DEBUGGING_FEATURES,
+                UserManager.DISALLOW_USER_SWITCH,
+                UserManager.DISALLOW_CONFIG_VPN,
+                UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
+                UserManager.DISALLOW_CONFIG_WIFI
+            ),
+            result
+        )
+    }
+
+    @Test
+    fun targetRomRestrictions_onlineCoincideConKosherYTrabajoSinInstalacionNiWifi() {
+        val esperadoStrict = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_STRICT)!!
+            .restrictions.filterValues { it }.keys
+            .filterNot { it in RomAutoEnroll.OMITTED_INSTALL_RESTRICTIONS }
+            .toSet()
+        val esperadoWork = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_WORK)!!
+            .restrictions.filterValues { it }.keys
+            .filterNot { it in RomAutoEnroll.OMITTED_INSTALL_RESTRICTIONS }
+            .toSet()
+
+        assertEquals(esperadoStrict, esperadoWork)
+
+        for (sdk in listOf(Build.VERSION_CODES.S_V2, Build.VERSION_CODES.TIRAMISU)) {
+            val result = RomAutoEnroll.targetRomRestrictions(offlineMode = false, sdkInt = sdk)
+            assertEquals(UserManager.DISALLOW_FACTORY_RESET, result.first())
+            assertEquals(esperadoStrict, result.toSet())
+            assertFalse(UserManager.DISALLOW_CONFIG_WIFI in result)
+            assertFalse("no_add_wifi_config" in result)
+        }
     }
 }

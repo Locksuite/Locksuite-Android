@@ -2,9 +2,12 @@ package com.ejemplo.locksuite.provisioning
 
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
+import android.os.UserManager
 import com.ejemplo.locksuite.LockSuiteApplication
 import com.ejemplo.locksuite.diag.DiagLog
+import com.ejemplo.locksuite.mdm.EnrollmentProfiles
 import com.ejemplo.locksuite.mdm.PolicyManager
 import com.ejemplo.locksuite.security.PinManager
 import com.ejemplo.locksuite.util.PrefsHelper
@@ -56,6 +59,51 @@ object RomAutoEnroll {
 
     internal fun isOfflineModeValue(mode: String?): Boolean =
         mode?.trim().equals(MODE_M36_OFFLINE, ignoreCase = true)
+
+    internal val OMITTED_INSTALL_RESTRICTIONS: Set<String> = setOf(
+        UserManager.DISALLOW_INSTALL_APPS,
+        UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES,
+        "no_install_unknown_sources_globally"
+    )
+
+    internal val ANDROID_13_WIFI_RESTRICTIONS: List<String> = listOf(
+        "no_add_wifi_config",
+        "no_change_wifi_state",
+        "no_wifi_direct"
+    )
+
+    /**
+     * Restricciones DPM exactas que aplica el Modo ROM al provisionar:
+     * las activas de los perfiles Kosher/Trabajo (`LEVEL_STRICT`/`LEVEL_WORK`)
+     * omitiendo instalación de apps/APKs, y agregando bloqueo completo de Wi-Fi
+     * únicamente en modo offline.
+     */
+    internal fun targetRomRestrictions(
+        offlineMode: Boolean,
+        sdkInt: Int = Build.VERSION.SDK_INT
+    ): List<String> {
+        val base = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_STRICT)
+            ?.restrictions
+            ?.filterValues { it }
+            ?.keys
+            ?.filterNot { it in OMITTED_INSTALL_RESTRICTIONS }
+            ?: emptyList()
+
+        return buildList {
+            if (UserManager.DISALLOW_FACTORY_RESET in base) {
+                add(UserManager.DISALLOW_FACTORY_RESET)
+            }
+            base.forEach { r ->
+                if (r != UserManager.DISALLOW_FACTORY_RESET) add(r)
+            }
+            if (offlineMode) {
+                add(UserManager.DISALLOW_CONFIG_WIFI)
+                if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+                    addAll(ANDROID_13_WIFI_RESTRICTIONS)
+                }
+            }
+        }.distinct()
+    }
 
     fun readRomMode(): String? {
         if (romModeChecked) return cachedRomMode

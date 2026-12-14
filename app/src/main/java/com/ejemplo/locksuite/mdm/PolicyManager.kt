@@ -60,13 +60,12 @@ class PolicyManager(private val context: Context) {
 
         private val ROM_EXTRA_RESTRICTIONS: List<String>
             get() = buildList {
+                // Se conserva en la lista de limpieza (suspensión/purga) por equipos previos con 0.7.17.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    add("no_add_wifi_config")
-                    add("no_change_wifi_state")
-                    add("no_wifi_direct")
+                    addAll(com.ejemplo.locksuite.provisioning.RomAutoEnroll.ANDROID_13_WIFI_RESTRICTIONS)
                 }
             }
 
@@ -652,6 +651,15 @@ class PolicyManager(private val context: Context) {
         // aun así se devolvía true: el panel informaba un bloqueo que no existía. Se vuelve
         // a intentar siempre y se reporta el resultado real.
         val r3 = setRestriction(UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS, block)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            for (extraWifi in com.ejemplo.locksuite.provisioning.RomAutoEnroll.ANDROID_13_WIFI_RESTRICTIONS) {
+                if (!block && isRestrictionEnabled(extraWifi)) {
+                    setRestriction(extraWifi, false)
+                } else if (block && com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+                    setRestriction(extraWifi, true)
+                }
+            }
+        }
         return r1 && r2 && r3
     }
 
@@ -998,20 +1006,83 @@ class PolicyManager(private val context: Context) {
         }
     }
 
+    private fun kosherLauncherComponent(): ComponentName =
+        ComponentName(context, "com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity")
+
+    internal fun setKosherLauncherComponentEnabled(enabled: Boolean): Boolean {
+        return try {
+            val pm = context.packageManager
+            val component = kosherLauncherComponent()
+            val currentState = pm.getComponentEnabledSetting(component)
+            if (!PolicyReconciler.hayQueCambiarComponenteLauncher(
+                    deseadoHabilitado = enabled,
+                    estadoActual = currentState,
+                    stateDefault = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                    stateEnabled = PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    stateDisabled = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                )
+            ) {
+                return false
+            }
+            val targetState = if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            pm.setComponentEnabledSetting(component, targetState, PackageManager.DONT_KILL_APP)
+            true
+        } catch (e: Exception) {
+            android.util.Log.w(
+                "PolicyManager",
+                "No se pudo cambiar estado de KosherLauncherActivity (enabled=$enabled): ${e.message}"
+            )
+            false
+        }
+    }
+
+    fun syncKosherLauncherComponentState() {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        val shouldBeEnabled = !prefs.getBoolean("locksuite_purged", false) &&
+            !isLockSuiteSuspended() &&
+            isKosherLauncherEnabled()
+        val changed = setKosherLauncherComponentEnabled(shouldBeEnabled)
+        if (changed && shouldBeEnabled) {
+            prefs.edit().remove(KEY_HOME_PPA_TS).apply()
+        }
+    }
+
+    fun disableKosherLauncherIfInactive() {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        val shouldBeEnabled = !prefs.getBoolean("locksuite_purged", false) &&
+            !isLockSuiteSuspended() &&
+            isKosherLauncherEnabled()
+        if (!shouldBeEnabled) {
+            try {
+                dpm.clearPackagePersistentPreferredActivities(adminComponent, context.packageName)
+            } catch (_: Exception) {}
+            setKosherLauncherComponentEnabled(false)
+        }
+    }
+
     fun setKosherLauncherEnabled(enabled: Boolean, openImmediately: Boolean = true): Boolean {
         if (deferIfSuspended("kosher_launcher_enabled", enabled)) return true
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        val wasEnabled = prefs.getBoolean("kosher_launcher_enabled", false)
         return try {
-            val prefs = PrefsHelper.getMdmPrefs(context)
-            val wasEnabled = prefs.getBoolean("kosher_launcher_enabled", false)
             prefs.edit().putBoolean("kosher_launcher_enabled", enabled).apply()
             
             val filter = android.content.IntentFilter(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_HOME)
                 addCategory(Intent.CATEGORY_DEFAULT)
             }
-            val component = ComponentName(context, "com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity")
+            val component = kosherLauncherComponent()
             
             if (enabled) {
+                // Habilitar componente ANTES de fijar HOME preferido (manifest enabled="false").
+                val componentJustEnabled = setKosherLauncherComponentEnabled(true)
+                if (componentJustEnabled) {
+                    prefs.edit().remove(KEY_HOME_PPA_TS).apply()
+                }
                 // Registrar launcher como preferido persistente (Device Owner)
                 if (openImmediately) {
                     // Pedido explícito (panel, app, perfil): se reafirma siempre, como antes.
@@ -1047,8 +1118,13 @@ class PolicyManager(private val context: Context) {
                     context.startActivity(launchIntent)
                 }
             } else {
-                // Limpiar launcher preferido
-                dpm.clearPackagePersistentPreferredActivities(adminComponent, context.packageName)
+                // Limpiar launcher preferido y deshabilitar componente
+                try {
+                    dpm.clearPackagePersistentPreferredActivities(adminComponent, context.packageName)
+                } catch (e: Exception) {
+                    android.util.Log.w("PolicyManager", "No se pudo limpiar preferred HOME: ${e.message}")
+                }
+                setKosherLauncherComponentEnabled(false)
                 prefs.edit()
                     .remove("kosher_wallpaper_applied")
                     .remove(KEY_HOME_PPA_TS)
@@ -1066,11 +1142,29 @@ class PolicyManager(private val context: Context) {
                         addCategory(Intent.CATEGORY_HOME)
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK
                     }
-                    context.startActivity(homeIntent)
+                    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        context.packageManager.resolveActivity(
+                            homeIntent,
+                            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                    }
+                    val targetPkg = resolved?.activityInfo?.packageName
+                    if (targetPkg != null && targetPkg != context.packageName) {
+                        context.startActivity(homeIntent)
+                    }
                 }
             }
             true
         } catch (e: Exception) {
+            if (enabled && !wasEnabled) {
+                try {
+                    prefs.edit().putBoolean("kosher_launcher_enabled", false).apply()
+                } catch (_: Exception) {}
+                setKosherLauncherComponentEnabled(false)
+            }
             e.printStackTrace()
             false
         }
@@ -3370,29 +3464,23 @@ class PolicyManager(private val context: Context) {
         val prefs = PrefsHelper.getMdmPrefs(context)
         if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return 0L
 
-        setRestriction(UserManager.DISALLOW_FACTORY_RESET, true)
-        setRestriction(UserManager.DISALLOW_SAFE_BOOT, true)
-        setRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES, true)
-        prefs.edit().putBoolean("install_apps_blocked_admin", true).apply()
-        setRestriction(UserManager.DISALLOW_INSTALL_APPS, true)
-        setRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES, true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            setRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY, true)
-        }
-        setRestriction(UserManager.DISALLOW_CONFIG_WIFI, true)
-        setRestriction(UserManager.DISALLOW_CONFIG_TETHERING, true)
-        setUserSwitchBlocked(true)
-        applySelfUserControlProtection(true)
-
-        if (offlineMode) {
-            setRestriction(UserManager.DISALLOW_CONFIG_VPN, true)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                setRestriction("no_add_wifi_config", true)
-                setRestriction("no_change_wifi_state", true)
-                setRestriction("no_wifi_direct", true)
+        val targetRestrictions =
+            com.ejemplo.locksuite.provisioning.RomAutoEnroll.targetRomRestrictions(offlineMode = offlineMode)
+        for (restriction in targetRestrictions) {
+            when (restriction) {
+                UserManager.DISALLOW_USER_SWITCH -> setUserSwitchBlocked(true)
+                UserManager.DISALLOW_CONFIG_VPN -> {
+                    if (offlineMode) {
+                        setRestriction(UserManager.DISALLOW_CONFIG_VPN, true)
+                    } else {
+                        setVpnConfigBlocked(true)
+                    }
+                }
+                else -> setRestriction(restriction, true)
             }
-        } else {
-            setVpnConfigBlocked(true)
+        }
+        applySelfUserControlProtection(true)
+        if (!offlineMode) {
             disablePrivateDns()
         }
         return android.os.SystemClock.elapsedRealtime() - t0
@@ -3400,8 +3488,9 @@ class PolicyManager(private val context: Context) {
 
     /**
      * Configura por defecto una ROM Kosher offline (p. ej. reproductor M36 Plus sin Wi-Fi):
-     * permisos, accesibilidad protegida, restricciones completas conservando Bluetooth de audio y
-     * carga de archivos por USB/SD, y apagando BootGate/VPN/Tienda para cero drenaje offline.
+     * permisos propios, protección de control del usuario y apagado de Accesibilidad agresiva,
+     * BootGate, VPN y Tienda; las restricciones DPM exactas las fija [applyCriticalCoreNow]
+     * (perfiles Kosher/Trabajo sin instalación de apps/APKs, más bloqueo completo de Wi-Fi).
      */
     fun applyOfflineRomDefaultsNow() {
         synchronized(initialProvisionLock) {
@@ -3414,41 +3503,16 @@ class PolicyManager(private val context: Context) {
                 autoGrantDeclaredPermissions()
                 applySelfUserControlProtection(true)
 
-                // Restricciones del sistema operativo para equipo offline
-                setUninstallAppsBlocked(true)
-                setModifyAccountsBlocked(true)
-                setBluetoothBlocked(false) // Permitir auriculares/parlantes BT
-                setBluetoothSharingBlocked(true) // Bloquear envío/recepción de archivos por BT
-                setExternalMediaBlocked(false) // Permitir SD/OTG para música (APKs bloqueados igual)
-                setRestriction(UserManager.DISALLOW_USB_FILE_TRANSFER, false) // Permitir cargar música por USB
-                setAppsControlBlocked(true)
-                setRestriction(UserManager.DISALLOW_NETWORK_RESET, true)
-                setRestriction(UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS, true)
-                setRestriction(UserManager.DISALLOW_CONFIG_PRIVATE_DNS, true)
-                setRestriction(UserManager.DISALLOW_CONFIG_CREDENTIALS, true)
-                setRestriction(UserManager.DISALLOW_CONFIG_VPN, true)
-                setRestriction(UserManager.DISALLOW_OUTGOING_BEAM, true)
-                setRestriction(UserManager.DISALLOW_CONFIG_LOCATION, true)
-                setRestriction(UserManager.DISALLOW_PRINTING, true)
-                setRestriction(UserManager.DISALLOW_AUTOFILL, true)
-                setRestriction(UserManager.DISALLOW_CONTENT_CAPTURE, true)
-                setInstallAppsBlocked(true)
-
-                // Accesibilidad protegida (sin BootGate ni VPN en modo offline)
+                // Sin protecciones agresivas de Accesibilidad ni BootGate/VPN en modo offline
                 prefs.edit()
-                    .putBoolean("accessibility_protection_enabled", true)
-                    .putBoolean("acc_protect_bounce_settings", true)
-                    .putBoolean("acc_protect_nag", true)
-                    .putBoolean("acc_protect_suspend_all", true)
-                    .putBoolean("settings_evasion_enabled", true)
+                    .putBoolean("accessibility_protection_enabled", false)
+                    .putBoolean("acc_protect_bounce_settings", false)
+                    .putBoolean("acc_protect_nag", false)
+                    .putBoolean("acc_protect_suspend_all", false)
+                    .putBoolean("settings_evasion_enabled", false)
                     .putBoolean("boot_gate_enabled", false)
                     .putBoolean(KEY_INITIAL_AUTO_PROVISION, true)
                     .commit()
-                applyAccessibilityProtection(true)
-                com.ejemplo.locksuite.util.AccessibilityZombieHealer.reEnableIfPermitted(
-                    context,
-                    allowBeforePin = true
-                )
                 try {
                     PlayStoreManager.setMode(context, PlayStoreCatalog.MODE_CLOSED)
                 } catch (_: Exception) {}
@@ -3456,7 +3520,7 @@ class PolicyManager(private val context: Context) {
                 reapplyAllRestrictions()
                 com.ejemplo.locksuite.diag.DiagLog.i(
                     "provision",
-                    "Perfil inicial ROM Kosher offline aplicado (sin VPN/BootGate)"
+                    "Perfil inicial ROM Kosher offline aplicado (sin instalación bloqueada, con Wi-Fi bloqueado, sin VPN/BootGate/Accesibilidad agresiva)"
                 )
             } catch (e: Exception) {
                 android.util.Log.w("PolicyManager", "applyOfflineRomDefaultsNow: ${e.message}")
@@ -3730,6 +3794,8 @@ class PolicyManager(private val context: Context) {
         }
         if (isKosherLauncherEnabled()) {
             setKosherLauncherEnabled(true, openImmediately = false) // No interrumpir al usuario al re-aplicar políticas
+        } else {
+            setKosherLauncherComponentEnabled(false)
         }
 
         // Kiosco real del SO. Se reaplica SIEMPRE (con el valor que corresponda), no solo
@@ -4297,8 +4363,9 @@ class PolicyManager(private val context: Context) {
             }
         }
 
-        // Launcher Kosher: devolver el launcher nativo y parar la marca de agua
+        // Launcher Kosher: devolver el launcher nativo, deshabilitar componente y parar marca de agua
         safely { dpm.clearPackagePersistentPreferredActivities(adminComponent, context.packageName) }
+        safely { setKosherLauncherComponentEnabled(false) }
         // 27/9/2026: la entrada de "inicio" se acaba de sacar, así que al reanudar
         // reapplyAllRestrictions() la tiene que volver a poner sin preguntar. No es una
         // preferencia de configuración (esas no se tocan acá): es estado técnico, ver

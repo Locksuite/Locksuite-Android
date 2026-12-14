@@ -145,6 +145,47 @@ class KosherLauncherActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Guarda defensiva: si el launcher kosher no debe estar activo (p. ej. apagado,
+        // suspendido o purgado tras actualizar desde una versión anterior con priority="1000"),
+        // deshabilitar el componente sin borrar la preferencia de suspensión y salir al HOME real.
+        if (com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(this)) {
+            val prefsCheck = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(this)
+            val launcherAllowed = prefsCheck.getBoolean("kosher_launcher_enabled", false) &&
+                !prefsCheck.getBoolean("locksuite_suspended", false) &&
+                !prefsCheck.getBoolean("locksuite_purged", false)
+            if (!launcherAllowed) {
+                try {
+                    com.ejemplo.locksuite.mdm.PolicyManager(this).disableKosherLauncherIfInactive()
+                } catch (_: Throwable) {}
+                try {
+                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_HOME)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        packageManager.resolveActivity(
+                            homeIntent,
+                            android.content.pm.PackageManager.ResolveInfoFlags.of(
+                                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY.toLong()
+                            )
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageManager.resolveActivity(
+                            homeIntent,
+                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+                        )
+                    }
+                    val targetPkg = resolved?.activityInfo?.packageName
+                    if (targetPkg != null && targetPkg != packageName) {
+                        startActivity(homeIntent)
+                    }
+                } catch (_: Throwable) {}
+                finish()
+                return
+            }
+        }
+
         // Ocultar la barra de estado únicamente en la ventana del launcher (la barra inferior de navegación queda 100% funcional)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
