@@ -161,7 +161,8 @@ object UnifiedStoreLogic {
         activePlayPkg: String? = null,
         deviceSdk: Int = Int.MAX_VALUE,
         activeSilentInstalling: Boolean = false,
-        queuedPackages: List<String> = emptyList()
+        queuedPackages: List<String> = emptyList(),
+        directPlayStoreMode: Boolean = false
     ): List<StoreRowModel> {
         val installedMap = LinkedHashMap<String, InstalledAppSnapshot>()
         for (snap in installedApps) {
@@ -266,6 +267,11 @@ object UnifiedStoreLogic {
                 }
                 isInstalled -> {
                     when {
+                        directPlayStoreMode && (hasSilentUpdate || hasPlayUpdate) -> {
+                            action = RowAction.UPDATE_PLAY
+                            delivery = Delivery.GOOGLE_PLAY
+                            source = "play"
+                        }
                         hasSilentUpdate -> {
                             action = RowAction.UPDATE_SILENT
                             delivery = Delivery.SERVER_SILENT
@@ -285,7 +291,7 @@ object UnifiedStoreLogic {
                 }
                 else -> {
                     // No instalada (solo entra acá si storeOpen == true y es app habilitada del catálogo)
-                    if (variant != null) {
+                    if (!directPlayStoreMode && variant != null) {
                         action = RowAction.INSTALL_SILENT
                         delivery = Delivery.SERVER_SILENT
                         source = variant.source.ifBlank { serverPkg?.primarySource ?: "aurora" }

@@ -78,10 +78,39 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     }
                     val topPkg = svc.getOriginApp()
                     val allowFallbackTop = !playVisible && svc.hasNoInteractiveWindows() && topPkg == PKG_PLAY_STORE
-                    if (!f.suspended && !f.playUpdateActive && (playVisible || allowFallbackTop) &&
+                    if (!f.suspended && !f.playUpdateActive && !f.playStoreOpenNoImagesEffective &&
+                        (playVisible || allowFallbackTop) &&
                         (f.playStoreAccessibilityBlocked || svc.policyManager.isPlayStoreAppBlocked())
                     ) {
                         Log.i(TAG, "🔒 Ventana temporal cerrada con Play Store abierta: regresando a Home")
+                        svc.performGlobalAction(GLOBAL_ACTION_HOME)
+                    }
+                }
+            }
+        }
+
+        fun onPlayStoreOpenModeDisabled() {
+            val svc = instance ?: return
+            svc.cachedFlags = null
+            svc.mainHandler.post {
+                com.ejemplo.locksuite.util.Safe.guard("a11y.playStoreOpenModeDisabled") {
+                    val f = svc.flags()
+                    val allowPlayTemp = f.tempInstallActive &&
+                        com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(svc.applicationContext)
+                    val playWin = svc.findWindowRootForPackages(setOf(PKG_PLAY_STORE))
+                    val playVisible = if (playWin != null) {
+                        playWin.first.recycle()
+                        true
+                    } else {
+                        false
+                    }
+                    val topPkg = svc.getOriginApp()
+                    val allowFallbackTop = !playVisible && svc.hasNoInteractiveWindows() && topPkg == PKG_PLAY_STORE
+                    if (!f.suspended && !f.playUpdateActive && !allowPlayTemp &&
+                        !f.playStoreOpenNoImagesEffective && (playVisible || allowFallbackTop) &&
+                        (f.playStoreAccessibilityBlocked || svc.policyManager.isPlayStoreAppBlocked())
+                    ) {
+                        Log.i(TAG, "🔒 Modo Play Store abierta desactivado con Play Store abierta: regresando a Home")
                         svc.performGlobalAction(GLOBAL_ACTION_HOME)
                     }
                 }
@@ -409,6 +438,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val localeChangeBlocked: Boolean,
         /** Ventana temporal para permitir instalar apps y abrir Play Store. */
         val tempInstallActive: Boolean,
+        /** Modo Play Store abierta sin imágenes (solo apps autorizadas). */
+        val playStoreOpenNoImagesEffective: Boolean,
         val takenAt: Long
     ) {
         /** ¿Hay un flujo de actualización POR GOOGLE PLAY en curso? */
@@ -477,6 +508,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             dnsRuleTrie = dnsTrie,
             localeChangeBlocked = policyManager.isLocaleChangeBlocked(),
             tempInstallActive = p.getBoolean(com.ejemplo.locksuite.mdm.TempInstallWindowManager.KEY_ACTIVE, false),
+            playStoreOpenNoImagesEffective = policyManager.isPlayStoreOpenNoImagesEffective(),
             takenAt = SystemClock.elapsedRealtime()
         )
         cachedFlags = fresh
@@ -960,7 +992,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         // (B.97: la ruta de la Tienda no abre Play Store, así que no la exime).
         val allowPlayTemp = f.tempInstallActive &&
             com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(applicationContext)
-        if (!f.playUpdateActive && !allowPlayTemp && f.playStoreAccessibilityBlocked) {
+        if (!f.playUpdateActive && !allowPlayTemp && !f.playStoreOpenNoImagesEffective && f.playStoreAccessibilityBlocked) {
             if (packageName == PKG_PLAY_STORE) {
                 if (UpdateFlowManager.isFinishingNoticeActive()) {
                     return

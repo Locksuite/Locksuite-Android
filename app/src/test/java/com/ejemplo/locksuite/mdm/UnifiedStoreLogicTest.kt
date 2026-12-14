@@ -391,4 +391,41 @@ class UnifiedStoreLogicTest {
         assertFalse("com.error.app" in missing)
         assertTrue(missing.all { it.startsWith("com.miss.") })
     }
+
+    @Test
+    fun buildRows_whenDirectPlayStoreMode_routesInstallsAndUpdatesToGooglePlay() {
+        val catalog = listOf(
+            PlayStoreCatalog.StoreApp("com.waze", "Waze", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED),
+            PlayStoreCatalog.StoreApp("com.request.app", "RequestApp", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_REQUEST)
+        )
+        val installed = listOf(
+            inst("com.whatsapp", "WhatsApp", vc = 100L),
+            inst("com.uptodate", "UpToDate", vc = 200L)
+        )
+        val server = mapOf(
+            "com.waze" to serverPkg("com.waze", 500L, source = "apkpure"),
+            "com.whatsapp" to serverPkg("com.whatsapp", 300L, source = "apkpure"),
+            "com.uptodate" to serverPkg("com.uptodate", 200L, source = "apkpure")
+        )
+
+        val rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = catalog,
+            installedApps = installed,
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            directPlayStoreMode = true
+        ).associateBy { it.packageName }
+
+        assertEquals(RowAction.INSTALL_PLAY, rows["com.waze"]!!.action)
+        assertEquals(Delivery.GOOGLE_PLAY, rows["com.waze"]!!.delivery)
+        assertEquals("play", rows["com.waze"]!!.source)
+
+        assertEquals(RowAction.UPDATE_PLAY, rows["com.whatsapp"]!!.action)
+        assertEquals(Delivery.GOOGLE_PLAY, rows["com.whatsapp"]!!.delivery)
+        assertEquals("play", rows["com.whatsapp"]!!.source)
+
+        assertEquals(RowAction.OPEN_UP_TO_DATE, rows["com.uptodate"]!!.action)
+        assertEquals(RowAction.REQUEST, rows["com.request.app"]!!.action)
+    }
 }

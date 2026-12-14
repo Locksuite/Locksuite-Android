@@ -64,7 +64,12 @@ object PlayStoreText {
         CANCEL_ALL_QUEUE_FMT,
         CHECKING_INSTALLED,
         DOWNLOADING_FMT,
-        INSTALLING_SYSTEM
+        INSTALLING_SYSTEM,
+        HINT_DIRECT_PLAY,
+        OPEN_PLAY_STORE_BTN,
+        PLAY_NOT_AVAILABLE,
+        UNAUTHORIZED_APP_TITLE,
+        UNAUTHORIZED_APP_BODY_FMT
     }
 
     const val LANG_ES = "es"
@@ -143,6 +148,11 @@ object PlayStoreText {
         Key.CHECKING_INSTALLED -> "Buscando actualizaciones de tus apps…"
         Key.DOWNLOADING_FMT -> "Descargando %d%%"
         Key.INSTALLING_SYSTEM -> "Instalando en el equipo…"
+        Key.HINT_DIRECT_PLAY -> "Elegí una app autorizada para abrir su ficha en Google Play (sin imágenes)."
+        Key.OPEN_PLAY_STORE_BTN -> "🛍️ Abrir Google Play (sin imágenes)"
+        Key.PLAY_NOT_AVAILABLE -> "Google Play Store no está disponible en este celular."
+        Key.UNAUTHORIZED_APP_TITLE -> "App no autorizada eliminada"
+        Key.UNAUTHORIZED_APP_BODY_FMT -> "%s no está autorizada y fue desinstalada. Podés ver o pedir apps permitidas en la Tienda."
     }
 
     private fun english(key: Key): String = when (key) {
@@ -200,6 +210,11 @@ object PlayStoreText {
         Key.CHECKING_INSTALLED -> "Checking updates for your apps…"
         Key.DOWNLOADING_FMT -> "Downloading %d%%"
         Key.INSTALLING_SYSTEM -> "Installing on device…"
+        Key.HINT_DIRECT_PLAY -> "Pick an allowed app to open its Google Play page (no images)."
+        Key.OPEN_PLAY_STORE_BTN -> "🛍️ Open Google Play (no images)"
+        Key.PLAY_NOT_AVAILABLE -> "Google Play Store is not available on this device."
+        Key.UNAUTHORIZED_APP_TITLE -> "Unauthorized app removed"
+        Key.UNAUTHORIZED_APP_BODY_FMT -> "%s is not authorized and was uninstalled. You can view or request allowed apps in the Store."
     }
 
     private fun hebrew(key: Key): String = when (key) {
@@ -257,5 +272,10 @@ object PlayStoreText {
         Key.CHECKING_INSTALLED -> "בודק עדכונים לאפליקציות שלך…"
         Key.DOWNLOADING_FMT -> "מוריד %d%%"
         Key.INSTALLING_SYSTEM -> "מתקין במכשיר…"
+        Key.HINT_DIRECT_PLAY -> "בחר אפליקציה מאושרת כדי לפתוח את הדף שלה ב-Google Play (ללא תמונות)."
+        Key.OPEN_PLAY_STORE_BTN -> "🛍️ פתח את Google Play (ללא תמונות)"
+        Key.PLAY_NOT_AVAILABLE -> "Google Play אינה זמינה במכשיר זה."
+        Key.UNAUTHORIZED_APP_TITLE -> "אפליקציה לא מאושרת הוסרה"
+        Key.UNAUTHORIZED_APP_BODY_FMT -> "%s אינה מאושרת והוסרה. ניתן לראות או לבקש אפליקציות מותרות בחנות."
     }
 }

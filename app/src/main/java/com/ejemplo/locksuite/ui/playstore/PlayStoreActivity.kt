@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
@@ -39,6 +40,7 @@ import com.ejemplo.locksuite.mdm.AuroraStoreCatalog
 import com.ejemplo.locksuite.mdm.AuroraStoreManager
 import com.ejemplo.locksuite.mdm.PlayStoreCatalog
 import com.ejemplo.locksuite.mdm.PlayStoreManager
+import com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy
 import com.ejemplo.locksuite.mdm.PolicyManager
 import com.ejemplo.locksuite.mdm.PopularNonKosherApps
 import com.ejemplo.locksuite.mdm.UnifiedStoreLogic
@@ -91,7 +93,12 @@ class PlayStoreActivity : Activity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 
-    private class Snapshot(val open: Boolean, val mode: String, val rows: List<StoreRowModel>)
+    private class Snapshot(
+        val open: Boolean,
+        val mode: String,
+        val rows: List<StoreRowModel>,
+        val directPlayMode: Boolean
+    )
 
     private val colorBgTop = 0xFF0E141B.toInt()
     private val colorBgBottom = 0xFF080C11.toInt()
@@ -127,6 +134,7 @@ class PlayStoreActivity : Activity() {
     private lateinit var reloadBtn: TextView
     private lateinit var modeBadge: TextView
     private lateinit var hint: TextView
+    private lateinit var openPlayBar: TextView
     private lateinit var updateAllBar: TextView
     private lateinit var searchBox: EditText
     private lateinit var scroll: ScrollView
@@ -152,6 +160,7 @@ class PlayStoreActivity : Activity() {
         if (key != null && (
                 key.startsWith("play_store_") ||
                     key.startsWith("aurora_store_") ||
+                    key == PlayStoreOpenModePolicy.PREF_KEY ||
                     key == KEY_LAUNCHER_VERSION ||
                     key == UpdateFlowManager.KEY_PKG
                 )
@@ -349,6 +358,25 @@ class PlayStoreActivity : Activity() {
         hint.visibility = View.GONE
         root.addView(hint, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        // ── Acceso directo a Google Play (modo abierta sin imágenes) ──
+        openPlayBar = TextView(this)
+        openPlayBar.text = PlayStoreText.t(PlayStoreText.Key.OPEN_PLAY_STORE_BTN, lang)
+        openPlayBar.textSize = 13f
+        openPlayBar.typeface = Typeface.DEFAULT_BOLD
+        openPlayBar.setTextColor(colorBadgeText)
+        openPlayBar.gravity = Gravity.CENTER
+        openPlayBar.setPaddingRelative(dp(14), dp(9), dp(14), dp(9))
+        openPlayBar.background = buttonBackground(colorBadge)
+        openPlayBar.isClickable = true
+        openPlayBar.isFocusable = true
+        openPlayBar.visibility = View.GONE
+        openPlayBar.setOnClickListener { openPlayStoreHome() }
+        val openPlayParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        openPlayParams.marginStart = dp(12)
+        openPlayParams.marginEnd = dp(12)
+        openPlayParams.bottomMargin = dp(8)
+        root.addView(openPlayBar, openPlayParams)
+
         // ── Banner Actualizar todas (N) ──
         updateAllBar = TextView(this)
         updateAllBar.textSize = 13f
@@ -453,41 +481,52 @@ class PlayStoreActivity : Activity() {
                     val lastMissingAt = prefs.getLong(KEY_LAST_MISSING_SYNC_AT, 0L)
                     if (now < lastMissingAt || (now - lastMissingAt) >= MISSING_SYNC_COOLDOWN_MS) {
                         val open = PlayStoreManager.isOpen(ctx)
-                        val catalogApps = if (open) PlayStoreManager.listed(ctx) else emptyList()
-                        val serverPkgs = AuroraStoreManager.packages(ctx)
-                        val abis = AuroraStoreManager.deviceAbis()
-                        val installedSnapshots = collectInstalledSnapshots(ctx, serverPkgs)
-                        val tmpRows = UnifiedStoreLogic.buildRows(
-                            storeOpen = open,
-                            catalogApps = catalogApps,
-                            installedApps = installedSnapshots,
-                            serverPackages = serverPkgs,
-                            deviceAbis = abis,
-                            deviceSdk = Build.VERSION.SDK_INT
+                        val openModeEffective = try {
+                            PolicyManager(ctx).isPlayStoreOpenNoImagesEffective()
+                        } catch (_: Exception) {
+                            false
+                        }
+                        val directPlayMode = PlayStoreOpenModePolicy.shouldUseDirectPlayStore(
+                            openModeEffective = openModeEffective,
+                            playStoreAvailable = isPlayStoreAvailable(ctx, openModeEffective)
                         )
-                        val missing = UnifiedStoreLogic.missingServerPackages(
-                            rows = tmpRows,
-                            serverPackages = serverPkgs,
-                            deviceAbis = abis,
-                            deviceSdk = Build.VERSION.SDK_INT
-                        )
-                        if (missing.isNotEmpty()) {
-                            prefs.edit().putLong(KEY_LAST_MISSING_SYNC_AT, now).apply()
-                            ui.post {
-                                if (!isFinishing && !isDestroyed) {
-                                    Toast.makeText(
-                                        this,
-                                        PlayStoreText.t(PlayStoreText.Key.CHECKING_INSTALLED, lang),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                            missingSyncedCount = FirebaseDeviceSync.requestServerSyncMissing(
-                                context = ctx,
-                                packages = missing,
+                        if (!directPlayMode) {
+                            val catalogApps = if (open) PlayStoreManager.listed(ctx) else emptyList()
+                            val serverPkgs = AuroraStoreManager.packages(ctx)
+                            val abis = AuroraStoreManager.deviceAbis()
+                            val installedSnapshots = collectInstalledSnapshots(ctx, serverPkgs)
+                            val tmpRows = UnifiedStoreLogic.buildRows(
+                                storeOpen = open,
+                                catalogApps = catalogApps,
+                                installedApps = installedSnapshots,
+                                serverPackages = serverPkgs,
                                 deviceAbis = abis,
                                 deviceSdk = Build.VERSION.SDK_INT
                             )
+                            val missing = UnifiedStoreLogic.missingServerPackages(
+                                rows = tmpRows,
+                                serverPackages = serverPkgs,
+                                deviceAbis = abis,
+                                deviceSdk = Build.VERSION.SDK_INT
+                            )
+                            if (missing.isNotEmpty()) {
+                                prefs.edit().putLong(KEY_LAST_MISSING_SYNC_AT, now).apply()
+                                ui.post {
+                                    if (!isFinishing && !isDestroyed) {
+                                        Toast.makeText(
+                                            this,
+                                            PlayStoreText.t(PlayStoreText.Key.CHECKING_INSTALLED, lang),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                                missingSyncedCount = FirebaseDeviceSync.requestServerSyncMissing(
+                                    context = ctx,
+                                    packages = missing,
+                                    deviceAbis = abis,
+                                    deviceSdk = Build.VERSION.SDK_INT
+                                )
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -528,10 +567,20 @@ class PlayStoreActivity : Activity() {
             exec.execute {
                 var open = false
                 var mode = PlayStoreCatalog.MODE_CLOSED
+                var directPlayMode = false
                 var rows: List<StoreRowModel> = emptyList()
                 try {
                     open = PlayStoreManager.isOpen(ctx)
                     mode = PlayStoreManager.mode(ctx)
+                    val openModeEffective = try {
+                        PolicyManager(ctx).isPlayStoreOpenNoImagesEffective()
+                    } catch (_: Exception) {
+                        false
+                    }
+                    directPlayMode = PlayStoreOpenModePolicy.shouldUseDirectPlayStore(
+                        openModeEffective = openModeEffective,
+                        playStoreAvailable = isPlayStoreAvailable(ctx, openModeEffective)
+                    )
                     val catalogApps = if (open) PlayStoreManager.listed(ctx) else emptyList()
                     val serverPkgs = AuroraStoreManager.packages(ctx)
                     val abis = AuroraStoreManager.deviceAbis()
@@ -562,13 +611,14 @@ class PlayStoreActivity : Activity() {
                         activePlayPkg = activePlay,
                         deviceSdk = Build.VERSION.SDK_INT,
                         activeSilentInstalling = activeSilentInstalling,
-                        queuedPackages = queuedPkgs
+                        queuedPackages = queuedPkgs,
+                        directPlayStoreMode = directPlayMode
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "No se pudo armar la Tienda: ${e.message}", e)
                     rows = emptyList()
                 }
-                val result = Snapshot(open, mode, rows)
+                val result = Snapshot(open, mode, rows, directPlayMode)
                 ui.post {
                     if (gen == generation && !isFinishing && !isDestroyed) {
                         snapshot = result
@@ -720,6 +770,7 @@ class PlayStoreActivity : Activity() {
         if (!s.open && s.rows.isEmpty()) {
             modeBadge.visibility = View.GONE
             hint.visibility = View.GONE
+            openPlayBar.visibility = View.GONE
             updateAllBar.visibility = View.GONE
             searchBox.visibility = View.GONE
             showMessage(PlayStoreText.Key.CLOSED_TITLE, PlayStoreText.Key.CLOSED_BODY)
@@ -728,12 +779,18 @@ class PlayStoreActivity : Activity() {
 
         modeBadge.text = PlayStoreText.modeLabel(s.mode, lang)
         modeBadge.visibility = View.VISIBLE
-        hint.text = if (s.open) {
-            PlayStoreText.t(PlayStoreText.Key.HINT, lang)
-        } else {
-            PlayStoreText.t(PlayStoreText.Key.CLOSED_UPDATES_ONLY, lang)
+        hint.text = when {
+            !s.open -> PlayStoreText.t(PlayStoreText.Key.CLOSED_UPDATES_ONLY, lang)
+            s.directPlayMode -> PlayStoreText.t(PlayStoreText.Key.HINT_DIRECT_PLAY, lang)
+            else -> PlayStoreText.t(PlayStoreText.Key.HINT, lang)
         }
         hint.visibility = View.VISIBLE
+        if (s.open && s.directPlayMode) {
+            openPlayBar.text = PlayStoreText.t(PlayStoreText.Key.OPEN_PLAY_STORE_BTN, lang)
+            openPlayBar.visibility = View.VISIBLE
+        } else {
+            openPlayBar.visibility = View.GONE
+        }
         searchBox.visibility = View.VISIBLE
 
         if (queuedPkgs.isNotEmpty()) {
@@ -780,7 +837,7 @@ class PlayStoreActivity : Activity() {
 
     private fun signature(s: Snapshot, visibleRows: List<StoreRowModel>, updatableCount: Int): String {
         val sb = StringBuilder()
-        sb.append(s.open).append('|').append(s.mode).append('|').append(lang)
+        sb.append(s.open).append('|').append(s.mode).append('|').append(s.directPlayMode).append('|').append(lang)
             .append('|').append(filterQuery).append('|').append(updatableCount)
             .append('|').append(activeSilentPkg ?: "")
             .append('|').append(activeSilentInstalling)
@@ -861,9 +918,13 @@ class PlayStoreActivity : Activity() {
         cardParams.bottomMargin = dp(8)
         card.layoutParams = cardParams
 
+        val infoArea = LinearLayout(this)
+        infoArea.orientation = LinearLayout.HORIZONTAL
+        infoArea.gravity = Gravity.CENTER_VERTICAL
+
         val iconParams = LinearLayout.LayoutParams(dp(46), dp(46))
         iconParams.marginEnd = dp(10)
-        card.addView(buildIcon(row), iconParams)
+        infoArea.addView(buildIcon(row), iconParams)
 
         val texts = LinearLayout(this)
         texts.orientation = LinearLayout.VERTICAL
@@ -887,7 +948,19 @@ class PlayStoreActivity : Activity() {
         meta.ellipsize = TextUtils.TruncateAt.END
         meta.visibility = if (subtitleStr.isNotEmpty()) View.VISIBLE else View.GONE
         texts.addView(meta, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        card.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        infoArea.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        if (snapshot?.directPlayMode == true &&
+            (row.action == RowAction.INSTALL_PLAY ||
+                row.action == RowAction.UPDATE_PLAY ||
+                row.action == RowAction.OPEN_UP_TO_DATE)
+        ) {
+            infoArea.isClickable = true
+            infoArea.isFocusable = true
+            infoArea.background = focusOnly(dp(10))
+            infoArea.setOnClickListener { openPlayStoreListing(row.packageName) }
+        }
+        card.addView(infoArea, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         val buttonParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         buttonParams.marginStart = dp(8)
@@ -1108,8 +1181,24 @@ class PlayStoreActivity : Activity() {
                 lastSignature = ""
                 scheduleRefresh(120L)
             }
-            RowAction.INSTALL_PLAY -> handlePlayOrOnDemandServer(row, isInstall = true)
-            RowAction.UPDATE_PLAY -> handlePlayOrOnDemandServer(row, isInstall = false)
+            RowAction.INSTALL_PLAY -> {
+                if (snapshot?.directPlayMode == true) {
+                    openPlayStoreListing(row.packageName)
+                    lastSignature = ""
+                    scheduleRefresh(400L)
+                } else {
+                    handlePlayOrOnDemandServer(row, isInstall = true)
+                }
+            }
+            RowAction.UPDATE_PLAY -> {
+                if (snapshot?.directPlayMode == true) {
+                    openPlayStoreListing(row.packageName)
+                    lastSignature = ""
+                    scheduleRefresh(400L)
+                } else {
+                    handlePlayOrOnDemandServer(row, isInstall = false)
+                }
+            }
             RowAction.OPEN_UP_TO_DATE -> openApp(row)
             RowAction.REQUEST -> requestApp(row)
             RowAction.INSTALLING, RowAction.QUEUED, RowAction.REQUESTED -> Unit
@@ -1287,6 +1376,57 @@ class PlayStoreActivity : Activity() {
         }
         lastSignature = ""
         scheduleRefresh(150L)
+    }
+
+    private fun isPlayStoreAvailable(ctx: Context, openModeEffective: Boolean): Boolean {
+        if (openModeEffective) {
+            try {
+                PolicyManager(ctx).ensurePlayStoreVisibleForOpenMode()
+            } catch (_: Exception) { }
+        }
+        return try {
+            ctx.packageManager.getLaunchIntentForPackage(AppController.PKG_PLAY_STORE) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openPlayStoreListing(packageName: String) {
+        val ctx = applicationContext
+        try {
+            PolicyManager(ctx).ensurePlayStoreVisibleForOpenMode()
+        } catch (_: Exception) { }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).apply {
+                setPackage(AppController.PKG_PLAY_STORE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivity(intent)
+                return
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo abrir ficha de Play Store para $packageName: ${e.message}")
+        }
+        Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.PLAY_NOT_AVAILABLE, lang), Toast.LENGTH_LONG).show()
+    }
+
+    private fun openPlayStoreHome() {
+        val ctx = applicationContext
+        try {
+            PolicyManager(ctx).ensurePlayStoreVisibleForOpenMode()
+        } catch (_: Exception) { }
+        try {
+            val launch = packageManager.getLaunchIntentForPackage(AppController.PKG_PLAY_STORE)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launch)
+                return
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo abrir Play Store: ${e.message}")
+        }
+        Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.PLAY_NOT_AVAILABLE, lang), Toast.LENGTH_LONG).show()
     }
 
     private fun openApp(row: StoreRowModel) {

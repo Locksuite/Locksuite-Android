@@ -781,6 +781,12 @@ fun PoliciesTabContent(context: Context) {
                 title = "Bloqueo de Play Store",
                 items = listOf(
                     PolicySwitchItem(
+                        key = "playStoreOpenNoImages",
+                        label = "Play Store abierta sin imágenes (solo apps autorizadas)",
+                        isChecked = policyManager.isPlayStoreOpenNoImagesEnabled(),
+                        onCheckedChange = { policyManager.setPlayStoreOpenNoImages(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
                         key = "playStoreAppBlocked",
                         label = "Bloqueo de Play Store (Bloquear app)",
                         isChecked = policyManager.isPlayStoreAppBlocked(),

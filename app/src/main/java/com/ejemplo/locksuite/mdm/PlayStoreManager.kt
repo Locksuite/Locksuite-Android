@@ -96,7 +96,12 @@ object PlayStoreManager {
         prefs(ctx).edit().putString(KEY_MODE, mode).apply()
         Log.i(TAG, "Modo de la Tienda Play: $before -> $mode")
         reconcile(ctx)
-        if (before != mode) notifyChanged(ctx)
+        if (before != mode) {
+            try {
+                PolicyManager(ctx).syncPlayStoreOpenModeState()
+            } catch (_: Exception) { }
+            notifyChanged(ctx)
+        }
         return true
     }
 
@@ -509,7 +514,12 @@ object PlayStoreManager {
         } catch (e: Exception) {
             false
         }
-        if ((pending == packageName && dentroDelTiempo) || porFlujoEnCurso) {
+        val porModoAbierto = isOffered(ctx, packageName) && try {
+            PolicyManager(ctx).isPlayStoreOpenNoImagesEffective()
+        } catch (_: Exception) {
+            false
+        }
+        if ((pending == packageName && dentroDelTiempo) || porFlujoEnCurso || porModoAbierto) {
             claim(ctx, packageName)
             if (pending == packageName) {
                 p.edit().remove(KEY_PENDING_PKG).remove(KEY_PENDING_AT).apply()

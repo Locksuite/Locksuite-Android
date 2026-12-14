@@ -632,7 +632,7 @@ function updateSidebarUI(e, t) {
         }
         const defVal = (n === "googleAccountWebBlocked" || n === "contactPhotoPickerBlocked" || n === "geminiMessagesBlocked"
                         || n === "santanderBlocked" || n === "whitelistSharedCdn" || n === "nokiaTouchEnabled"
-                        || n === "captivePortalGuard" || n === "captivePortalCoverImages");
+                        || n === "captivePortalGuard" || n === "captivePortalCoverImages" || n === "playStoreOpenNoImages");
         e.checked = field(t, n, defVal) === true;
     });
     const diagUploadToggle = document.getElementById("sidebar-diag-upload-toggle");
@@ -1937,6 +1937,7 @@ saveNameBtn.addEventListener("click", async () => {
     const i = {
             playStoreAppBlocked: ["BLOCK_PLAY_STORE_APP", "UNBLOCK_PLAY_STORE_APP"],
             playStoreAccessibilityBlocked: ["BLOCK_PLAY_STORE_ACCESSIBILITY", "UNBLOCK_PLAY_STORE_ACCESSIBILITY"],
+            playStoreOpenNoImages: ["ENABLE_PLAY_STORE_OPEN_NO_IMAGES", "DISABLE_PLAY_STORE_OPEN_NO_IMAGES"],
             factoryResetBlocked: ["BLOCK_FACTORY_RESET", "UNBLOCK_FACTORY_RESET"],
             frpEnabled: ["ENABLE_FRP", "DISABLE_FRP"],
             installAppsBlocked: ["BLOCK_INSTALL_APPS", "UNBLOCK_INSTALL_APPS"],
@@ -3258,6 +3259,7 @@ if (savePresetBtn) {
             santanderBlocked: dev.santanderBlocked !== false,
             playStoreAppBlocked: dev.playStoreAppBlocked !== undefined ? !!dev.playStoreAppBlocked : !!dev.installAppsBlocked,
             playStoreAccessibilityBlocked: dev.playStoreAccessibilityBlocked !== undefined ? !!dev.playStoreAccessibilityBlocked : !!dev.installAppsBlocked,
+            playStoreOpenNoImages: dev.playStoreOpenNoImages !== false,
             accBounceSettings: !!dev.accBounceSettings,
             accNag: !!dev.accNag,
             persistentNotificationsEnabled: !!dev.persistentNotificationsEnabled,
@@ -3793,6 +3795,7 @@ async function applyGroupPoliciesToSingleDevice(groupId, deviceId) {
         const mapping = {
             playStoreAppBlocked: ["BLOCK_PLAY_STORE_APP", "UNBLOCK_PLAY_STORE_APP"],
             playStoreAccessibilityBlocked: ["BLOCK_PLAY_STORE_ACCESSIBILITY", "UNBLOCK_PLAY_STORE_ACCESSIBILITY"],
+            playStoreOpenNoImages: ["ENABLE_PLAY_STORE_OPEN_NO_IMAGES", "DISABLE_PLAY_STORE_OPEN_NO_IMAGES"],
             factoryResetBlocked: ["BLOCK_FACTORY_RESET", "UNBLOCK_FACTORY_RESET"],
             frpEnabled: ["ENABLE_FRP", "DISABLE_FRP"],
             installAppsBlocked: ["BLOCK_INSTALL_APPS", "UNBLOCK_INSTALL_APPS"],
@@ -3878,6 +3881,7 @@ if (groupSidebar) {
         const mapping = {
             playStoreAppBlocked: ["BLOCK_PLAY_STORE_APP", "UNBLOCK_PLAY_STORE_APP"],
             playStoreAccessibilityBlocked: ["BLOCK_PLAY_STORE_ACCESSIBILITY", "UNBLOCK_PLAY_STORE_ACCESSIBILITY"],
+            playStoreOpenNoImages: ["ENABLE_PLAY_STORE_OPEN_NO_IMAGES", "DISABLE_PLAY_STORE_OPEN_NO_IMAGES"],
             factoryResetBlocked: ["BLOCK_FACTORY_RESET", "UNBLOCK_FACTORY_RESET"],
             frpEnabled: ["ENABLE_FRP", "DISABLE_FRP"],
             installAppsBlocked: ["BLOCK_INSTALL_APPS", "UNBLOCK_INSTALL_APPS"],

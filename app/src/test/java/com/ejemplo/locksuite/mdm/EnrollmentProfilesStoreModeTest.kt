@@ -129,9 +129,11 @@ class EnrollmentProfilesStoreModeTest {
         assertEquals(false, ref.switches["kosherLauncherEnabled"])
         assertEquals(true, ref.switches["playStoreAppBlocked"])
         assertEquals(true, ref.switches["playStoreAccessibilityBlocked"])
+        assertEquals(true, ref.switches["playStoreOpenNoImages"])
         val base = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_BASE)!!
         assertEquals(false, base.switches["playStoreAppBlocked"])
         assertEquals(false, base.switches["playStoreAccessibilityBlocked"])
+        assertEquals(false, base.switches["playStoreOpenNoImages"])
         assertEquals(true, ref.switches["accSuspendAll"])
         assertEquals(true, ref.switches["bootGateWaitAccessibility"])
         assertEquals(false, ref.switches["persistentNotificationsEnabled"])

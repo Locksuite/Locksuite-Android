@@ -199,7 +199,12 @@ class AppController(private val context: Context) {
             val webViewSuspended = prefs.getBoolean("system_webview_suspended", false)
             val installInProgress = prefs.getBoolean("mdm_install_in_progress", false)
             val tempInstallActive = TempInstallWindowManager.isActive(context)
-            val playStoreSuspended = !installInProgress && !tempInstallActive &&
+            val playStoreOpenMode = try {
+                PolicyManager(context).isPlayStoreOpenNoImagesEffective()
+            } catch (_: Exception) {
+                false
+            }
+            val playStoreSuspended = !installInProgress && !tempInstallActive && !playStoreOpenMode &&
                 prefs.getBoolean("suspend_com.android.vending", prefs.getBoolean("install_apps_blocked_admin", false))
             val browserPackages = if (browsersSuspended) {
                 PolicyManager(context).getBrowserPackagesForReconcile()
@@ -284,7 +289,8 @@ class AppController(private val context: Context) {
         // anota la intención y la aplica el cierre del flujo (restoreInstallRestrictions).
         if (hide && packageName == PKG_PLAY_STORE &&
             (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
-                TempInstallWindowManager.isActive(context))
+                TempInstallWindowManager.isActive(context) ||
+                try { PolicyManager(context).isPlayStoreOpenNoImagesEffective() } catch (_: Exception) { false })
         ) {
             PrefsHelper.getMdmPrefs(context).edit().putBoolean("hide_$packageName", true).apply()
             android.util.Log.i("AppController", "Ocultar Google Play: diferido hasta que termine la actualización o ventana temporal")
@@ -395,7 +401,8 @@ class AppController(private val context: Context) {
         // intención; la aplica el cierre del flujo.
         if (suspend && packageName == PKG_PLAY_STORE &&
             (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
-                TempInstallWindowManager.isActive(context))
+                TempInstallWindowManager.isActive(context) ||
+                try { PolicyManager(context).isPlayStoreOpenNoImagesEffective() } catch (_: Exception) { false })
         ) {
             prefs.edit().putBoolean("suspend_$packageName", true).apply()
             android.util.Log.i("AppController", "Suspender Google Play: diferido hasta que termine la actualización o ventana temporal")
@@ -499,6 +506,26 @@ class AppController(private val context: Context) {
         }
 
         return prefsSuspended || osSuspended
+    }
+
+    /**
+     * Bloquea en el sistema y desinstala de inmediato un paquete recién instalado que no está
+     * autorizado (B.156). No escribe `hide_` ni `suspend_` en preferencias para que no quede
+     * marcado como bloqueado si el administrador lo aprueba después.
+     */
+    fun lockAndUninstallUnauthorized(packageName: String): Boolean {
+        if (isCritical(packageName) || isPartialBlockOnly(packageName)) {
+            android.util.Log.w("AppController", "Se rechazó desinstalar app crítica/protegida: $packageName")
+            return false
+        }
+        try {
+            dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)
+        } catch (_: Exception) { }
+        try {
+            AppUnhideGuard.clear(context, packageName)
+            dpm.setApplicationHidden(adminComponent, packageName, true)
+        } catch (_: Exception) { }
+        return uninstallApp(packageName)
     }
 
     fun uninstallApp(packageName: String): Boolean {

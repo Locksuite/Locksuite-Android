@@ -146,6 +146,11 @@ class PackageReceiver : BroadcastReceiver() {
             }
 
             val updatingPkg = prefs.getString("updating_package", null)
+            val openModeEffective = try {
+                com.ejemplo.locksuite.mdm.PolicyManager(context).isPlayStoreOpenNoImagesEffective()
+            } catch (_: Exception) {
+                false
+            }
             if (action == Intent.ACTION_PACKAGE_REPLACED || action == Intent.ACTION_PACKAGE_ADDED) {
                 if (updatingPkg != null && updatingPkg == packageName) {
                     // Señal del sistema de que la instalación terminó de verdad.
@@ -158,9 +163,16 @@ class PackageReceiver : BroadcastReceiver() {
             }
 
             if (action == Intent.ACTION_PACKAGE_ADDED && !isReplacing && !isIntentionalUnhide) {
-                val isInstallBlocked = prefs.getBoolean("install_apps_blocked_admin", false) || prefs.getBoolean("install_blocked_programmatic", false)
+                val isInstallBlockedAdmin = prefs.getBoolean("install_apps_blocked_admin", false)
+                val isInstallBlockedProg = prefs.getBoolean("install_blocked_programmatic", false)
                 val isTempInstallActive = com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(context)
-                if (isInstallBlocked && !isTempInstallActive) {
+                if (com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(
+                        installAppsBlockedAdmin = isInstallBlockedAdmin,
+                        installBlockedProgrammatic = isInstallBlockedProg,
+                        openModeEffective = openModeEffective,
+                        tempInstallActive = isTempInstallActive
+                    )
+                ) {
                     val allowed = prefs.getStringSet("allowed_packages", null) ?: emptySet()
                     val appController = AppController(context)
                     val isSystemApp = try {
@@ -196,22 +208,22 @@ class PackageReceiver : BroadcastReceiver() {
                         appController.isCritical(packageName) ||
                         appController.isPartialBlockOnly(packageName)
                     if (!isAllowed) {
-                        Log.w("PackageReceiver", "🚫 Intento de instalación no autorizado: $packageName. Suspendiendo, ocultando y desinstalando...")
+                        val appLabel = try {
+                            val ai = context.packageManager.getApplicationInfo(packageName, 0)
+                            context.packageManager.getApplicationLabel(ai).toString().trim().ifEmpty { packageName }
+                        } catch (_: Exception) {
+                            packageName
+                        }
+                        Log.w("PackageReceiver", "🚫 Intento de instalación no autorizado: $packageName ($appLabel). Suspendiendo, ocultando y desinstalando...")
                         try {
-                            appController.suspendApp(packageName, true)
+                            com.ejemplo.locksuite.diag.DiagLog.i("pkg", "Instalación no autorizada desinstalada: $packageName ($appLabel)")
+                        } catch (_: Exception) { }
+                        try {
+                            appController.lockAndUninstallUnauthorized(packageName)
                         } catch (e: Exception) {
                             e.printStackTrace()
                         }
-                        try {
-                            appController.hideApp(packageName, true)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                        try {
-                            appController.uninstallApp(packageName)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
+                        notifyUnauthorizedInstall(context, appLabel, packageName)
                         try {
                             FirebaseDeviceSync.requestSync(context)
                         } catch (e: Exception) {
@@ -244,7 +256,9 @@ class PackageReceiver : BroadcastReceiver() {
                     Log.w("PackageReceiver", "Tienda Aurora: no se pudo registrar $packageName: ${e.message}")
                 }
                 if (packageName == com.ejemplo.locksuite.mdm.AndroidAutoStubs.PKG_ANDROID_AUTO &&
-                    (isStoreInstalling(context, packageName) || UpdateFlowManager.wasRecentlyUpdated(context, packageName))
+                    (isStoreInstalling(context, packageName) ||
+                        UpdateFlowManager.wasRecentlyUpdated(context, packageName) ||
+                        openModeEffective)
                 ) {
                     try {
                         com.ejemplo.locksuite.mdm.AndroidAutoStubInstaller.ensureInstalledForAndroidAuto(context)
@@ -276,7 +290,8 @@ class PackageReceiver : BroadcastReceiver() {
                 // se toca: la vuelve a bloquear el cierre del flujo, como siempre.
                 val playStoreDelFlujo = packageName == "com.android.vending" &&
                     (UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
-                        com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(context))
+                        com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(context) ||
+                        openModeEffective)
                 if (playStoreDelFlujo) {
                     Log.i("PackageReceiver", "Google Play destapada por actualización o ventana temporal: no se re-bloquea ahora")
                 }
@@ -311,8 +326,10 @@ class PackageReceiver : BroadcastReceiver() {
                         // 4. Si la app estaba suspendida individualmente por el administrador o es popular no kosher
                         val isPopularBlocked = policyManager.isBlockPopularNonKosherEnabled() &&
                             com.ejemplo.locksuite.mdm.PopularNonKosherApps.isPopularNonKosher(packageName)
+                        val isDefaultBlocked = !prefs.contains("suspend_$packageName") &&
+                            AppController.DEFAULT_BLOCKED_PACKAGES.contains(packageName)
                         val isIndividuallySuspended = prefs.getBoolean("suspend_$packageName", false)
-                        if (isIndividuallySuspended || isPopularBlocked) {
+                        if (isIndividuallySuspended || isPopularBlocked || isDefaultBlocked) {
                             appController.suspendApp(packageName, true)
                             if (policyManager.isHideSuspendedApps()) {
                                 appController.hideApp(packageName, true)
@@ -365,6 +382,63 @@ class PackageReceiver : BroadcastReceiver() {
                     e.printStackTrace()
                 }
             }
+        }
+    }
+
+    private fun notifyUnauthorizedInstall(context: Context, appLabel: String, packageName: String) {
+        try {
+            val lang = com.ejemplo.locksuite.util.LocaleManager.getLang()
+            val title = com.ejemplo.locksuite.ui.playstore.PlayStoreText.t(
+                com.ejemplo.locksuite.ui.playstore.PlayStoreText.Key.UNAUTHORIZED_APP_TITLE,
+                lang
+            )
+            val body = String.format(
+                java.util.Locale.US,
+                com.ejemplo.locksuite.ui.playstore.PlayStoreText.t(
+                    com.ejemplo.locksuite.ui.playstore.PlayStoreText.Key.UNAUTHORIZED_APP_BODY_FMT,
+                    lang
+                ),
+                appLabel
+            )
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try {
+                    android.widget.Toast.makeText(context.applicationContext, body, android.widget.Toast.LENGTH_LONG).show()
+                } catch (_: Exception) { }
+            }
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+            val channelId = "locksuite_install_block"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val channel = android.app.NotificationChannel(
+                    channelId,
+                    title,
+                    android.app.NotificationManager.IMPORTANCE_HIGH
+                )
+                nm.createNotificationChannel(channel)
+            }
+            val storeIntent = com.ejemplo.locksuite.ui.playstore.PlayStoreActivity.intent(context)
+            val piFlags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            } else {
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = android.app.PendingIntent.getActivity(
+                context,
+                ("unauth_$packageName").hashCode(),
+                storeIntent,
+                piFlags
+            )
+            val notif = androidx.core.app.NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(("unauth_$packageName").hashCode(), notif)
+        } catch (e: Exception) {
+            Log.w("PackageReceiver", "No se pudo mostrar aviso de app no autorizada: ${e.message}")
         }
     }
 

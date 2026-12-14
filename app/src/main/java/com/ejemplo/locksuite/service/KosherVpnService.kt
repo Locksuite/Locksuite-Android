@@ -744,6 +744,7 @@ class KosherVpnService : VpnService() {
     @Volatile private var cachedGoogleAccountWebBlocked = true
     @Volatile private var cachedGoogleAccountStrict = false
     @Volatile private var cachedMpOffersVpn = false
+    @Volatile private var cachedPlayStoreNoImages = false
     private val validatedByNetworkHandle = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
     private var hotPrefsListenerRegistered = false
     private val hotPrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -753,6 +754,8 @@ class KosherVpnService : VpnService() {
             key == "block_google_account_web" ||
             key == com.ejemplo.locksuite.mdm.GoogleAccountWebPolicy.KEY_MODE ||
             key == "mercadopago_block_offers_vpn" ||
+            key == com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.PREF_KEY ||
+            key == "play_store_mode" ||
             key == "locksuite_suspended"
         ) {
             refreshHotPolicyCache()
@@ -771,6 +774,7 @@ class KosherVpnService : VpnService() {
                 )
             )
             cachedMpOffersVpn = policyManager.isMercadoPagoBlockOffersVpnEnabled()
+            cachedPlayStoreNoImages = policyManager.isPlayStoreOpenNoImagesEffective()
         } catch (_: Exception) { }
     }
 
@@ -1409,6 +1413,21 @@ class KosherVpnService : VpnService() {
                 NetworkForwarder.sendBlockedDnsResponse(packet, output)
                 return
             }
+        }
+
+        // Modo Play Store abierta sin imágenes (B.156): debe correr ANTES de INFRASTRUCTURE
+        // (googleusercontent.com es FORCE_ALLOW) y después de FORCE_BLOCK/FORCE_ALLOW custom.
+        if (cachedPlayStoreNoImages &&
+            com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.isBlockedMediaDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO MEDIA PLAY STORE (sin imágenes): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
         }
 
         // ─────────────────────────────────────────────────────────────────────

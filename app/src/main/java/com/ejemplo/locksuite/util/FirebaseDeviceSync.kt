@@ -1076,6 +1076,8 @@ object FirebaseDeviceSync {
                     "santanderBlocked" to policyManager.isSantanderBlocked(),
                     "playStoreAppBlocked" to policyManager.isPlayStoreAppBlocked(),
                     "playStoreAccessibilityBlocked" to policyManager.isPlayStoreAccessibilityBlocked(),
+                    "playStoreOpenNoImages" to policyManager.isPlayStoreOpenNoImagesEnabled(),
+                    "playStoreOpenNoImagesEffective" to policyManager.isPlayStoreOpenNoImagesEffective(),
                     "kosherLauncherEnabled" to policyManager.isKosherLauncherEnabled(),
                     "stealthModeEnabled" to isStealth,
 

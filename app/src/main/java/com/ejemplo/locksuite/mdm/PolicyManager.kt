@@ -38,6 +38,7 @@ class PolicyManager(private val context: Context) {
         const val KEY_PROFILE_AUTO_BLOCK_WAZE_DIDI = "profile_auto_block_waze_didi"
         const val KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX = "webview_manual_unblock_"
         const val KEY_PLAY_STORE_A11Y_BLOCKED = "play_store_accessibility_blocked"
+        const val KEY_PLAY_STORE_OPEN_NO_IMAGES = PlayStoreOpenModePolicy.PREF_KEY
 
         /**
          * Restricciones de creación de perfiles/usuarios secundarios asociadas a
@@ -395,21 +396,31 @@ class PolicyManager(private val context: Context) {
         val allowed = prefs.getStringSet("allowed_packages", null) ?: emptySet()
         val hasAllowedApps = allowed.any { it != context.packageName && it != "com.ejemplo.locksuite" }
 
+        val openModeEffective = isPlayStoreOpenNoImagesEffective()
         val appController = AppController(context)
         // 27/9/2026 (batería): `setRestriccionSiDifiere` en vez de `setRestriction`. Esto
         // corre al final de cada re-aplicación (cada 15 min): poner o sacar de nuevo una
         // restricción que ya está como corresponde reescribía el archivo de políticas del
         // sistema igual. Ver PolicyReconciler.
-        if (isBlocked) {
-            if (hasAllowedApps) {
-                // Bloqueo programático: permite instalaciones, pero filtra por código
-                if (!setRestriccionSiDifiere(UserManager.DISALLOW_INSTALL_APPS, false)) return false
-                prefs.edit().putBoolean("install_blocked_programmatic", true).apply()
+        if (PlayStoreOpenModePolicy.shouldEnforceProgrammaticInstall(isBlocked, openModeEffective, hasAllowedApps)) {
+            // Bloqueo programático: permite instalaciones en sistema, pero PackageReceiver filtra por código
+            if (!setRestriccionSiDifiere(UserManager.DISALLOW_INSTALL_APPS, false)) return false
+            prefs.edit().putBoolean("install_blocked_programmatic", true).apply()
+            if (openModeEffective) {
+                ensurePlayStoreVisibleForOpenMode()
             } else {
-                // Bloqueo nativo estricto: bloquea a nivel de OS
-                if (!setRestriccionSiDifiere(UserManager.DISALLOW_INSTALL_APPS, true)) return false
-                prefs.edit().putBoolean("install_blocked_programmatic", false).apply()
+                try {
+                    // Respetar preferencia explícita de Play Store (si suspend_com.android.vending es false, no suspender)
+                    val isPlayStoreSuspended = prefs.getBoolean("suspend_com.android.vending", true)
+                    appController.suspendApp("com.android.vending", isPlayStoreSuspended)
+                } catch (e: Exception) {
+                    android.util.Log.w("PolicyManager", "No se pudo actualizar el estado de Play Store", e)
+                }
             }
+        } else if (isBlocked) {
+            // Bloqueo nativo estricto: bloquea a nivel de OS
+            if (!setRestriccionSiDifiere(UserManager.DISALLOW_INSTALL_APPS, true)) return false
+            prefs.edit().putBoolean("install_blocked_programmatic", false).apply()
             try {
                 // Respetar preferencia explícita de Play Store (si suspend_com.android.vending es false, no suspender)
                 val isPlayStoreSuspended = prefs.getBoolean("suspend_com.android.vending", true)
@@ -487,6 +498,86 @@ class PolicyManager(private val context: Context) {
         return true
     }
 
+    /**
+     * Modo opcional «Play Store abierta sin imágenes (solo apps autorizadas)» (B.156).
+     * Encendido por defecto (`true`), rige mientras la Tienda de este equipo esté abierta
+     * (`kosher`, `trabajo` o `lite`) y no sea ROM offline.
+     */
+    fun isPlayStoreOpenNoImagesEnabled(): Boolean {
+        return PrefsHelper.getMdmPrefs(context).getBoolean(KEY_PLAY_STORE_OPEN_NO_IMAGES, true)
+    }
+
+    fun isPlayStoreOpenNoImagesEffective(): Boolean {
+        return PlayStoreOpenModePolicy.isEffectivelyActive(
+            switchEnabled = isPlayStoreOpenNoImagesEnabled(),
+            storeMode = PlayStoreManager.mode(context),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+    }
+
+    /**
+     * Desoculta y desuspende `com.android.vending` en el sistema cuando el modo abierto sin
+     * imágenes está activo, SIN sobrescribir `hide_com.android.vending` ni
+     * `suspend_com.android.vending` para restaurar la política previa si el modo se apaga.
+     */
+    fun ensurePlayStoreVisibleForOpenMode() {
+        if (!isPlayStoreOpenNoImagesEffective() || isLockSuiteSuspended()) return
+        try {
+            val yaOculta = try {
+                dpm.isApplicationHidden(adminComponent, AppController.PKG_PLAY_STORE)
+            } catch (_: Exception) {
+                false
+            }
+            if (yaOculta) {
+                AppUnhideGuard.unhideSafely(context, dpm, adminComponent, AppController.PKG_PLAY_STORE)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "ensurePlayStoreVisibleForOpenMode(unhide): ${e.message}")
+        }
+        try {
+            val yaSuspendida = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    dpm.isPackageSuspended(adminComponent, AppController.PKG_PLAY_STORE)
+                } catch (_: Exception) {
+                    true
+                }
+            } else {
+                true
+            }
+            if (yaSuspendida) {
+                dpm.setPackagesSuspended(adminComponent, arrayOf(AppController.PKG_PLAY_STORE), false)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "ensurePlayStoreVisibleForOpenMode(unsuspend): ${e.message}")
+        }
+    }
+
+    fun syncPlayStoreOpenModeState() {
+        if (isLockSuiteSuspended()) return
+        refreshInstallRestriction()
+        if (isPlayStoreOpenNoImagesEffective()) {
+            ensurePlayStoreVisibleForOpenMode()
+            com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context)
+        } else if (!com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) &&
+            !TempInstallWindowManager.isActive(context)
+        ) {
+            restoreInstallRestrictions()
+            com.ejemplo.locksuite.service.LockSuiteAccessibilityService.onPlayStoreOpenModeDisabled()
+        }
+        if (isKioskLockTaskEnabled()) {
+            applyKioskLockTask(true)
+        }
+    }
+
+    fun setPlayStoreOpenNoImages(enabled: Boolean): Boolean {
+        if (deferIfSuspended(KEY_PLAY_STORE_OPEN_NO_IMAGES, enabled)) return true
+        PrefsHelper.getMdmPrefs(context).edit()
+            .putBoolean(KEY_PLAY_STORE_OPEN_NO_IMAGES, enabled)
+            .commit()
+        syncPlayStoreOpenModeState()
+        return true
+    }
+
     fun restoreInstallRestrictions() {
         val prefs = PrefsHelper.getMdmPrefs(context)
         // 28/10/2026 (B.99): con una actualización POR GOOGLE PLAY en curso, esto no puede
@@ -524,21 +615,25 @@ class PolicyManager(private val context: Context) {
         refreshInstallRestriction()
 
         // Restaurar estado de ocultamiento y suspensión de Play Store según sus preferencias
-        try {
-            val shouldHidePlayStore = prefs.getBoolean("hide_com.android.vending", false)
-            val shouldSuspendPlayStore = prefs.getBoolean("suspend_com.android.vending", prefs.getBoolean("install_apps_blocked_admin", false))
-            
-            if (shouldHidePlayStore) {
-                AppUnhideGuard.clear(context, "com.android.vending")
-                dpm.setApplicationHidden(adminComponent, "com.android.vending", true)
-            } else {
-                AppUnhideGuard.unhideSafely(context, dpm, adminComponent, "com.android.vending")
+        if (isPlayStoreOpenNoImagesEffective()) {
+            ensurePlayStoreVisibleForOpenMode()
+        } else {
+            try {
+                val shouldHidePlayStore = prefs.getBoolean("hide_com.android.vending", false)
+                val shouldSuspendPlayStore = prefs.getBoolean("suspend_com.android.vending", prefs.getBoolean("install_apps_blocked_admin", false))
+                
+                if (shouldHidePlayStore) {
+                    AppUnhideGuard.clear(context, "com.android.vending")
+                    dpm.setApplicationHidden(adminComponent, "com.android.vending", true)
+                } else {
+                    AppUnhideGuard.unhideSafely(context, dpm, adminComponent, "com.android.vending")
+                }
+                if (!shouldHidePlayStore) {
+                    dpm.setPackagesSuspended(adminComponent, arrayOf("com.android.vending"), shouldSuspendPlayStore)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("PolicyManager", "No se pudo restaurar ocultamiento/suspension de Play Store: ${e.message}")
             }
-            if (!shouldHidePlayStore) {
-                dpm.setPackagesSuspended(adminComponent, arrayOf("com.android.vending"), shouldSuspendPlayStore)
-            }
-        } catch (e: Exception) {
-            android.util.Log.w("PolicyManager", "No se pudo restaurar ocultamiento/suspension de Play Store: ${e.message}")
         }
     }
 
@@ -893,7 +988,9 @@ class PolicyManager(private val context: Context) {
         // frente y el flujo se queda reabriéndola hasta rendirse. UpdateFlowManager vuelve
         // a escribir la lista al empezar y al terminar (refreshKioskForUpdate).
         val porActualizacion = try {
-            if (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context)) setOf("com.android.vending")
+            if (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
+                isPlayStoreOpenNoImagesEffective()
+            ) setOf("com.android.vending")
             else emptySet()
         } catch (_: Exception) {
             emptySet()
@@ -1408,11 +1505,16 @@ class PolicyManager(private val context: Context) {
                 UserManager.DISALLOW_MODIFY_ACCOUNTS
             ) + PROFILE_CREATION_RESTRICTIONS
             val tempInstallActive = TempInstallWindowManager.isActive(context)
+            val openModeOrProgrammatic = isPlayStoreOpenNoImagesEffective() ||
+                PrefsHelper.getMdmPrefs(context).getBoolean("install_blocked_programmatic", false)
             val userSwitchBlocked = isUserSwitchBlocked()
             candidatas.distinct().filter { r ->
                 if (tempInstallActive &&
                     (r == UserManager.DISALLOW_INSTALL_APPS || r == UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
                 ) {
+                    return@filter false
+                }
+                if (r == UserManager.DISALLOW_INSTALL_APPS && openModeOrProgrammatic) {
                     return@filter false
                 }
                 if (r == UserManager.DISALLOW_DEBUGGING_FEATURES && isTemporaryDebuggingUnlockActive()) {
@@ -2566,6 +2668,7 @@ class PolicyManager(private val context: Context) {
         dataObj.put("nokiaTouchEnabled", isNokiaTouchEnabled())
         dataObj.put("playStoreAppBlocked", isPlayStoreAppBlocked())
         dataObj.put("playStoreAccessibilityBlocked", isPlayStoreAccessibilityBlocked())
+        dataObj.put("playStoreOpenNoImages", isPlayStoreOpenNoImagesEnabled())
         dataObj.put("blockPopularNonKosher", isBlockPopularNonKosherEnabled())
         dataObj.put("iabFinderEnabled", isEmbeddedBrowserFinderEnabled())
         dataObj.put("iabFinderSimulation", isEmbeddedBrowserSimulation())
@@ -2817,6 +2920,9 @@ class PolicyManager(private val context: Context) {
             // aporta al DNS, y `setWhitelistModeEnabled` recarga el filtro con el modo nuevo
             // ya aplicado.
             PlayStoreManager.applyProfileMode(context, dataObj.optString("playStoreMode", ""))
+            setPlayStoreOpenNoImages(
+                dataObj.optBoolean("playStoreOpenNoImages", isPlayStoreOpenNoImagesEnabled())
+            )
 
             // 9/9/2026 — la lista blanca (B.53). Igual que el resto: el valor por omisión
             // es el ACTUAL, así que un perfil viejo no mueve a un equipo de "simulación" a
@@ -3854,40 +3960,44 @@ class PolicyManager(private val context: Context) {
         // overlay negro, la automatización ya no encontraba ningún botón y la
         // pantalla quedaba trabada hasta el watchdog de 10 minutos.
         if (!isInstallInProgress && !isTempInstallActive && !isPlayUpdateOpen) {
-            val shouldHidePlayStore = prefs.getBoolean("hide_com.android.vending", false)
-            val playStoreHidden = if (shouldHidePlayStore) {
-                try {
-                    val yaOculta = try {
-                        dpm.isApplicationHidden(adminComponent, "com.android.vending")
-                    } catch (_: Exception) {
+            if (isPlayStoreOpenNoImagesEffective()) {
+                ensurePlayStoreVisibleForOpenMode()
+            } else {
+                val shouldHidePlayStore = prefs.getBoolean("hide_com.android.vending", false)
+                val playStoreHidden = if (shouldHidePlayStore) {
+                    try {
+                        val yaOculta = try {
+                            dpm.isApplicationHidden(adminComponent, "com.android.vending")
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!yaOculta) {
+                            appController.hideApp("com.android.vending", true)
+                        } else {
+                            true
+                        }
+                    } catch (e: Exception) {
+                        e.printStackTrace()
                         false
                     }
-                    if (!yaOculta) {
-                        appController.hideApp("com.android.vending", true)
-                    } else {
-                        true
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
+                } else {
                     false
                 }
-            } else {
-                false
-            }
-            val shouldSuspendPlayStore = prefs.getBoolean("suspend_com.android.vending", prefs.getBoolean("install_apps_blocked_admin", false))
-            if (!playStoreHidden || !shouldSuspendPlayStore) {
-                try {
-                    val yaSuspendida = try {
-                        appController.isAppSuspended("com.android.vending")
-                    } catch (_: Exception) {
-                        !shouldSuspendPlayStore
+                val shouldSuspendPlayStore = prefs.getBoolean("suspend_com.android.vending", prefs.getBoolean("install_apps_blocked_admin", false))
+                if (!playStoreHidden || !shouldSuspendPlayStore) {
+                    try {
+                        val yaSuspendida = try {
+                            appController.isAppSuspended("com.android.vending")
+                        } catch (_: Exception) {
+                            !shouldSuspendPlayStore
+                        }
+                        if (yaSuspendida != shouldSuspendPlayStore) {
+                            appController.suspendApp("com.android.vending", shouldSuspendPlayStore)
+                            android.util.Log.i("PolicyManager", "reapplyAllRestrictions: Google Play Store estado de suspensión aplicado ($shouldSuspendPlayStore)")
+                        }
+                    } catch (e: Exception) {
+                        e.printStackTrace()
                     }
-                    if (yaSuspendida != shouldSuspendPlayStore) {
-                        appController.suspendApp("com.android.vending", shouldSuspendPlayStore)
-                        android.util.Log.i("PolicyManager", "reapplyAllRestrictions: Google Play Store estado de suspensión aplicado ($shouldSuspendPlayStore)")
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
                 }
             }
         }

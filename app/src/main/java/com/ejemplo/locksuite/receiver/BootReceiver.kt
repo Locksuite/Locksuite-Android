@@ -214,10 +214,15 @@ class BootReceiver : BroadcastReceiver() {
                 } catch (e: Exception) {
                     false
                 }
+                val hasPlayStoreNoImages = try {
+                    com.ejemplo.locksuite.mdm.PolicyManager(context).isPlayStoreOpenNoImagesEffective()
+                } catch (e: Exception) {
+                    false
+                }
 
                 isVpnConfigBlocked || hasAdBlocking || hasGifsBlocked || hasWebViewBlocked ||
                     hasPerAppInternetBlocked || hasMercadoPagoVpnBlock || hasCustomDnsRules ||
-                    isWhitelistEnabled || hasWhitelistBlockedApps
+                    isWhitelistEnabled || hasWhitelistBlockedApps || hasPlayStoreNoImages
             } catch (e: Exception) {
                 android.util.Log.e("BootReceiver", "Fallo evaluando shouldVpnBeRunning: ${e.message}")
                 false
