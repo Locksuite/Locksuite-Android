@@ -500,11 +500,12 @@ class PolicyManager(private val context: Context) {
 
     /**
      * Modo opcional «Play Store abierta sin imágenes (solo apps autorizadas)» (B.156).
-     * Encendido por defecto (`true`), rige mientras la Tienda de este equipo esté abierta
-     * (`kosher`, `trabajo` o `lite`) y no sea ROM offline.
+     * Apagado por defecto (`false`): solo se activa cuando el administrador enciende el switch
+     * explícitamente (y rige mientras la Tienda de este equipo esté abierta —`kosher`, `trabajo` o
+     * `lite`— y no sea ROM offline).
      */
     fun isPlayStoreOpenNoImagesEnabled(): Boolean {
-        return PrefsHelper.getMdmPrefs(context).getBoolean(KEY_PLAY_STORE_OPEN_NO_IMAGES, true)
+        return PrefsHelper.getMdmPrefs(context).getBoolean(KEY_PLAY_STORE_OPEN_NO_IMAGES, false)
     }
 
     fun isPlayStoreOpenNoImagesEffective(): Boolean {

@@ -204,7 +204,7 @@ object EnrollmentProfiles {
     private val UNIFIED_SWITCHES: Map<String, Boolean> = mapOf(
         "playStoreAppBlocked" to true,
         "playStoreAccessibilityBlocked" to true,
-        "playStoreOpenNoImages" to true,
+        "playStoreOpenNoImages" to false,
         "adBlockingEnabled" to true,
         "gifsBlocked" to true,
         "whatsappBlockStatus" to true,

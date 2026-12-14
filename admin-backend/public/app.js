@@ -632,7 +632,7 @@ function updateSidebarUI(e, t) {
         }
         const defVal = (n === "googleAccountWebBlocked" || n === "contactPhotoPickerBlocked" || n === "geminiMessagesBlocked"
                         || n === "santanderBlocked" || n === "whitelistSharedCdn" || n === "nokiaTouchEnabled"
-                        || n === "captivePortalGuard" || n === "captivePortalCoverImages" || n === "playStoreOpenNoImages");
+                        || n === "captivePortalGuard" || n === "captivePortalCoverImages");
         e.checked = field(t, n, defVal) === true;
     });
     const diagUploadToggle = document.getElementById("sidebar-diag-upload-toggle");
@@ -3259,7 +3259,7 @@ if (savePresetBtn) {
             santanderBlocked: dev.santanderBlocked !== false,
             playStoreAppBlocked: dev.playStoreAppBlocked !== undefined ? !!dev.playStoreAppBlocked : !!dev.installAppsBlocked,
             playStoreAccessibilityBlocked: dev.playStoreAccessibilityBlocked !== undefined ? !!dev.playStoreAccessibilityBlocked : !!dev.installAppsBlocked,
-            playStoreOpenNoImages: dev.playStoreOpenNoImages !== false,
+            playStoreOpenNoImages: !!dev.playStoreOpenNoImages,
             accBounceSettings: !!dev.accBounceSettings,
             accNag: !!dev.accNag,
             persistentNotificationsEnabled: !!dev.persistentNotificationsEnabled,
