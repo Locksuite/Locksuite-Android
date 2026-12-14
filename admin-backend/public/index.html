@@ -299,17 +299,20 @@
           </div>
 
           <!-- ════════════════════════════════════════════════════════════════
-               DETECTOR DE NAVEGADORES EMBEBIDOS (10/9/2026, B.60)
+               DETECTOR DE NAVEGADORES EMBEBIDOS (10/9/2026, B.60 → B.154)
                ════════════════════════════════════════════════════════════════ -->
           <div class="sidebar-card" style="margin-bottom: 24px;">
-            <h2>🕵️ Detector de navegadores embebidos</h2>
+            <h2>🕵️ Detector de navegadores embebidos (WebView / IAB)</h2>
             <p class="hint-text" style="font-size: 13px; color: var(--text-gray); margin-top: 4px; margin-bottom: 8px;">
-              El bloqueo de WebView detecta pantallas de navegador embebido por su estructura visual.
-              Dejalo en simulación unos días antes de pasar a bloqueo real.
+              Controla navegadores embebidos y Custom Tabs sin cortar las APIs normales de la app.
+              <strong>Estándar</strong> bloquea barras de URL, controles de navegación y URLs prohibidas;
+              <strong>Estricto</strong> además bloquea WebViews grandes sin URL verificada.
             </p>
             <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
               <select id="iab-device" style="flex:1; min-width:200px; background: var(--navy-dark); border:1px solid var(--navy-light); color: var(--text-light); padding:9px 12px; border-radius:8px;"></select>
               <button id="iab-toggle-btn" class="action-btn" style="background: var(--accent); color: var(--navy-dark); font-weight:bold; border:none; padding:9px 16px; border-radius:8px; cursor:pointer;">Encender detector</button>
+              <button id="iab-mode-std-btn" class="action-btn" style="background: var(--navy-medium); color: var(--text-light); font-weight:bold; border:1px solid var(--navy-light); padding:9px 14px; border-radius:8px; cursor:pointer;">Modo: Estándar</button>
+              <button id="iab-mode-strict-btn" class="action-btn" style="background: var(--navy-medium); color: var(--text-light); font-weight:bold; border:1px solid var(--navy-light); padding:9px 14px; border-radius:8px; cursor:pointer;">Modo: Estricto</button>
               <button id="iab-sim-btn" class="action-btn" style="background: var(--navy-medium); color: var(--text-light); font-weight:bold; border:1px solid var(--navy-light); padding:9px 16px; border-radius:8px; cursor:pointer;">Pasar a bloquear de verdad</button>
               <button id="iab-clear-btn" class="action-btn" style="background: var(--navy-medium); color: var(--text-gray); border:1px solid var(--navy-light); padding:9px 16px; border-radius:8px; cursor:pointer;">Vaciar la lista</button>
             </div>
@@ -600,6 +603,7 @@
                 <label class="toggle-row"><span>Suspender TODAS las apps mientras esté apagada</span><input type="checkbox" class="policy-switch" data-policy="accSuspendAll" /></label>
                 <label class="toggle-row"><span>Arranque protegido: esperar también a la Accesibilidad</span><input type="checkbox" class="policy-switch" data-policy="bootGateWaitAccessibility" /></label>
                 <label class="toggle-row"><span>Detector de navegadores embebidos (IAB)</span><input type="checkbox" class="policy-switch" data-policy="iabFinderEnabled" /></label>
+                <label class="toggle-row"><span style="padding-left:14px;">↳ Modo <strong>estricto</strong>: bloquear WebViews grandes sin URL verificada</span><input type="checkbox" class="policy-switch" data-policy="iabFinderStrict" /></label>
                 <label class="toggle-row"><span style="padding-left:14px;">↳ <strong>Bloquear de verdad</strong> navegadores embebidos (apagado = solo simular)</span><input type="checkbox" class="policy-switch" data-policy="iabFinderEnforce" /></label>
               </div>
             </div>
@@ -909,7 +913,9 @@
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Filtro de Anuncios DNS (AdBlock)</span><input type="checkbox" class="group-policy-switch" data-policy="adBlockingEnabled" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Bloquear GIFs y Stickers (Tenor)</span><input type="checkbox" class="group-policy-switch" data-policy="gifsBlocked" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Modo Oculto (Stealth Mode)</span><input type="checkbox" class="group-policy-switch" data-policy="stealthModeEnabled" /></label>
-                <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Bloquear WebView (Navegadores)</span><input type="checkbox" class="group-policy-switch" data-policy="webviewBlocked" /></label>
+                <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Detector de navegadores embebidos (IAB)</span><input type="checkbox" class="group-policy-switch" data-policy="iabFinderEnabled" /></label>
+                <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span style="padding-left:10px;">↳ Modo estricto IAB (WebViews grandes)</span><input type="checkbox" class="group-policy-switch" data-policy="iabFinderStrict" /></label>
+                <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span style="padding-left:10px;">↳ Bloquear de verdad navegadores embebidos</span><input type="checkbox" class="group-policy-switch" data-policy="iabFinderEnforce" /></label>
               </div>
             </div>
 
@@ -1140,12 +1146,12 @@
   <!-- 26/10/2026 (B.95): app.js usa policies.js para saber qué interruptor toca cada
        comando pendiente (marca «⏳ pendiente»). Es el mismo archivo generado que ya usa
        la ficha nueva; si faltara, la barra funciona igual, solo sin esa marca. -->
-  <script src="policies.js?v=7"></script>
+  <script src="policies.js?v=8"></script>
   <!-- 29/10/2026 (B.101): aprobar un pedido de la Tienda Play usa la lógica pura de la pantalla
        tienda.html (TiendaLogic.approveRequest). Si faltara, el resto del panel sigue igual y solo
        esos pedidos avisan que no se pueden aprobar desde acá. -->
   <script src="tienda_logic.js?v=4"></script>
   <script src="usage_limits.js?v=1"></script>
-  <script src="app.js?v=63"></script>
+  <script src="app.js?v=65"></script>
 </body>
 </html>

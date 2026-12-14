@@ -1088,6 +1088,13 @@ object FirebaseDeviceSync {
                     "settingsEvasionEnabled" to policyManager.isSettingsEvasionEnabled(),
                     "iabFinderEnabled" to policyManager.isEmbeddedBrowserFinderEnabled(),
                     "iabFinderSimulation" to policyManager.isEmbeddedBrowserSimulation(),
+                    "iabFinderMode" to policyManager.getEmbeddedBrowserMode(),
+                    "iabFinderStrict" to (
+                        policyManager.getEmbeddedBrowserMode() ==
+                            com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.MODE_STRICT
+                        ),
+                    "iabAppModes" to com.ejemplo.locksuite.mdm.WebViewBlockManager.getAllAppModes(context)
+                        .entries.associate { (pkg, mode) -> pkg.replace(".", "_") to mode },
 
                     // Sub-interruptores de Protecciones de Accesibilidad (17/8/2026).
                     // El panel los muestra como una sección propia; sin esto los switches
@@ -1188,6 +1195,9 @@ object FirebaseDeviceSync {
                     + com.ejemplo.locksuite.diag.DiagLog.deviceFields()
             )
             syncAppsListInternal(context)
+            if (com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.instantanea().isNotEmpty()) {
+                syncEmbeddedBrowserState(context)
+            }
         }
     }
 
@@ -1215,6 +1225,9 @@ object FirebaseDeviceSync {
                 versiones[app.packageName]?.let { (vn, vc) ->
                     datos["versionName"] = vn
                     datos["versionCode"] = vc
+                }
+                if (app.webViewMode != com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.APP_MODE_INHERIT) {
+                    datos["webViewMode"] = app.webViewMode
                 }
                 appsMap[safePackageName] = datos
             }
@@ -1272,6 +1285,7 @@ object FirebaseDeviceSync {
                 .append(v["isHidden"]).append('|')
                 .append(v["isSuspended"]).append('|')
                 .append(v["isWebViewBlocked"]).append('|')
+                .append(v["webViewMode"]).append('|')
                 .append(v["isInternetBlocked"]).append('|')
                 .append(v["appType"]).append('|')
                 .append(v["isCritical"]).append('|')
@@ -2293,10 +2307,17 @@ object FirebaseDeviceSync {
         try {
             val pm = PolicyManager(ctx)
             val anotado = com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.instantanea()
-            val firma = "${anotado.size}:${anotado.sumOf { it.veces }}"
+            val firma = "${anotado.size}:${anotado.sumOf { it.veces }}:${anotado.count { it.antiLoopTriggered }}:${anotado.joinToString(",") { "${it.packageName}:${it.effectiveMode}:${it.detectedUrl}" }}"
             val escalares = mapOf(
                 "iabFinderEnabled" to pm.isEmbeddedBrowserFinderEnabled(),
                 "iabFinderSimulation" to pm.isEmbeddedBrowserSimulation(),
+                "iabFinderMode" to pm.getEmbeddedBrowserMode(),
+                "iabFinderStrict" to (
+                    pm.getEmbeddedBrowserMode() ==
+                        com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.MODE_STRICT
+                    ),
+                "iabAppModes" to com.ejemplo.locksuite.mdm.WebViewBlockManager.getAllAppModes(ctx)
+                    .entries.associate { (pkg, mode) -> pkg.replace(".", "_") to mode },
                 "iabFinderCount" to anotado.size,
                 "iabFinderDropped" to com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.descartadas()
             )
@@ -2309,12 +2330,17 @@ object FirebaseDeviceSync {
             for (a in anotado) {
                 // Las claves de Firebase no admiten `.` — mismo patrón que la
                 // auditoría de la lista blanca y que las solicitudes de apps.
-                mapa[a.packageName.replace(".", "_")] = mapOf(
+                val entry = mutableMapOf<String, Any>(
                     "packageName" to a.packageName,
                     "reason" to a.motivo,
                     "blocked" to a.bloqueado,
-                    "hits" to a.veces
+                    "hits" to a.veces,
+                    "effectiveMode" to a.effectiveMode,
+                    "antiLoopTriggered" to a.antiLoopTriggered
                 )
+                if (a.activityClass.isNotBlank()) entry["activityClass"] = a.activityClass
+                if (a.detectedUrl.isNotBlank()) entry["detectedUrl"] = a.detectedUrl
+                mapa[a.packageName.replace(".", "_")] = entry
             }
             withAuth {
                 writeFields(ctx, escalares)

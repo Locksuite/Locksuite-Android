@@ -615,8 +615,12 @@ object PlayStoreManager {
 
             // ── "Sin web" ──
             val webOwnedSaved = p.getStringSet(KEY_WV_OWNED, emptySet()) ?: emptySet()
+            val appModes = WebViewBlockManager.getAllAppModes(ctx)
             val webPlan = PlayStoreCatalog.planWebBlocks(
-                desired = PlayStoreCatalog.noWebPackages(offeredApps),
+                desired = EmbeddedBrowserDetector.filterOutAllowedWebViewApps(
+                    PlayStoreCatalog.noWebPackages(offeredApps),
+                    appModes
+                ),
                 currentlyBlocked = WebViewBlockManager.getBlockedPackages(ctx),
                 owned = webOwnedSaved
             )

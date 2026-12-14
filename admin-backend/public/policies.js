@@ -370,6 +370,13 @@ window.LOCKSUITE_POLICIES = {
       "off": "DISABLE_IAB_FINDER"
     },
     {
+      "field": "iabFinderStrict",
+      "label": "↳ Modo estricto: bloquear WebViews grandes sin URL verificada",
+      "group": "Protecciones de Accesibilidad",
+      "on": "SET_IAB_MODE_STRICT",
+      "off": "SET_IAB_MODE_STANDARD"
+    },
+    {
       "field": "iabFinderEnforce",
       "label": "↳ Bloquear de verdad navegadores embebidos (apagado = solo simular)",
       "group": "Protecciones de Accesibilidad",

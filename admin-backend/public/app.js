@@ -611,6 +611,10 @@ function updateSidebarUI(e, t) {
             e.checked = field(t, "iabFinderSimulation", true) === false;
             return;
         }
+        if (n === "iabFinderStrict") {
+            e.checked = field(t, "iabFinderMode", "standard") === "strict";
+            return;
+        }
         if (n === "playStoreAppBlocked") {
             const raw = field(t, "playStoreAppBlocked", undefined);
             if (raw !== undefined) {
@@ -980,6 +984,16 @@ function renderAppsList(e) {
         i.className = "app-pkg", i.textContent = e.packageName;
         i.title = e.packageName;
         n.appendChild(a), n.appendChild(i);
+        const wvMode = e.webViewMode || "inherit";
+        if (!e.isCritical && wvMode !== "inherit") {
+            const wvBadge = document.createElement("span");
+            wvBadge.className = "badge " + (wvMode === "allow" ? "active" : "inactive");
+            wvBadge.style.fontSize = "10px";
+            wvBadge.style.marginTop = "2px";
+            wvBadge.style.display = "inline-block";
+            wvBadge.textContent = wvMode === "allow" ? "IAB: Permitir" : (wvMode === "strict" ? "IAB: Estricto" : "IAB: Estándar");
+            n.appendChild(wvBadge);
+        }
         appHeaderLeft.appendChild(n);
         
         const d = document.createElement("div");
@@ -1005,13 +1019,14 @@ function renderAppsList(e) {
                 runCommandOnDevice(selectedDeviceId, t, [e.packageName], aBtn)
             });
             
+            const wvMode = e.webViewMode || "inherit";
             const canBlockInternet = supportsAppInternetBlock(e.packageName);
             const gearBtn = document.createElement("button");
             gearBtn.className = "app-toggle-btn gear-btn";
             gearBtn.textContent = "⚙️";
             gearBtn.style.padding = "4px 6px";
             gearBtn.style.fontSize = "12px";
-            if (canBlockInternet && e.isInternetBlocked) {
+            if ((canBlockInternet && e.isInternetBlocked) || wvMode !== "inherit") {
                 gearBtn.style.borderColor = "var(--accent-orange)";
                 gearBtn.style.color = "var(--accent-orange)";
                 gearBtn.style.boxShadow = "0 0 5px rgba(241, 196, 15, 0.4)";
@@ -1032,6 +1047,68 @@ function renderAppsList(e) {
             advancedPanel.style.flexDirection = "column";
             advancedPanel.style.gap = "8px";
 
+            // Fila WebView / IAB por app (B.154): controla WebViews sin cortar las APIs normales.
+            const wvModeRow = document.createElement("div");
+            wvModeRow.style.display = "flex";
+            wvModeRow.style.alignItems = "center";
+            wvModeRow.style.justifyContent = "space-between";
+            wvModeRow.style.width = "100%";
+            wvModeRow.style.gap = "8px";
+
+            const wvModeLabel = document.createElement("span");
+            wvModeLabel.textContent = "Modo WebView / IAB:";
+            wvModeLabel.style.fontSize = "11px";
+            wvModeLabel.style.color = "var(--text-gray)";
+
+            const wvModeSelect = document.createElement("select");
+            wvModeSelect.className = "app-wv-mode-select";
+            wvModeSelect.style.backgroundColor = "var(--navy-dark)";
+            wvModeSelect.style.color = "var(--text-light)";
+            wvModeSelect.style.border = "1px solid var(--navy-light)";
+            wvModeSelect.style.borderRadius = "6px";
+            wvModeSelect.style.padding = "4px 8px";
+            wvModeSelect.style.fontSize = "11px";
+            [
+                ["inherit", "Según perfil"],
+                ["allow", "Permitir WebViews"],
+                ["standard", "Estándar (anti-navegador)"],
+                ["strict", "Estricto (bloquear WebViews)"]
+            ].forEach(([val, txt]) => {
+                const opt = document.createElement("option");
+                opt.value = val;
+                opt.textContent = txt;
+                wvModeSelect.appendChild(opt);
+            });
+            wvModeSelect.value = wvMode;
+            wvModeSelect.dataset.prev = wvMode;
+            wvModeSelect.addEventListener("change", () => {
+                const prevVal = wvModeSelect.dataset.prev || wvMode;
+                const nextVal = wvModeSelect.value;
+                wvModeSelect.dataset.prev = nextVal;
+                runCommandOnDevice(
+                    selectedDeviceId,
+                    "SET_APP_WEBVIEW_MODE",
+                    [e.packageName],
+                    wvModeSelect,
+                    () => {
+                        wvModeSelect.value = prevVal;
+                        wvModeSelect.dataset.prev = prevVal;
+                    },
+                    { webViewMode: nextVal }
+                );
+            });
+            wvModeRow.appendChild(wvModeLabel);
+            wvModeRow.appendChild(wvModeSelect);
+            advancedPanel.appendChild(wvModeRow);
+            if (e.isWebViewBlocked) {
+                const hardBlockHint = document.createElement("div");
+                hardBlockHint.style.fontSize = "11px";
+                hardBlockHint.style.color = "#f5c438";
+                hardBlockHint.style.marginTop = "-2px";
+                hardBlockHint.textContent = "⚠️ Bloqueo duro DNS+WebView activo; elegí «Permitir WebViews» para quitarlo.";
+                advancedPanel.appendChild(hardBlockHint);
+            }
+
             if (canBlockInternet) {
                 // Bloqueo de Internet por dominios (solo Pulsar y Subway Surfers)
                 const netRow = document.createElement("div");
@@ -1039,7 +1116,8 @@ function renderAppsList(e) {
                 netRow.style.alignItems = "center";
                 netRow.style.justifyContent = "space-between";
                 netRow.style.width = "100%";
-                netRow.style.marginTop = "4px";
+                netRow.style.borderTop = "1px solid rgba(255, 255, 255, 0.05)";
+                netRow.style.paddingTop = "6px";
 
                 const netLabel = document.createElement("span");
                 netLabel.textContent = "Bloqueo de Internet (dominios):";
@@ -1066,10 +1144,8 @@ function renderAppsList(e) {
             updateRow.style.alignItems = "center";
             updateRow.style.justifyContent = "space-between";
             updateRow.style.width = "100%";
-            if (canBlockInternet) {
-                updateRow.style.borderTop = "1px solid rgba(255, 255, 255, 0.05)";
-                updateRow.style.paddingTop = "6px";
-            }
+            updateRow.style.borderTop = "1px solid rgba(255, 255, 255, 0.05)";
+            updateRow.style.paddingTop = "6px";
 
             const updateLabel = document.createElement("span");
             updateLabel.textContent = "Actualizar Aplicación:";
@@ -1927,6 +2003,7 @@ saveNameBtn.addEventListener("click", async () => {
             accSuspendAll: ["ENABLE_ACC_SUSPEND_ALL", "DISABLE_ACC_SUSPEND_ALL"],
             bootGateWaitAccessibility: ["ENABLE_BOOT_GATE_ACCESSIBILITY", "DISABLE_BOOT_GATE_ACCESSIBILITY"],
             iabFinderEnabled: ["ENABLE_IAB_FINDER", "DISABLE_IAB_FINDER"],
+            iabFinderStrict: ["SET_IAB_MODE_STRICT", "SET_IAB_MODE_STANDARD"],
             iabFinderEnforce: ["DISABLE_IAB_SIMULATION", "ENABLE_IAB_SIMULATION"],
             // Arranque protegido
             bootGateEnabled: ["ENABLE_BOOT_GATE", "DISABLE_BOOT_GATE"],
@@ -2635,7 +2712,7 @@ const MASTER_PROFILES = [
         id: "kosher_estricto",
         label: "Nivel 1 — Kosher estricto",
         icon: "🕍",
-        summary: "Mismas protecciones unificadas (sin launcher kosher; permite zona WiFi, fondo, idioma y desinstalar apps). Lo único que cambia es la Tienda Play en modo Kosher (nivel 1).",
+        summary: "Mismas protecciones unificadas con bloqueo WebView/IAB en modo ESTÁNDAR endurecido (Custom Tabs, barras y escapes bloqueados sin romper bancos ni correo) y la Tienda Play en modo Kosher (nivel 1).",
         warning: "Activa la suspensión de apps si la Accesibilidad se apaga y la espera de Accesibilidad en el arranque protegido: dejá el servicio de Accesibilidad activo.",
         tone: "strict"
     },
@@ -2643,7 +2720,7 @@ const MASTER_PROFILES = [
         id: "trabajo",
         label: "Nivel 2 — Trabajo",
         icon: "💼",
-        summary: "Mismas protecciones unificadas (sin launcher kosher; permite zona WiFi, fondo, idioma y desinstalar apps). La Tienda Play pasa a modo Trabajo (niveles 1 y 2).",
+        summary: "Mismas protecciones unificadas con bloqueo WebView/IAB en modo ESTÁNDAR y la Tienda Play en modo Trabajo (niveles 1 y 2).",
         warning: "Activa la suspensión de apps si la Accesibilidad se apaga y la espera de Accesibilidad en el arranque protegido: dejá el servicio de Accesibilidad activo.",
         tone: "work"
     },
@@ -2651,7 +2728,7 @@ const MASTER_PROFILES = [
         id: "gracia",
         label: "Nivel 4 — Período de gracia",
         icon: "⏳",
-        summary: "Mismas protecciones unificadas con la Tienda Play abierta completa por el plazo elegido. Al vencer se cierra aplicando el Nivel 1, que deja la Tienda Play en modo Kosher.",
+        summary: "Mismas protecciones unificadas con WebView/IAB en modo ESTÁNDAR y Tienda Play abierta completa por el plazo elegido. Al vencer pasa al Nivel 1 (Tienda Kosher + WebView Estándar endurecido).",
         warning: "Mientras dure, la Tienda Play queda abierta completa y al vencer pasa a modo Kosher. Activa la suspensión de apps sin Accesibilidad y su espera en el arranque protegido.",
         tone: "grace",
         // El único nivel que pide un dato más al aplicarlo. Ver GracePeriodManager.
@@ -2664,7 +2741,7 @@ const MASTER_PROFILES = [
         id: "solo_llamadas",
         label: "Nivel 5 — Solo llamadas",
         icon: "📞",
-        summary: "Mismas protecciones unificadas (sin launcher kosher; permite zona WiFi, fondo, idioma y desinstalar apps), con la Tienda Play CERRADA: no se puede instalar nada desde la tienda.",
+        summary: "Mismas protecciones unificadas con bloqueo WebView/IAB en modo ESTRICTO y la Tienda Play CERRADA: no se puede instalar nada desde la tienda.",
         warning: "Activa la suspensión de apps si la Accesibilidad se apaga y la espera de Accesibilidad en el arranque protegido: dejá el servicio de Accesibilidad activo.",
         tone: "strict"
     },
@@ -2672,7 +2749,7 @@ const MASTER_PROFILES = [
         id: "lite",
         label: "Nivel 6 — Lite",
         icon: "🛍️",
-        summary: "Mismas protecciones unificadas (sin launcher kosher; permite zona WiFi, fondo, idioma y desinstalar apps), con la Tienda Play abierta COMPLETA: los niveles 1, 2 y 3 del catálogo.",
+        summary: "Mismas protecciones unificadas con WebView/IAB en modo ESTÁNDAR y la Tienda Play abierta COMPLETA: los niveles 1, 2 y 3 del catálogo.",
         warning: "Activa la suspensión de apps si la Accesibilidad se apaga y la espera de Accesibilidad en el arranque protegido: dejá el servicio de Accesibilidad activo.",
         tone: "work"
     },
@@ -3199,6 +3276,13 @@ if (savePresetBtn) {
             whitelistEnabled: !!dev.whitelistEnabled,
             whitelistSimulation: dev.whitelistSimulation !== false,
             whitelistSharedCdn: dev.whitelistSharedCdn !== false,
+            iabFinderEnabled: !!dev.iabFinderEnabled,
+            iabFinderSimulation: dev.iabFinderSimulation !== false,
+            iabFinderMode: dev.iabFinderMode === "strict" ? "strict" : "standard",
+            appWebViewModes: Object.values(targetApps || {})
+                .filter(a => a && a.packageName && a.webViewMode && a.webViewMode !== "inherit")
+                .map(a => `${a.packageName}=${a.webViewMode}`)
+                .sort(),
             perAppInternetBlocked: Object.values(targetApps || {})
                 .filter(a => a && a.isInternetBlocked && supportsAppInternetBlock(a.packageName))
                 .map(a => a.packageName)
@@ -3219,6 +3303,9 @@ if (savePresetBtn) {
         // Se borra la clave ANTES de firmar, para firmar exactamente lo que se guarda.
         if (!dataObj.perAppInternetBlocked || dataObj.perAppInternetBlocked.length === 0) {
             delete dataObj.perAppInternetBlocked;
+        }
+        if (!dataObj.appWebViewModes || dataObj.appWebViewModes.length === 0) {
+            delete dataObj.appWebViewModes;
         }
 
         const dataStr = canonicalizeJson(dataObj);
@@ -3758,7 +3845,10 @@ async function applyGroupPoliciesToSingleDevice(groupId, deviceId) {
             accSuspendAll: ["ENABLE_ACC_SUSPEND_ALL", "DISABLE_ACC_SUSPEND_ALL"],
             bootGateWaitAccessibility: ["ENABLE_BOOT_GATE_ACCESSIBILITY", "DISABLE_BOOT_GATE_ACCESSIBILITY"],
             bootGateEnabled: ["ENABLE_BOOT_GATE", "DISABLE_BOOT_GATE"],
-            webviewBlocked: ["BLOCK_WEBVIEW", "UNBLOCK_WEBVIEW"]
+            webviewBlocked: ["BLOCK_WEBVIEW", "UNBLOCK_WEBVIEW"],
+            iabFinderEnabled: ["ENABLE_IAB_FINDER", "DISABLE_IAB_FINDER"],
+            iabFinderStrict: ["SET_IAB_MODE_STRICT", "SET_IAB_MODE_STANDARD"],
+            iabFinderEnforce: ["DISABLE_IAB_SIMULATION", "ENABLE_IAB_SIMULATION"]
         };
 
         for (const [policyKey, mapCmds] of Object.entries(mapping)) {
@@ -3842,10 +3932,25 @@ if (groupSidebar) {
             accSuspendAll: ["ENABLE_ACC_SUSPEND_ALL", "DISABLE_ACC_SUSPEND_ALL"],
             bootGateWaitAccessibility: ["ENABLE_BOOT_GATE_ACCESSIBILITY", "DISABLE_BOOT_GATE_ACCESSIBILITY"],
             bootGateEnabled: ["ENABLE_BOOT_GATE", "DISABLE_BOOT_GATE"],
-            webviewBlocked: ["BLOCK_WEBVIEW", "UNBLOCK_WEBVIEW"]
+            webviewBlocked: ["BLOCK_WEBVIEW", "UNBLOCK_WEBVIEW"],
+            iabFinderEnabled: ["ENABLE_IAB_FINDER", "DISABLE_IAB_FINDER"],
+            iabFinderStrict: ["SET_IAB_MODE_STRICT", "SET_IAB_MODE_STANDARD"],
+            iabFinderEnforce: ["DISABLE_IAB_SIMULATION", "ENABLE_IAB_SIMULATION"]
         } [policyKey];
         
         if (!mapping) return;
+        if (policyKey === "iabFinderEnforce" && active) {
+            if (!confirm("¿Activar el bloqueo real de navegadores embebidos (IAB) en TODOS los equipos de este grupo?\n\nDejará de estar en simulación y empezará a rebotar pantallas detectadas como navegador embebido o Custom Tab.")) {
+                el.checked = false;
+                return;
+            }
+        }
+        if (policyKey === "iabFinderStrict" && active) {
+            if (!confirm("¿Activar modo ESTRICTO (bloquea WebViews grandes sin URL verificada) en TODOS los equipos de este grupo?\n\nPuede afectar bancos o apps híbridas que no tengan excepción explícita.")) {
+                el.checked = false;
+                return;
+            }
+        }
         const cmd = active ? mapping[0] : mapping[1];
         const pkgs = (policyKey === "webviewBlocked") ? ["com.android.chrome"] : null;
         
@@ -4500,6 +4605,8 @@ function renderQrPendientes() {
 
 const iabDeviceSelect = document.getElementById("iab-device");
 const iabToggleBtn = document.getElementById("iab-toggle-btn");
+const iabModeStdBtn = document.getElementById("iab-mode-std-btn");
+const iabModeStrictBtn = document.getElementById("iab-mode-strict-btn");
 const iabSimBtn = document.getElementById("iab-sim-btn");
 const iabClearBtn = document.getElementById("iab-clear-btn");
 const iabAuditList = document.getElementById("iab-audit-list");
@@ -4533,7 +4640,8 @@ function renderIabDeviceSelect() {
         const nombre = field(d, "deviceName", "") || field(d, "model", "") || id;
         const on = field(d, "iabFinderEnabled", false);
         const sim = field(d, "iabFinderSimulation", true);
-        o.textContent = nombre + (on ? (sim ? " · simulando" : " · BLOQUEANDO") : " · apagado");
+        const modeLbl = field(d, "iabFinderMode", "standard") === "strict" ? "Estricto" : "Estándar";
+        o.textContent = nombre + (on ? (sim ? ` · simulando (${modeLbl})` : ` · BLOQUEANDO (${modeLbl})`) : " · apagado");
         if (id === previo) o.selected = true;
         iabDeviceSelect.appendChild(o);
     });
@@ -4547,7 +4655,19 @@ function renderIabAudit() {
 
     const on = dev ? field(dev, "iabFinderEnabled", false) : false;
     const sim = dev ? field(dev, "iabFinderSimulation", true) : true;
+    const mode = dev ? field(dev, "iabFinderMode", "standard") : "standard";
+    const isStrict = mode === "strict";
     if (iabToggleBtn) iabToggleBtn.textContent = on ? "Apagar detector" : "Encender detector";
+    if (iabModeStdBtn) {
+        iabModeStdBtn.style.background = !isStrict && on ? "var(--accent)" : "var(--navy-medium)";
+        iabModeStdBtn.style.color = !isStrict && on ? "var(--navy-dark)" : "var(--text-light)";
+        iabModeStdBtn.textContent = !isStrict ? "✓ Modo: Estándar" : "Modo: Estándar";
+    }
+    if (iabModeStrictBtn) {
+        iabModeStrictBtn.style.background = isStrict && on ? "var(--accent)" : "var(--navy-medium)";
+        iabModeStrictBtn.style.color = isStrict && on ? "var(--navy-dark)" : "var(--text-light)";
+        iabModeStrictBtn.textContent = isStrict ? "✓ Modo: Estricto" : "Modo: Estricto";
+    }
     if (iabSimBtn) {
         iabSimBtn.textContent = sim ? "Pasar a bloquear de verdad" : "Volver a simulación";
         // No se puede pasar a bloquear un detector que está apagado: el botón lo dice
@@ -4561,6 +4681,7 @@ function renderIabAudit() {
         return;
     }
     const audit = dev.embeddedBrowserAudit || {};
+    const appModes = field(dev, "iabAppModes", {}) || {};
     const filas = Object.values(audit).filter(Boolean)
         .sort((a, b) => (b.hits || 0) - (a.hits || 0));
     iabAuditList.innerHTML = "";
@@ -4572,20 +4693,62 @@ function renderIabAudit() {
     }
     const descartadas = field(dev, "iabFinderDropped", 0);
     filas.forEach(f => {
+        const pkg = f.packageName || "";
+        const currentAppMode = appModes[String(pkg).replace(/\./g, "_")] || "inherit";
         const card = document.createElement("div");
         card.className = "group-card";
         const color = f.blocked ? "var(--alert-red)" : "var(--accent)";
         const etiqueta = f.blocked ? "bloqueada" : "solo anotada";
+        const effLbl = f.effectiveMode === "strict" ? "Estricto" : "Estándar";
         card.innerHTML =
             '<div style="display:flex; justify-content:space-between; gap:8px;">' +
               '<strong class="js-pkg" style="font-size:13px; word-break:break-all;"></strong>' +
-              '<span style="font-size:11px; font-weight:bold; white-space:nowrap; color:' + color + ';">' + etiqueta + '</span>' +
+              '<span style="font-size:11px; font-weight:bold; white-space:nowrap; color:' + color + ';">' + etiqueta + ' · ' + effLbl + '</span>' +
             '</div>' +
             '<div class="js-motivo" style="font-size:12px; color:var(--text-gray); margin-top:6px;"></div>' +
-            '<div style="font-size:11px; color:var(--text-gray); margin-top:4px;">' + (Number(f.hits) || 0) + ' vez/veces</div>';
-        // textContent: el nombre del paquete y el motivo vienen del equipo.
-        card.querySelector(".js-pkg").textContent = f.packageName || "?";
+            '<div class="js-url" style="font-size:11px; color:var(--accent); margin-top:3px; word-break:break-all;"></div>' +
+            '<div style="font-size:11px; color:var(--text-gray); margin-top:4px;">' + (Number(f.hits) || 0) + ' vez/veces' +
+              (f.antiLoopTriggered ? ' · <strong style="color:var(--accent-orange);">🛡️ Anti-bucle activado</strong>' : '') +
+              (currentAppMode !== "inherit" ? ' · Regla app: <strong>' + currentAppMode + '</strong>' : '') +
+            '</div>' +
+            '<div class="js-quick-actions" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;"></div>';
+        // textContent: el nombre del paquete, URL y el motivo vienen del equipo.
+        card.querySelector(".js-pkg").textContent = pkg || "?";
         card.querySelector(".js-motivo").textContent = f.reason || "";
+        const urlEl = card.querySelector(".js-url");
+        if (f.detectedUrl) {
+            urlEl.textContent = "URL: " + f.detectedUrl;
+        } else {
+            urlEl.remove();
+        }
+        const actionsBox = card.querySelector(".js-quick-actions");
+        if (pkg) {
+            [
+                ["allow", "Permitir"],
+                ["standard", "Estándar"],
+                ["strict", "Estricto"],
+                ["inherit", "Según perfil"]
+            ].forEach(([mVal, mTxt]) => {
+                const b = document.createElement("button");
+                b.className = "app-toggle-btn";
+                b.style.fontSize = "10px";
+                b.style.padding = "3px 7px";
+                if (currentAppMode === mVal) {
+                    b.style.borderColor = "var(--accent)";
+                    b.style.color = "var(--accent)";
+                }
+                b.textContent = mTxt;
+                b.addEventListener("click", async () => {
+                    try {
+                        const ok = await runCommandOnDevice(id, "SET_APP_WEBVIEW_MODE", [pkg], b, null, { webViewMode: mVal });
+                        if (ok) setIabStatus(`Regla para ${pkg}: ${mTxt}.`);
+                    } catch (err) {
+                        setIabStatus("Error: " + err.message, true);
+                    }
+                });
+                actionsBox.appendChild(b);
+            });
+        }
         iabAuditList.appendChild(card);
     });
     if (descartadas > 0) {
@@ -4598,6 +4761,26 @@ function renderIabAudit() {
 }
 
 iabDeviceSelect && iabDeviceSelect.addEventListener("change", renderIabAudit);
+
+iabModeStdBtn && iabModeStdBtn.addEventListener("click", async () => {
+    const id = iabDeviceSelect && iabDeviceSelect.value;
+    if (!id) { setIabStatus("Elegí un celular primero.", true); return; }
+    try {
+        const ok = await runCommandOnDevice(id, "SET_IAB_MODE_STANDARD", null, iabModeStdBtn);
+        if (ok) setIabStatus("Modo cambiado a Estándar (respeta WebViews internos de contenido).");
+        else setIabStatus("No se pudo cambiar a modo Estándar.", true);
+    } catch (e) { setIabStatus("Error: " + e.message, true); }
+});
+
+iabModeStrictBtn && iabModeStrictBtn.addEventListener("click", async () => {
+    const id = iabDeviceSelect && iabDeviceSelect.value;
+    if (!id) { setIabStatus("Elegí un celular primero.", true); return; }
+    try {
+        const ok = await runCommandOnDevice(id, "SET_IAB_MODE_STRICT", null, iabModeStrictBtn);
+        if (ok) setIabStatus("Modo cambiado a Estricto (bloquea WebViews grandes sin URL verificada).");
+        else setIabStatus("No se pudo cambiar a modo Estricto.", true);
+    } catch (e) { setIabStatus("Error: " + e.message, true); }
+});
 
 iabToggleBtn && iabToggleBtn.addEventListener("click", async () => {
     const id = iabDeviceSelect && iabDeviceSelect.value;

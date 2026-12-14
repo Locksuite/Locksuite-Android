@@ -238,6 +238,7 @@ class CommandProcessor(private val context: Context) {
         val requiresPackages = setOf(
             "HIDE_APP", "UNHIDE_APP", "SUSPEND_APP", "UNSUSPEND_APP", 
             "BLOCK_WEBVIEW", "UNBLOCK_WEBVIEW",
+            "SET_APP_WEBVIEW_MODE",
             "BLOCK_APP_INTERNET", "UNBLOCK_APP_INTERNET",
             "INSTALL_APP",
             // Las reglas DNS mandan el DOMINIO por este mismo parámetro. Van acá para
@@ -457,6 +458,13 @@ class CommandProcessor(private val context: Context) {
                     val prefs = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(context)
                     packagesList.forEach { pkg ->
                         prefs.edit().remove(com.ejemplo.locksuite.mdm.PolicyManager.KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX + pkg).apply()
+                        if (com.ejemplo.locksuite.mdm.WebViewBlockManager.getAppMode(context, pkg) ==
+                            com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.APP_MODE_ALLOW
+                        ) {
+                            com.ejemplo.locksuite.mdm.WebViewBlockManager.setAppMode(
+                                context, pkg, com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.APP_MODE_INHERIT
+                            )
+                        }
                         com.ejemplo.locksuite.mdm.WebViewBlockManager.setBlocked(context, pkg, true)
                     }
                     com.ejemplo.locksuite.mdm.PlayStoreManager.releaseWebViewOwnership(context, packagesList.toSet())
@@ -464,13 +472,35 @@ class CommandProcessor(private val context: Context) {
                     com.ejemplo.locksuite.mdm.WhitelistManager.releaseNowebOwnership(context, packagesList.toSet())
                     true
                 }
+                "SET_APP_WEBVIEW_MODE" -> {
+                    val rawMode = data["webViewMode"]
+                    val normalized = com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.normalizeAppModeOrNull(rawMode)
+                    if (normalized == null) {
+                        commandErrorReason = "Modo WebView por app desconocido: $rawMode"
+                        false
+                    } else {
+                        packagesList.all { pkg -> policyManager.setAppWebViewMode(pkg, normalized) }
+                    }
+                }
                 "UNBLOCK_WEBVIEW" -> {
                     val prefs = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(context)
+                    val isGlobalStrict = policyManager.getEmbeddedBrowserMode() ==
+                        com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.MODE_STRICT
                     packagesList.forEach { pkg ->
                         if (pkg in com.ejemplo.locksuite.mdm.WebViewBlockManager.DEFAULT_PROFILE_BLOCKED_PACKAGES) {
                             prefs.edit().putBoolean(com.ejemplo.locksuite.mdm.PolicyManager.KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX + pkg, true).apply()
                         }
                         com.ejemplo.locksuite.mdm.WebViewBlockManager.setBlocked(context, pkg, false)
+                        // H-9 #3: si el equipo está en modo global ESTRICTO y la app heredaba el perfil,
+                        // relajar a ESTÁNDAR para que el botón legado no parezca inoperante sobre WebViews de contenido.
+                        if (isGlobalStrict &&
+                            com.ejemplo.locksuite.mdm.WebViewBlockManager.getAppMode(context, pkg) ==
+                            com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.APP_MODE_INHERIT
+                        ) {
+                            com.ejemplo.locksuite.mdm.WebViewBlockManager.setAppMode(
+                                context, pkg, com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.APP_MODE_STANDARD
+                            )
+                        }
                     }
                     true
                 }
@@ -934,17 +964,20 @@ class CommandProcessor(private val context: Context) {
                     com.ejemplo.locksuite.util.FirebaseDeviceSync.syncDeviceInfo(applicationContext)
                     ok
                 }
-                // ── DETECTOR DE NAVEGADORES EMBEBIDOS (10/9/2026, B.60) ──
-                // Dos interruptores separados a propósito: encender el detector NO
-                // alcanza para que bloquee. Ver mdm/EmbeddedBrowserDetector.kt.
+                // ── DETECTOR DE NAVEGADORES EMBEBIDOS / WEBVIEWS (B.60 → B.154) ──
                 "ENABLE_IAB_FINDER" -> policyManager.setEmbeddedBrowserFinder(true)
                 "DISABLE_IAB_FINDER" -> policyManager.setEmbeddedBrowserFinder(false)
                 "ENABLE_IAB_SIMULATION" -> policyManager.setEmbeddedBrowserSimulation(true)
-                // ⚠️ Este es el que hace que empiece a bloquear de verdad. No tocarlo
-                // sin haber mirado la auditoría del panel unos días primero.
                 "DISABLE_IAB_SIMULATION" -> policyManager.setEmbeddedBrowserSimulation(false)
+                "SET_IAB_MODE_STANDARD" -> policyManager.setEmbeddedBrowserMode(
+                    com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.MODE_STANDARD
+                )
+                "SET_IAB_MODE_STRICT" -> policyManager.setEmbeddedBrowserMode(
+                    com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.MODE_STRICT
+                )
                 "CLEAR_IAB_AUDIT" -> {
                     com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.limpiarAuditoria()
+                    com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.resetAntiLoop()
                     com.ejemplo.locksuite.util.FirebaseDeviceSync
                         .syncEmbeddedBrowserState(applicationContext)
                     true

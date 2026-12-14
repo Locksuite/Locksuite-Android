@@ -20,9 +20,12 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
+import com.ejemplo.locksuite.dns.DomainRuleManager
+import com.ejemplo.locksuite.dns.DomainRuleTrie
 import com.ejemplo.locksuite.mdm.AccessibilityBouncePolicy
 import com.ejemplo.locksuite.mdm.CaptivePortalPolicy
 import com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector
+import com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector.esBloqueable
 import com.ejemplo.locksuite.mdm.GoogleAccountWebPolicy
 import com.ejemplo.locksuite.mdm.Layer3Audit
 import com.ejemplo.locksuite.mdm.MercadoPagoOffersPolicy
@@ -132,16 +135,20 @@ class LockSuiteAccessibilityService : AccessibilityService() {
          * que mataban la fluidez del equipo. Además solo corre en cambio de ventana:
          * un usuario no abre un navegador embebido nuevo cada segundo y medio.
          */
-        private const val IAB_REARM_MS = 1_500L
+        private const val IAB_REARM_MS = 900L
+        private const val IAB_CUSTOM_TAB_CONTENT_THROTTLE_MS = 700L
+        private const val IAB_FRAGMENT_CONTENT_THROTTLE_MS = 3_000L
 
         /**
-         * Cuántas cadenas como mucho junta el retrato de cada tipo (ids, editables,
-         * descripciones). Sin este tope, una pantalla con doscientos campos armaría
-         * doscientas cadenas en el hilo principal en cada cambio de ventana. Con
-         * treinta alcanza: la barra de direcciones y los controles de un navegador
-         * están arriba de todo, y el recorrido es en profundidad desde la raíz.
+         * Cuántas cadenas nativas como mucho junta el retrato de cada tipo (ids, editables,
+         * descripciones). Como `walkIab()` ya NO desciende dentro del DOM del WebView para
+         * estas listas, 80 vistas nativas alcanzan de sobra sin truncar barras inferiores.
          */
-        private const val MAX_IAB_STRINGS = 30
+        private const val MAX_IAB_STRINGS = 80
+        private const val MAX_WEBVIEW_FRAMELESS_TEXTS = 60
+        private const val MAX_WEBVIEW_FRAMELESS_NODES = 120
+        private const val MAX_WEBVIEW_FRAMELESS_DEPTH = 14
+        private const val MAX_WEBVIEW_FRAMELESS_TEXT_LEN = 110
 
         /** Pausa tras un rebote fallido en Mercado Pago, para no encadenar "atrás". */
         private const val MP_BACKOFF_MS = 4_000L
@@ -388,10 +395,16 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val captivePortalGuard: Boolean,
         /** Tapar las imágenes DE esa ventana. Se puede apagar sin apagar el guard. */
         val captivePortalCoverImages: Boolean,
-        /** Detector estructural de navegadores embebidos (B.60). APAGADO de fábrica. */
+        /** Detector estructural de navegadores embebidos (B.60 → B.154). */
         val iabFinder: Boolean,
-        /** El detector solo anota y no bloquea. ENCENDIDO de fábrica: ver B.60. */
+        /** El detector solo anota y no bloquea. En perfiles operativos se aplica en false. */
         val iabSimulation: Boolean,
+        /** Modo global del detector IAB (`standard` o `strict`). */
+        val iabMode: String,
+        /** Reglas DNS personalizadas por dominio para evaluar URLs visibles en IAB / Custom Tabs. */
+        val dnsAllowedDomains: Set<String>,
+        val dnsBlockedDomains: Set<String>,
+        val dnsRuleTrie: DomainRuleTrie,
         /** Bloquear cambio de idioma del sistema o por app (Android 13+). */
         val localeChangeBlocked: Boolean,
         /** Ventana temporal para permitir instalar apps y abrir Play Store. */
@@ -418,6 +431,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             return cached
         }
         val p = mdmPrefs
+        val (dnsAllowed, dnsBlocked) = DomainRuleManager.splitRulesFromPrefs(p)
+        val dnsTrie = DomainRuleManager.buildRuleTrieFromPrefs(p)
         val fresh = Flags(
             suspended = policyManager.isLockSuiteSuspended(),
             waStatus = policyManager.isWhatsAppBlockStatusEnabled(),
@@ -454,6 +469,12 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             // qué — este proyecto ya lo pagó en B.43, B.50 y B.15.
             iabFinder = p.getBoolean(EmbeddedBrowserDetector.KEY_ENABLED, false),
             iabSimulation = p.getBoolean(EmbeddedBrowserDetector.KEY_SIMULATION, true),
+            iabMode = EmbeddedBrowserDetector.normalizeGlobalMode(
+                p.getString(EmbeddedBrowserDetector.KEY_MODE, EmbeddedBrowserDetector.MODE_STANDARD)
+            ),
+            dnsAllowedDomains = dnsAllowed,
+            dnsBlockedDomains = dnsBlocked,
+            dnsRuleTrie = dnsTrie,
             localeChangeBlocked = policyManager.isLocaleChangeBlocked(),
             tempInstallActive = p.getBoolean(com.ejemplo.locksuite.mdm.TempInstallWindowManager.KEY_ACTIVE, false),
             takenAt = SystemClock.elapsedRealtime()
@@ -790,6 +811,9 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (packageName == LOCKSUITE_PKG) {
             if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 lockSuiteInForeground = true
+                originClearedByLauncher = true
+                clearActiveCustomTabWatch()
+                cancelIabRetries()
             }
             if (captiveOpenedAt != 0L &&
                 eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED &&
@@ -807,6 +831,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         // es un estado terminal: no tiene que esperar a que la caché venza.
         if (mdmPrefs.getBoolean("locksuite_purged", false)) {
             if (captiveOpenedAt != 0L) finishCaptivePortalSession()
+            clearActiveCustomTabWatch()
+            cancelIabRetries()
             try {
                 if (overlayManager.isBlockingMessageVisible()) overlayManager.hideBlockingMessageOverlay()
                 overlayManager.clearAll()
@@ -828,6 +854,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         // ──────────────────────────────────────────────
         if (f.suspended) {
             if (captiveOpenedAt != 0L) finishCaptivePortalSession()
+            clearActiveCustomTabWatch()
+            cancelIabRetries()
             if (overlayManager.isBlockingMessageVisible()) {
                 overlayManager.hideBlockingMessageOverlay()
             }
@@ -973,6 +1001,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         // ── Actualizar stack de paquetes de apps reales ──
+        if (packageName == "com.android.systemui" &&
+            eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) {
+            val sysCls = ev.className?.toString()?.lowercase() ?: ""
+            if (sysCls.contains("notification") || sysCls.contains("shade")) {
+                originClearedByLauncher = true
+            }
+        }
         trackPackage(packageName)
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             !WEBVIEW_PROVIDER_PACKAGES.contains(packageName) &&
@@ -1088,7 +1124,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         // ── Bloqueo de WebView ──
-        handleWebViewBlocking(packageName, eventType, ev.className?.toString())
+        handleWebViewBlocking(packageName, eventType, ev.className?.toString(), ev)
 
         // ── Rebote de Licencias y Términos Legales en Ajustes (Punto D) ──
         //
@@ -1410,19 +1446,28 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         return result
     }
 
+    private var originClearedByLauncher = false
+
     private fun trackPackage(packageName: String) {
         // Orden a propósito: primero los dos chequeos que son lookups en HashSet en
         // memoria, y recién después el que puede tocar el cache de navegadores.
         if (WEBVIEW_PROVIDER_PACKAGES.contains(packageName)) return
         if (isSystemOrInputPackage(packageName)) return
-        if (appPackageStack.firstOrNull() == packageName) return
         if (isBrowserPackage(packageName)) return
+
+        // Es una app real: restaura la atribución fresca incluso si ya estaba arriba del stack
+        // (por ejemplo, si el usuario volvió del launcher a la misma app).
+        originClearedByLauncher = false
+        if (appPackageStack.firstOrNull() == packageName) return
 
         appPackageStack.addFirst(packageName)
         if (appPackageStack.size > 5) appPackageStack.removeLast()
     }
 
     private fun getOriginApp(): String? = appPackageStack.firstOrNull()
+
+    private fun getFreshOriginApp(): String? =
+        if (originClearedByLauncher) null else appPackageStack.firstOrNull()
 
     private fun isLockSuiteWindowFocused(): Boolean {
         val match = findWindowRootForPackages(setOf(LOCKSUITE_PKG)) ?: return false
@@ -1434,23 +1479,63 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     // ──────────────────────────────────────────────
     // Lógica principal de bloqueo de WebView
     // ──────────────────────────────────────────────
-    private fun handleWebViewBlocking(packageName: String, eventType: Int, activityClass: String? = null) {
+    private fun handleWebViewBlocking(
+        packageName: String,
+        eventType: Int,
+        activityClass: String? = null,
+        event: AccessibilityEvent? = null
+    ) {
         if (WEBVIEW_PROVIDER_PACKAGES.contains(packageName)) {
             if (lockSuiteInForeground && isLockSuiteWindowFocused()) {
                 if (VERBOSE) Log.d(TAG, "WebView provider dentro de LockSuite en foco: permitido ($packageName)")
                 return
             }
-            val originApp = getOriginApp()
+            // H-6: Custom Tab de portal cautivo Wi-Fi bajo vigilancia de CaptivePortalPolicy.
+            if (captiveCustomTabActive && packageName == captivePortalPkg) {
+                return
+            }
+            val originApp = getFreshOriginApp()
             if (VERBOSE) Log.d(TAG, "WebView provider detectado. originApp=$originApp")
             if (originApp != null && WebViewBlockManager.isBlocked(this, originApp)) {
                 Log.w(TAG, "🚫 Bloqueando WebView de $originApp (provider=$packageName)")
                 triggerBlock(originApp, triggerPkg = packageName, isFocused = isPackageWindowFocused(packageName))
+                return
+            }
+            // H-7 #2: com.android.chrome está tanto en WEBVIEW_PROVIDER_PACKAGES como en navegadores;
+            // respetar el bloqueo directo sobre el navegador si el admin lo marcó.
+            if (isBrowserPackage(packageName) && WebViewBlockManager.isBlocked(this, packageName)) {
+                checkAndBlockWebViewInTree(packageName, eventType)
+                return
+            }
+            // H-7 #3/#4 (fail-closed): si no hay origen fresco (tras Launcher/notificación o reinicio
+            // de Accesibilidad), evaluar atribuyendo al propio paquete de ventana (hereda política global).
+            val effectiveSubject = if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                activeAllowedCustomTabPkg == packageName &&
+                activeAllowedCustomTabSubject != null
+            ) {
+                activeAllowedCustomTabSubject!!
+            } else {
+                originApp?.takeIf { it != packageName } ?: packageName
+            }
+            if (!WebViewBlockManager.isBlocked(this, effectiveSubject)) {
+                maybeDetectEmbeddedBrowser(
+                    subjectPkg = effectiveSubject,
+                    windowPkg = packageName,
+                    eventType = eventType,
+                    activityClass = activityClass,
+                    fromWebViewOrBrowserWindow = true,
+                    event = event
+                )
             }
             return
         }
 
         if (isBrowserPackage(packageName)) {
-            val originApp = getOriginApp()
+            // H-6: Custom Tab de portal cautivo Wi-Fi bajo vigilancia de CaptivePortalPolicy.
+            if (captiveCustomTabActive && packageName == captivePortalPkg) {
+                return
+            }
+            val originApp = getFreshOriginApp()
             if (VERBOSE) Log.d(TAG, "Browser detectado. originApp=$originApp")
             if (originApp != null && originApp != packageName && WebViewBlockManager.isBlocked(this, originApp)) {
                 Log.w(TAG, "🚫 Bloqueando Custom Tab/Browser de $originApp (browser=$packageName)")
@@ -1459,146 +1544,428 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             }
             if (WebViewBlockManager.isBlocked(this, packageName)) {
                 checkAndBlockWebViewInTree(packageName, eventType)
+                return
+            }
+            val effectiveSubject = if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                activeAllowedCustomTabPkg == packageName &&
+                activeAllowedCustomTabSubject != null
+            ) {
+                activeAllowedCustomTabSubject!!
+            } else {
+                originApp?.takeIf { it != packageName } ?: packageName
+            }
+            if (!WebViewBlockManager.isBlocked(this, effectiveSubject)) {
+                maybeDetectEmbeddedBrowser(
+                    subjectPkg = effectiveSubject,
+                    windowPkg = packageName,
+                    eventType = eventType,
+                    activityClass = activityClass,
+                    fromWebViewOrBrowserWindow = true,
+                    event = event
+                )
             }
             return
         }
 
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            activeAllowedCustomTabPkg != null &&
+            packageName != activeAllowedCustomTabPkg &&
+            !isSystemOrInputPackage(packageName)
+        ) {
+            clearActiveCustomTabWatch()
+        }
+
         if (!WebViewBlockManager.isBlocked(this, packageName)) {
-            // ── B.60 — DETECTOR ESTRUCTURAL DE NAVEGADORES EMBEBIDOS ──
-            //
-            // Acá abajo está el agujero que B.44 dejó anotado: si la app no está
-            // marcada en WebViewBlockManager, hasta hoy se volvía sin mirar nada. O
-            // sea que la postura por omisión era PERMITIR, y cada app nueva con un
-            // navegador adentro era "una en la que no pensamos".
-            //
-            // El detector va JUSTO ACÁ y no antes, y eso importa: las dos ramas de
-            // arriba (proveedor de WebView y navegador declarado) siguen mandando
-            // igual que siempre, así que esto no puede cambiar el comportamiento de
-            // nada que ya funcionaba — solo cubre el camino que antes no hacía nada.
-            maybeDetectEmbeddedBrowser(packageName, eventType, activityClass)
+            // ── B.60 → B.154 — DETECTOR ESTRUCTURAL DE NAVEGADORES EMBEBIDOS / CUSTOM TABS ──
+            maybeDetectEmbeddedBrowser(
+                subjectPkg = packageName,
+                windowPkg = packageName,
+                eventType = eventType,
+                activityClass = activityClass,
+                fromWebViewOrBrowserWindow = false,
+                event = event
+            )
             return
         }
         checkAndBlockWebViewInTree(packageName, eventType)
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // DETECTOR ESTRUCTURAL DE NAVEGADORES EMBEBIDOS (10/9/2026, B.60)
+    // DETECTOR ESTRUCTURAL DE NAVEGADORES EMBEBIDOS (10/9/2026, B.60 → B.154)
     // Ver mdm/EmbeddedBrowserDetector.kt: toda la decisión vive allá, en una
     // función pura con banco de pruebas. Acá está solo el retrato y el freno.
     // ─────────────────────────────────────────────────────────────────────────
 
-    private var lastIabScanPkg: String? = null
+    private var lastIabScanKey: String? = null
     private var lastIabScanAt = 0L
-    private var pendingIabPkg: String? = null
-    private var pendingIabActivityClass: String? = null
-    private val iabDelayedScanRunnable = Runnable {
-        com.ejemplo.locksuite.util.Safe.guard("a11y.iabDelayedScan") {
-            val pkg = pendingIabPkg ?: return@guard
-            val actCls = pendingIabActivityClass
-            val f = flags()
-            if (f.suspended || !f.iabFinder || webViewBlockInProgress) return@guard
-            if (WebViewBlockManager.isBlocked(this, pkg)) return@guard
-            runIabDetection(pkg, actCls, f.iabSimulation)
-        }
+    private val iabRetryRunnables = mutableListOf<Runnable>()
+    private var activeAllowedCustomTabPkg: String? = null
+    private var activeAllowedCustomTabSubject: String? = null
+    private var activeAllowedCustomTabActivity: String? = null
+    private var lastCustomTabContentCheckAt = 0L
+    private var lastFragmentContentCheckPkg: String? = null
+    private var lastFragmentContentCheckAt = 0L
+
+    private fun cancelIabRetries() {
+        iabRetryRunnables.forEach { mainHandler.removeCallbacks(it) }
+        iabRetryRunnables.clear()
     }
 
-    private fun maybeDetectEmbeddedBrowser(packageName: String, eventType: Int, activityClass: String?) {
-        val f = flags()
-        if (!f.iabFinder) return
+    private fun clearActiveCustomTabWatch() {
+        activeAllowedCustomTabPkg = null
+        activeAllowedCustomTabSubject = null
+        activeAllowedCustomTabActivity = null
+        lastCustomTabContentCheckAt = 0L
+    }
 
-        // ⚠️ SOLO en cambio de ventana. `onAccessibilityEvent` corre en el HILO
-        // PRINCIPAL y el sistema lo llama hasta diez veces por segundo; un detector
-        // que recorra el árbol en cada evento es exactamente lo que B.13 tuvo que
-        // sacar de acá. Un navegador embebido aparece al abrirse una ventana.
-        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+    private fun maybeDetectEmbeddedBrowser(
+        subjectPkg: String,
+        windowPkg: String,
+        eventType: Int,
+        activityClass: String?,
+        fromWebViewOrBrowserWindow: Boolean,
+        event: AccessibilityEvent? = null
+    ) {
+        val f = flags()
+        val appMode = WebViewBlockManager.getAppMode(this, subjectPkg)
+        val plan = EmbeddedBrowserDetector.resolveEffectivePlan(
+            f.iabFinder, f.iabSimulation, f.iabMode, appMode
+        )
+        if (plan.modo == EmbeddedBrowserDetector.Modo.OFF) {
+            if (activeAllowedCustomTabPkg == windowPkg) {
+                clearActiveCustomTabWatch()
+            }
+            return
+        }
 
         val now = SystemClock.elapsedRealtime()
-        if (lastIabScanPkg == packageName && now - lastIabScanAt < IAB_REARM_MS) return
-        lastIabScanPkg = packageName
+
+        // H-2: vigilancia acotada en CONTENT_CHANGED:
+        //  1) Custom Tab permitido activo (OAuth / pagos): re-escaneo barato cada 700 ms para cortar
+        //     trampolines ("Ayuda", "Privacidad", navegación externa) sin costo fuera de Custom Tabs.
+        //  2) Apps single-Activity / Fragments / BottomSheets: re-escaneo acotado cada 3 s en
+        //     cambios de subárbol/pane.
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (activeAllowedCustomTabPkg == windowPkg) {
+                if (now - lastCustomTabContentCheckAt < IAB_CUSTOM_TAB_CONTENT_THROTTLE_MS) return
+                lastCustomTabContentCheckAt = now
+                runIabDetection(
+                    subjectPkg = activeAllowedCustomTabSubject ?: subjectPkg,
+                    windowPkg = windowPkg,
+                    activityClass = activeAllowedCustomTabActivity ?: activityClass,
+                    plan = plan,
+                    f = f,
+                    fromWebViewOrBrowserWindow = true,
+                    isFinalRetry = true
+                )
+                return
+            }
+            if (!fromWebViewOrBrowserWindow &&
+                !WEBVIEW_PROVIDER_PACKAGES.contains(windowPkg) &&
+                !isSystemOrInputPackage(windowPkg)
+            ) {
+                val types = event?.contentChangeTypes ?: 0
+                val relevantChange = types == 0 ||
+                    (types and AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) != 0 ||
+                    (types and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED) != 0 ||
+                    (types and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_TITLE) != 0
+                if (!relevantChange) return
+                if (lastFragmentContentCheckPkg == windowPkg &&
+                    now - lastFragmentContentCheckAt < IAB_FRAGMENT_CONTENT_THROTTLE_MS
+                ) {
+                    return
+                }
+                lastFragmentContentCheckPkg = windowPkg
+                lastFragmentContentCheckAt = now
+                runIabDetection(
+                    subjectPkg = subjectPkg,
+                    windowPkg = windowPkg,
+                    activityClass = activityClass,
+                    plan = plan,
+                    f = f,
+                    fromWebViewOrBrowserWindow = false,
+                    isFinalRetry = true
+                )
+            }
+            return
+        }
+
+        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+
+        val actKey = activityClass?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "*"
+        val scanKey = "$subjectPkg|$windowPkg|$actKey"
+        if (lastIabScanKey == scanKey && now - lastIabScanAt < IAB_REARM_MS) return
+        lastIabScanKey = scanKey
         lastIabScanAt = now
 
-        val outcome = runIabDetection(packageName, activityClass, f.iabSimulation)
-        mainHandler.removeCallbacks(iabDelayedScanRunnable)
-        if (!outcome) {
-            pendingIabPkg = packageName
-            pendingIabActivityClass = activityClass
-            mainHandler.postDelayed(iabDelayedScanRunnable, 600L)
+        cancelIabRetries()
+        val done = runIabDetection(
+            subjectPkg = subjectPkg,
+            windowPkg = windowPkg,
+            activityClass = activityClass,
+            plan = plan,
+            f = f,
+            fromWebViewOrBrowserWindow = fromWebViewOrBrowserWindow,
+            isFinalRetry = false
+        )
+        if (!done) {
+            val delays = if (fromWebViewOrBrowserWindow) {
+                longArrayOf(450L, 1_100L, 2_000L)
+            } else {
+                longArrayOf(550L, 1_400L)
+            }
+            delays.forEachIndexed { idx, delayMs ->
+                val isLast = idx == delays.lastIndex
+                val r = Runnable {
+                    com.ejemplo.locksuite.util.Safe.guard("a11y.iabRetryScan") {
+                        val fNow = flags()
+                        if (fNow.suspended || webViewBlockInProgress) return@guard
+                        if (WebViewBlockManager.isBlocked(this, subjectPkg)) return@guard
+                        val appModeNow = WebViewBlockManager.getAppMode(this, subjectPkg)
+                        val planNow = EmbeddedBrowserDetector.resolveEffectivePlan(
+                            fNow.iabFinder, fNow.iabSimulation, fNow.iabMode, appModeNow
+                        )
+                        if (planNow.modo == EmbeddedBrowserDetector.Modo.OFF) return@guard
+                        val finished = runIabDetection(
+                            subjectPkg = subjectPkg,
+                            windowPkg = windowPkg,
+                            activityClass = activityClass,
+                            plan = planNow,
+                            f = fNow,
+                            fromWebViewOrBrowserWindow = fromWebViewOrBrowserWindow,
+                            isFinalRetry = isLast
+                        )
+                        if (finished) {
+                            cancelIabRetries()
+                        }
+                    }
+                }
+                iabRetryRunnables.add(r)
+                mainHandler.postDelayed(r, delayMs)
+            }
         }
     }
 
-    /** Devuelve true si ya bloqueó o la pantalla está exenta (no hace falta re-escaneo diferido). */
-    private fun runIabDetection(packageName: String, activityClass: String?, simulation: Boolean): Boolean {
-        val match = findWindowRootForPackages(setOf(packageName)) ?: return false
+    /** Devuelve true si ya bloqueó, aplicó anti-bucle, armó vigilancia activa o está exento (detiene retries). */
+    private fun runIabDetection(
+        subjectPkg: String,
+        windowPkg: String,
+        activityClass: String?,
+        plan: EmbeddedBrowserDetector.EffectivePlan,
+        f: Flags,
+        fromWebViewOrBrowserWindow: Boolean,
+        isFinalRetry: Boolean
+    ): Boolean {
+        val match = findWindowRootForPackages(setOf(windowPkg)) ?: return false
         val root = match.first
         val isFocused = match.second
         val retrato = try {
-            buildIabRetrato(root, packageName, activityClass)
+            buildIabRetrato(root, subjectPkg, windowPkg, activityClass, fromWebViewOrBrowserWindow)
         } catch (e: Exception) {
-            Log.w(TAG, "IAB: no se pudo armar el retrato de $packageName: ${e.message}")
+            Log.w(TAG, "IAB: no se pudo armar el retrato de $subjectPkg: ${e.message}")
             null
         } finally {
             root.recycle()
         } ?: return false
 
+        if (fromWebViewOrBrowserWindow && !retrato.esCustomTab) {
+            val actLower = retrato.activityClass.lowercase()
+            val seemsStandaloneBrowser = actLower.contains("chrometabbed") ||
+                actLower.contains("sbrowsermain") ||
+                actLower.contains("fenix.homeactivity") ||
+                retrato.idsDeVista.any {
+                    it.contains("tab_switcher") || it.contains("tabs_button") || it.contains("new_tab_button")
+                }
+            return seemsStandaloneBrowser || isFinalRetry
+        }
+
         if (EmbeddedBrowserDetector.isExempt(retrato)) return true
 
-        val veredicto = EmbeddedBrowserDetector.evaluar(retrato)
-        if (veredicto != EmbeddedBrowserDetector.Veredicto.NAVEGADOR_EMBEBIDO) return false
+        // H-2 #4: si un Custom Tab aún muestra barra vacía, "about:blank" o "Cargando...",
+        // esperar al último escalón de la escalera (hasta 2 s) para no bloquear OAuth lento.
+        if (!isFinalRetry && retrato.esCustomTab &&
+            EmbeddedBrowserDetector.primeraUrlSaneada(retrato).isEmpty()
+        ) {
+            return false
+        }
 
-        val motivo = EmbeddedBrowserDetector.motivo(retrato)
+        val dnsResolver: (String) -> com.ejemplo.locksuite.dns.RuleType? = { f.dnsRuleTrie.resolve(it) }
+        val veredicto = EmbeddedBrowserDetector.evaluar(
+            r = retrato,
+            modo = plan.modo,
+            reglasPermitidas = f.dnsAllowedDomains,
+            reglasBloqueadas = f.dnsBlockedDomains,
+            resolveDnsRule = dnsResolver,
+            googleAccountStrict = f.googleAccountStrict
+        )
+        if (!veredicto.esBloqueable()) {
+            if (fromWebViewOrBrowserWindow &&
+                retrato.esCustomTab &&
+                veredicto == EmbeddedBrowserDetector.Veredicto.WEBVIEW_DE_CONTENIDO
+            ) {
+                activeAllowedCustomTabPkg = windowPkg
+                activeAllowedCustomTabSubject = subjectPkg
+                activeAllowedCustomTabActivity = retrato.activityClass.ifBlank { activityClass }
+                lastCustomTabContentCheckAt = SystemClock.elapsedRealtime()
+                return true
+            }
+            return false
+        }
 
-        // Se publica SIEMPRE, bloquee o no. Es la mitad que hizo usable el modo lista
-        // blanca en B.53: sin la lista de lo que habría bloqueado, encender esto es
-        // apostar a ciegas sobre un universo de apps abierto.
-        EmbeddedBrowserDetector.anotar(packageName, motivo, bloqueado = !simulation)
+        if (activeAllowedCustomTabPkg == windowPkg) {
+            clearActiveCustomTabWatch()
+        }
 
-        if (simulation) {
-            Log.i(TAG, "IAB (simulación): $packageName sería bloqueado — $motivo")
+        val motivo = EmbeddedBrowserDetector.motivo(
+            r = retrato,
+            modo = plan.modo,
+            reglasPermitidas = f.dnsAllowedDomains,
+            reglasBloqueadas = f.dnsBlockedDomains,
+            resolveDnsRule = dnsResolver,
+            googleAccountStrict = f.googleAccountStrict
+        )
+        val detectedUrl = EmbeddedBrowserDetector.primeraUrlSaneada(retrato)
+        val modeStr = EmbeddedBrowserDetector.modeLabel(plan.modo)
+
+        if (plan.simulation) {
+            EmbeddedBrowserDetector.anotar(
+                packageName = subjectPkg,
+                motivo = motivo,
+                bloqueado = false,
+                activityClass = retrato.activityClass,
+                detectedUrl = detectedUrl,
+                effectiveMode = modeStr
+            )
+            Log.i(TAG, "IAB (simulación [$modeStr]): $subjectPkg sería bloqueado — $motivo")
             return true
         }
-        Log.w(TAG, "🚫 IAB: navegador embebido en $packageName — $motivo")
-        triggerBlock(packageName, "navegador embebido: $motivo", isFocused = isFocused)
+
+        // H-1: anti-bucle EXCLUSIVO para WEBVIEW_BLOQUEADO_ESTRICTO sin Custom Tab ni URL visible.
+        // Para NAVEGADOR_EMBEBIDO persistente, escalar a GLOBAL_ACTION_HOME en lugar de aflojar.
+        val nowMs = SystemClock.elapsedRealtime()
+        val allowAntiLoop = EmbeddedBrowserDetector.isAntiLoopAllowed(veredicto, retrato)
+        var forceImmediateHome = false
+        if (allowAntiLoop) {
+            val antiLoop = EmbeddedBrowserDetector.checkAndRecordAntiLoop(
+                packageName = subjectPkg,
+                activityClass = retrato.activityClass,
+                nowMs = nowMs
+            )
+            if (!antiLoop.shouldBlock) {
+                if (antiLoop.cooldownJustStarted) {
+                    EmbeddedBrowserDetector.anotar(
+                        packageName = subjectPkg,
+                        motivo = "anti-bucle activado ($motivo)",
+                        bloqueado = false,
+                        activityClass = retrato.activityClass,
+                        detectedUrl = detectedUrl,
+                        effectiveMode = modeStr,
+                        antiLoopTriggered = true
+                    )
+                    Log.w(TAG, "🛡️ IAB anti-bucle para $subjectPkg (${retrato.activityClass}): pausa temporal tras rebotes repetidos — $motivo")
+                }
+                return true
+            }
+        } else if (veredicto == EmbeddedBrowserDetector.Veredicto.NAVEGADOR_EMBEBIDO) {
+            forceImmediateHome = EmbeddedBrowserDetector.shouldEscalateBrowserBlockToHome(subjectPkg, nowMs)
+        }
+
+        EmbeddedBrowserDetector.anotar(
+            packageName = subjectPkg,
+            motivo = motivo,
+            bloqueado = true,
+            activityClass = retrato.activityClass,
+            detectedUrl = detectedUrl,
+            effectiveMode = modeStr
+        )
+        Log.w(TAG, "🚫 IAB [$modeStr]: $subjectPkg — $motivo")
+        triggerBlock(
+            packageName = subjectPkg,
+            motivo = "navegador embebido ($modeStr): $motivo",
+            triggerPkg = if (windowPkg != subjectPkg) windowPkg else null,
+            isFocused = isFocused,
+            activityClass = retrato.activityClass,
+            allowHomeStuckAntiLoop = allowAntiLoop,
+            forceImmediateHome = forceImmediateHome
+        )
         return true
     }
 
     /**
      * Recorre el árbol UNA vez y arma el retrato. Con los mismos topes que el resto
-     * de los recorridos del archivo (`MAX_TREE_DEPTH`, `MAX_NODES_PER_SCAN`), más
-     * topes propios sobre cuántas cadenas se juntan: sin ellos, una pantalla con
-     * doscientos campos armaría doscientas cadenas en el hilo principal.
+     * de los recorridos del archivo (`MAX_TREE_DEPTH`, `MAX_NODES_PER_SCAN`).
      */
     private fun buildIabRetrato(
         root: AccessibilityNodeInfo,
-        packageName: String,
-        trackedActivityClass: String? = null
+        subjectPkg: String,
+        windowPkg: String,
+        trackedActivityClass: String? = null,
+        fromWebViewOrBrowserWindow: Boolean = false
     ): EmbeddedBrowserDetector.Retrato {
         nodeBudget = MAX_NODES_PER_SCAN
         val ids = ArrayList<String>(MAX_IAB_STRINGS)
         val editables = ArrayList<String>(MAX_IAB_STRINGS)
         val descripciones = ArrayList<String>(MAX_IAB_STRINGS)
+        val urlsBarra = ArrayList<String>(MAX_IAB_STRINGS)
+        val urlsTop = ArrayList<String>(MAX_IAB_STRINGS)
+        val barraEditableEnfocada = booleanArrayOf(false)
+        val titulosBarra = ArrayList<String>(12)
+        val webViewTextosCortos = ArrayList<String>(MAX_WEBVIEW_FRAMELESS_TEXTS)
+        val framelessBudget = intArrayOf(MAX_WEBVIEW_FRAMELESS_NODES)
         val pantalla = Rect()
         root.getBoundsInScreen(pantalla)
         val areaPantalla = (pantalla.width().toLong() * pantalla.height().toLong()).coerceAtLeast(1L)
+        val topLimitY = pantalla.top + (pantalla.height().coerceAtLeast(1) / 4)
         val mayorWebView = longArrayOf(0L)
-        var hayWebView = false
 
-        hayWebView = walkIab(root, 0, ids, editables, descripciones, mayorWebView)
+        val hayWebView = walkIab(
+            node = root,
+            depth = 0,
+            ids = ids,
+            editables = editables,
+            descripciones = descripciones,
+            urlsBarra = urlsBarra,
+            urlsTop = urlsTop,
+            barraEditableEnfocada = barraEditableEnfocada,
+            titulosBarra = titulosBarra,
+            webViewTextosCortos = webViewTextosCortos,
+            framelessBudget = framelessBudget,
+            areaPantalla = areaPantalla,
+            pantallaTop = pantalla.top,
+            topLimitY = topLimitY,
+            mayorWebView = mayorWebView
+        )
 
         val resolvedActivityClass = trackedActivityClass?.takeIf { it.isNotBlank() }
             ?: currentActivityClass(root)
+        val esCustomTab = fromWebViewOrBrowserWindow &&
+            EmbeddedBrowserDetector.isCustomTabOrEmbeddedBrowserWindow(
+                windowPkg = windowPkg,
+                activityClass = resolvedActivityClass,
+                idsDeVista = ids,
+                descripciones = descripciones
+            )
+        val rootCls = root.className?.toString()
+        val esPortalCautivo = (captiveCustomTabActive && windowPkg == captivePortalPkg) ||
+            (captiveOpenedAt != 0L && windowPkg == captivePortalPkg) ||
+            CaptivePortalPolicy.isCaptivePortalWindow(subjectPkg, resolvedActivityClass) ||
+            CaptivePortalPolicy.isCaptivePortalWindow(subjectPkg, rootCls) ||
+            CaptivePortalPolicy.isCaptivePortalWindow(windowPkg, resolvedActivityClass)
         return EmbeddedBrowserDetector.Retrato(
-            packageName = packageName,
+            packageName = subjectPkg,
             activityClass = resolvedActivityClass,
-            // El guard de portal cautivo ya sabe reconocer esa ventana; se reusa su
-            // señal en vez de estrenar una segunda forma de detectarla, que es como
-            // se termina con dos detecciones que no coinciden.
-            esPortalCautivo = CaptivePortalPolicy.isCaptivePortalWindow(packageName, resolvedActivityClass) ||
-                CaptivePortalPolicy.isCaptivePortalWindow(packageName, root.className?.toString()),
+            esPortalCautivo = esPortalCautivo,
             tieneWebView = hayWebView,
             fraccionWebView = (mayorWebView[0].toDouble() / areaPantalla.toDouble()).toFloat(),
             idsDeVista = ids,
             textosEditables = editables,
-            descripciones = descripciones
+            descripciones = descripciones,
+            esCustomTab = esCustomTab,
+            urlsBarraDireccion = urlsBarra,
+            urlsVisiblesTop = urlsTop,
+            barraEditableEnfocada = barraEditableEnfocada[0],
+            titulosBarra = titulosBarra,
+            webViewTextosCortos = webViewTextosCortos
         )
     }
 
@@ -1608,43 +1975,150 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         ids: ArrayList<String>,
         editables: ArrayList<String>,
         descripciones: ArrayList<String>,
+        urlsBarra: ArrayList<String>,
+        urlsTop: ArrayList<String>,
+        barraEditableEnfocada: BooleanArray,
+        titulosBarra: ArrayList<String>,
+        webViewTextosCortos: ArrayList<String>,
+        framelessBudget: IntArray,
+        areaPantalla: Long,
+        pantallaTop: Int,
+        topLimitY: Int,
         mayorWebView: LongArray
     ): Boolean {
         if (depth > MAX_TREE_DEPTH) return false
         if (nodeBudget-- <= 0) return false
 
-        var hayWebView = false
         val clase = node.className?.toString() ?: ""
         if (EmbeddedBrowserDetector.isWebViewClassName(clase)) {
-            hayWebView = true
             val r = Rect()
             node.getBoundsInScreen(r)
             val area = r.width().toLong() * r.height().toLong()
             if (area > mayorWebView[0]) mayorWebView[0] = area
+            // H-4 / H-5: NO descender al DOM del WebView para ids/editables/descripciones/urlsTop
+            // (evita spoofing de URL y truncado de barras nativas). Solo recolectar textos cortos
+            // aislados si el WebView ocupa ≥35 % para detectar escapes frameless hacia web abierta.
+            if (area >= (areaPantalla * 35L) / 100L &&
+                webViewTextosCortos.size < MAX_WEBVIEW_FRAMELESS_TEXTS &&
+                framelessBudget[0] > 0
+            ) {
+                collectWebViewFramelessTexts(node, 0, webViewTextosCortos, framelessBudget)
+            }
+            return true
         }
 
-        if (ids.size < MAX_IAB_STRINGS) {
-            node.viewIdResourceName?.let { ids.add(it.lowercase()) }
+        val viewIdLower = node.viewIdResourceName?.lowercase()
+        val isAddrBar = viewIdLower != null && EmbeddedBrowserDetector.isAddressBarViewId(viewIdLower)
+        val isTitleBar = viewIdLower != null && (
+            viewIdLower.endsWith(":id/title_bar") ||
+                viewIdLower.endsWith(":id/title") ||
+                viewIdLower.contains("customtab_title") ||
+                viewIdLower.contains("toolbar_title")
+            )
+        if (viewIdLower != null) {
+            if (isAddrBar || ids.size < MAX_IAB_STRINGS) {
+                ids.add(viewIdLower)
+            }
+            if (isAddrBar && urlsBarra.size < MAX_IAB_STRINGS) {
+                node.text?.toString()?.let { if (it.isNotBlank()) urlsBarra.add(it) }
+            }
+            if (isTitleBar && titulosBarra.size < 12) {
+                node.text?.toString()?.trim()?.take(160)?.let {
+                    if (it.isNotBlank()) titulosBarra.add(it)
+                }
+            }
         }
-        if (descripciones.size < MAX_IAB_STRINGS) {
+        val esContenedorNoInteractivo = (clase.endsWith("Layout") || clase.endsWith("ViewGroup")) &&
+            !node.isClickable && !node.isFocusable
+        if (!esContenedorNoInteractivo && descripciones.size < MAX_IAB_STRINGS) {
             node.contentDescription?.toString()?.let { if (it.isNotBlank()) descripciones.add(it.lowercase()) }
         }
-        // Solo los EDITABLES. Un texto de solo lectura con una dirección adentro es el
-        // subtítulo "fuente: diario.com" que muestra medio catálogo de apps; tomarlo
-        // como barra de direcciones sería el cuarto falso positivo caro del proyecto.
-        if (node.isEditable && editables.size < MAX_IAB_STRINGS) {
-            node.text?.toString()?.let { if (it.isNotBlank()) editables.add(it) }
+        if (node.isEditable) {
+            if (isAddrBar) {
+                // H-3 #3: en navegadores cuya barra URL es EditText (Samsung/Opera/Edge), ya se leyó
+                // en urlsBarra; solo marcar foco si el usuario la enfocó para escribir.
+                if (node.isFocused) {
+                    barraEditableEnfocada[0] = true
+                }
+            } else if (editables.size < MAX_IAB_STRINGS) {
+                node.text?.toString()?.let { if (it.isNotBlank()) editables.add(it) }
+            }
+        } else if (urlsTop.size < MAX_IAB_STRINGS) {
+            val txt = node.text?.toString()
+            if (!txt.isNullOrBlank() && txt.length in 4..300 && EmbeddedBrowserDetector.pareceUrl(txt)) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (r.top >= pantallaTop && r.bottom <= topLimitY) {
+                    urlsTop.add(txt)
+                }
+            }
         }
 
+        var hayWebView = false
         for (i in 0 until node.childCount) {
             val hijo = node.getChild(i) ?: continue
             try {
-                if (walkIab(hijo, depth + 1, ids, editables, descripciones, mayorWebView)) hayWebView = true
+                if (walkIab(
+                        node = hijo,
+                        depth = depth + 1,
+                        ids = ids,
+                        editables = editables,
+                        descripciones = descripciones,
+                        urlsBarra = urlsBarra,
+                        urlsTop = urlsTop,
+                        barraEditableEnfocada = barraEditableEnfocada,
+                        titulosBarra = titulosBarra,
+                        webViewTextosCortos = webViewTextosCortos,
+                        framelessBudget = framelessBudget,
+                        areaPantalla = areaPantalla,
+                        pantallaTop = pantallaTop,
+                        topLimitY = topLimitY,
+                        mayorWebView = mayorWebView
+                    )
+                ) {
+                    hayWebView = true
+                }
             } finally {
                 hijo.recycle()
             }
         }
         return hayWebView
+    }
+
+    private fun collectWebViewFramelessTexts(
+        node: AccessibilityNodeInfo,
+        depth: Int,
+        out: ArrayList<String>,
+        remainingNodes: IntArray
+    ) {
+        if (depth > MAX_WEBVIEW_FRAMELESS_DEPTH || remainingNodes[0] <= 0 || out.size >= MAX_WEBVIEW_FRAMELESS_TEXTS) {
+            return
+        }
+        remainingNodes[0]--
+        if (node.isVisibleToUser) {
+            node.text?.toString()?.trim()?.let { txt ->
+                if (txt.length in 2..MAX_WEBVIEW_FRAMELESS_TEXT_LEN && !out.contains(txt)) {
+                    out.add(txt)
+                }
+            }
+            if (out.size < MAX_WEBVIEW_FRAMELESS_TEXTS) {
+                node.contentDescription?.toString()?.trim()?.let { desc ->
+                    if (desc.length in 2..MAX_WEBVIEW_FRAMELESS_TEXT_LEN && !out.contains(desc)) {
+                        out.add(desc)
+                    }
+                }
+            }
+        }
+        if (out.size >= MAX_WEBVIEW_FRAMELESS_TEXTS || remainingNodes[0] <= 0) return
+        for (i in 0 until node.childCount) {
+            if (out.size >= MAX_WEBVIEW_FRAMELESS_TEXTS || remainingNodes[0] <= 0) break
+            val child = node.getChild(i) ?: continue
+            try {
+                collectWebViewFramelessTexts(child, depth + 1, out, remainingNodes)
+            } finally {
+                child.recycle()
+            }
+        }
     }
 
     /** Clase de la actividad en pantalla, si se puede saber. Cadena vacía si no. */
@@ -1742,7 +2216,10 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         packageName: String,
         motivo: String = "se detectó un WebView en la app",
         triggerPkg: String? = null,
-        isFocused: Boolean = true
+        isFocused: Boolean = true,
+        activityClass: String? = null,
+        allowHomeStuckAntiLoop: Boolean = false,
+        forceImmediateHome: Boolean = false
     ) {
         if (webViewBlockInProgress) return
         webViewBlockInProgress = true
@@ -1758,8 +2235,9 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 ).show()
             }
         }
-        if (!isFocused) {
-            Log.w(TAG, "🏠 WebView en ventana sin foco ($packageName), forzando HOME directo")
+        if (!isFocused || forceImmediateHome) {
+            val razonHome = if (forceImmediateHome) "navegador persistente" else "ventana sin foco"
+            Log.w(TAG, "🏠 WebView ($razonHome: $packageName), forzando HOME directo")
             performGlobalAction(GLOBAL_ACTION_HOME)
             webViewBlockInProgress = false
             return
@@ -1801,6 +2279,26 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                         if (stillThere && (!postFocused || hasWebView || (isBrowser && originMatches) || currentPkg == triggerPkg)) {
                             Log.w(TAG, "🏠 WebView persiste, forzando HOME")
                             performGlobalAction(GLOBAL_ACTION_HOME)
+                            if (allowHomeStuckAntiLoop && activityClass != null) {
+                                mainHandler.postDelayed({
+                                    com.ejemplo.locksuite.util.Safe.guard("a11y.iabHomeStuckCheck") {
+                                        val checkPkg = triggerPkg ?: packageName
+                                        val stillStuck = findWindowRootForPackages(setOf(checkPkg))
+                                        if (stillStuck != null) {
+                                            val stuckFocused = stillStuck.second
+                                            val stuckPkg = stillStuck.first.packageName?.toString() ?: ""
+                                            stillStuck.first.recycle()
+                                            if (stuckFocused && stuckPkg == checkPkg && !isSystemOrInputPackage(stuckPkg)) {
+                                                EmbeddedBrowserDetector.markHomeFallbackStuck(
+                                                    packageName,
+                                                    activityClass,
+                                                    SystemClock.elapsedRealtime()
+                                                )
+                                            }
+                                        }
+                                    }
+                                }, 900L)
+                            }
                         }
                     }
                 }
@@ -2860,6 +3358,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private var captiveOpenedAt = 0L
     /** Paquete activo de la ventana del portal cautivo (soporta NetworkStack y variantes OEM). */
     private var captivePortalPkg: String? = null
+    private var lastCaptivePortalSeenAt = 0L
+    private var captiveCustomTabActive = false
 
     /**
      * elapsedRealtime del último cambio de contenido DENTRO de la ventana del portal.
@@ -2965,11 +3465,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     private fun updateCaptivePortalState(packageName: String, className: String?) {
+        val now = SystemClock.elapsedRealtime()
         val esPortal = CaptivePortalPolicy.isCaptivePortalWindow(packageName, className)
         if (esPortal) {
+            lastCaptivePortalSeenAt = now
+            captiveCustomTabActive = false
             captivePortalPkg = packageName
             if (captiveOpenedAt == 0L) {
-                captiveOpenedAt = SystemClock.elapsedRealtime()
+                captiveOpenedAt = now
                 captiveLastActivityAt = captiveOpenedAt
                 captiveValidatedAt = 0L
                 captiveBounceInProgress = false
@@ -2994,10 +3497,39 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 mainHandler.removeCallbacks(captiveTickRunnable)
                 mainHandler.postDelayed(captiveTickRunnable, CaptivePortalPolicy.TICK_MS)
             }
-        } else if (captiveOpenedAt != 0L && !isSystemOrInputPackage(packageName)) {
-            // Si el portal cautivo sigue abierto en pantalla dividida, mantener la sesión y su cobertura.
-            if (!hasActiveCaptivePortalWindow()) {
-                finishCaptivePortalSession()
+        } else {
+            if (captiveCustomTabActive && packageName == captivePortalPkg) {
+                captiveLastActivityAt = now
+                return
+            }
+            // H-6: en Android 12+, CaptivePortalLoginActivity puede derivar el login Wi-Fi a un
+            // Chrome Custom Tab. Si acabamos de ver el portal y el Wi-Fi sigue sin validar o en
+            // estado cautivo, mantener viva la sesión de CaptivePortalPolicy sobre ese Custom Tab.
+            if ((isBrowserPackage(packageName) || WEBVIEW_PROVIDER_PACKAGES.contains(packageName)) &&
+                (captiveOpenedAt != 0L || (lastCaptivePortalSeenAt != 0L && now - lastCaptivePortalSeenAt <= 6_000L)) &&
+                isWifiCaptiveOrUnvalidated()
+            ) {
+                captiveCustomTabActive = true
+                captivePortalPkg = packageName
+                captiveLastActivityAt = now
+                if (captiveOpenedAt == 0L) {
+                    captiveOpenedAt = now
+                    captiveValidatedAt = 0L
+                    captiveBounceInProgress = false
+                    if (flags().captivePortalCoverImages) {
+                        setScrollEventsEnabled(true)
+                    }
+                    mainHandler.removeCallbacks(captiveTickRunnable)
+                    mainHandler.postDelayed(captiveTickRunnable, CaptivePortalPolicy.TICK_MS)
+                }
+                Log.i(TAG, "Portal cautivo en Custom Tab ($packageName): manteniendo vigilancia de CaptivePortalPolicy")
+                return
+            }
+            if (captiveOpenedAt != 0L && !isSystemOrInputPackage(packageName)) {
+                // Si el portal cautivo sigue abierto en pantalla dividida, mantener la sesión y su cobertura.
+                if (!hasActiveCaptivePortalWindow()) {
+                    finishCaptivePortalSession()
+                }
             }
         }
     }
@@ -3006,6 +3538,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val abierta = if (captiveOpenedAt == 0L) 0L else SystemClock.elapsedRealtime() - captiveOpenedAt
         captiveOpenedAt = 0L
         captivePortalPkg = null
+        captiveCustomTabActive = false
         captiveLastActivityAt = 0L
         captiveValidatedAt = 0L
         captiveBounceInProgress = false
@@ -3088,6 +3621,31 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             false
         } catch (e: Exception) {
             Log.w(TAG, "No se pudo consultar el estado de la red: ${e.message}")
+            false
+        }
+    }
+
+    /** H-6: ¿Hay una red Wi-Fi física marcada como portal cautivo o aún no validada? */
+    private fun isWifiCaptiveOrUnvalidated(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE)
+                as android.net.ConnectivityManager
+            @Suppress("DEPRECATION")
+            for (net in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) continue
+                val validada = caps.hasCapability(
+                    android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                )
+                val portal = caps.hasCapability(
+                    android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
+                )
+                if (portal || !validada) return true
+            }
+            false
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo consultar si Wi-Fi tiene portal cautivo: ${e.message}")
             false
         }
     }
@@ -5557,6 +6115,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(captiveTickRunnable)
         captiveOpenedAt = 0L
         captivePortalPkg = null
+        captiveCustomTabActive = false
         captiveLastActivityAt = 0L
         captiveValidatedAt = 0L
         setScrollEventsEnabled(false)
@@ -5580,6 +6139,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private fun handleUnbind(intent: Intent?): Boolean {
         com.ejemplo.locksuite.diag.DiagLog.w("a11y", "Servicio de accesibilidad desvinculado (onUnbind)")
         setScrollEventsEnabled(false)
+        cancelIabRetries()
+        clearActiveCustomTabWatch()
         if (instance === this) instance = null
         val appCtx = applicationContext
         try {
@@ -5650,7 +6211,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(mercadoPagoScanRunnable)
         mainHandler.removeCallbacks(geminiMessagesScanRunnable)
         mainHandler.removeCallbacks(santanderScanRunnable)
-        mainHandler.removeCallbacks(iabDelayedScanRunnable)
+        cancelIabRetries()
+        clearActiveCustomTabWatch()
         mainHandler.removeCallbacks(playUpdateScanRunnable)
         mainHandler.removeCallbacks(updateTickRunnable)
         mainHandler.removeCallbacks(accBounceDeferredRunnable)

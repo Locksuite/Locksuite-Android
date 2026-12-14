@@ -922,6 +922,38 @@ test("usageMetrics exige token administrador válido y verifica configuración C
   }
 });
 
+test("SET_IAB_MODE_* colapsa en buzón y SET_APP_WEBVIEW_MODE valida paquete, modo y firma HMAC", async () => {
+  seedWorld();
+  const rStd = await send({ deviceId: DEV, command: "SET_IAB_MODE_STANDARD", devicePin: PIN });
+  assert.strictEqual(rStd.statusCode, 200);
+  const rStrict = await send({ deviceId: DEV, command: "SET_IAB_MODE_STRICT", devicePin: PIN });
+  assert.strictEqual(rStrict.statusCode, 200);
+  const pendModes = Object.values(state.db.devices[DEV].pendingCommands || {}).filter(
+    (p) => p && p.family === "SET_IAB_MODE"
+  );
+  assert.strictEqual(pendModes.length, 1);
+  assert.strictEqual(pendModes[0].data.command, "SET_IAB_MODE_STRICT");
+
+  const rNoPkg = await send({ deviceId: DEV, command: "SET_APP_WEBVIEW_MODE", devicePin: PIN, webViewMode: "allow" });
+  assert.strictEqual(rNoPkg.statusCode, 400);
+
+  const rBadMode = await send({ deviceId: DEV, command: "SET_APP_WEBVIEW_MODE", devicePin: PIN, packages: ["com.waze"], webViewMode: "invalid" });
+  assert.strictEqual(rBadMode.statusCode, 400);
+
+  const rAllow = await send({ deviceId: DEV, command: "SET_APP_WEBVIEW_MODE", devicePin: PIN, packages: ["com.app.uno"], webViewMode: "allow" });
+  assert.strictEqual(rAllow.statusCode, 200, JSON.stringify(rAllow.body));
+  const rApp2 = await send({ deviceId: DEV, command: "SET_APP_WEBVIEW_MODE", devicePin: PIN, packages: ["com.app.dos"], webViewMode: "strict" });
+  assert.strictEqual(rApp2.statusCode, 200);
+
+  const appCmds = Object.values(state.db.devices[DEV].pendingCommands || {}).filter(
+    (p) => p && typeof p.family === "string" && p.family.startsWith("SET_APP_WEBVIEW_MODE|")
+  );
+  assert.strictEqual(appCmds.length, 2);
+  const fcmUno = state.fcm.find((m) => m.data.command === "SET_APP_WEBVIEW_MODE" && m.data.packages === "com.app.uno").data;
+  assert.strictEqual(fcmUno.webViewMode, "allow");
+  assert.strictEqual(fcmUno.signature, crypto.createHmac("sha256", SECRET).update(canonical(fcmUno), "utf8").digest("base64"));
+});
+
 (async () => {
   for (const t of pending) await t();
   Date.now = realNow;

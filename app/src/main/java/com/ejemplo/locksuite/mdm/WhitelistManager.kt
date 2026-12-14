@@ -550,7 +550,7 @@ class WhitelistManager(private val context: Context) {
             if (policyManager.isLockSuiteSuspended()) return
 
             val ownedSaved = (prefs().getStringSet(KEY_WHITELIST_NOWEB_OWNED, emptySet()) ?: emptySet()).toMutableSet()
-            val desired = if (isEnabled()) {
+            val rawDesired = if (isEnabled()) {
                 getDeviceCatalog().apps
                     .filter { it.status == WhitelistCatalogIo.STATUS_ENABLED && it.access == WhitelistCatalogIo.ACCESS_NOWEB }
                     .map { it.packageName }
@@ -558,6 +558,10 @@ class WhitelistManager(private val context: Context) {
             } else {
                 emptySet()
             }
+            val desired = EmbeddedBrowserDetector.filterOutAllowedWebViewApps(
+                rawDesired,
+                WebViewBlockManager.getAllAppModes(context)
+            )
 
             val currentlyBlocked = WebViewBlockManager.getBlockedPackages(context)
             var changedOwned = false

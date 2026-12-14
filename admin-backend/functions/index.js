@@ -151,6 +151,8 @@ const ALLOWED_COMMANDS = new Set([
   // por que (B.43, B.50, B.15).
   "ENABLE_IAB_FINDER", "DISABLE_IAB_FINDER",
   "ENABLE_IAB_SIMULATION", "DISABLE_IAB_SIMULATION",
+  "SET_IAB_MODE_STANDARD", "SET_IAB_MODE_STRICT",
+  "SET_APP_WEBVIEW_MODE",
   "CLEAR_IAB_AUDIT",
   // ── ALTA POR QR (10/9/2026, B.61) — ver app/receiver/DeviceAdminReceiver.kt ──
   // Aplica lo que el aprovisionamiento dejo afuera a proposito para que el equipo se
@@ -315,6 +317,7 @@ function commandFamily(command, packages) {
     [/^RESUME_LOCKSUITE$/, "SUSPEND_LOCKSUITE"],
     [/^CANCEL_UPDATE_APP$/, "UPDATE_APP"],
     [/^SET_GOOGLE_ACCOUNT_MODE_.*$/, "SET_GOOGLE_ACCOUNT_MODE"],
+    [/^SET_IAB_MODE_.*$/, "SET_IAB_MODE"],
     [/^SET_WHITELIST_(SIMULATION|ENFORCE)$/, "SET_WHITELIST_SIM"],
     [/^(SET_DOMAIN_RULE_.*|REMOVE_DOMAIN_RULE)$/, "DOMAIN_RULE"],
     [/^APPLY_(PRESET_PROFILE|MASTER_PROFILE|PROFILE)$/, "APPLY_ANY_PROFILE"],
@@ -499,7 +502,7 @@ exports.sendCommandV8 = onRequest(FUNCTION_OPTIONS, async (req, res) => {
 
     const {
       deviceId, command, packages, devicePin, rememberDevice, newPin,
-      enabled, presetJson, profileId, level, graceMs, graceTarget, durationMs, route, storeMode
+      enabled, presetJson, profileId, level, graceMs, graceTarget, durationMs, route, storeMode, webViewMode
     } = req.body || {};
 
     if (!deviceId || typeof deviceId !== "string" || !DEVICE_ID_RE.test(deviceId)) {
@@ -771,6 +774,20 @@ exports.sendCommandV8 = onRequest(FUNCTION_OPTIONS, async (req, res) => {
         return;
       }
       if (route !== "auto") payload.route = route;
+    }
+
+    if (command === "SET_APP_WEBVIEW_MODE") {
+      const APP_WEBVIEW_MODES = new Set(["inherit", "allow", "standard", "strict"]);
+      if (!payload.packages) {
+        res.status(400).json({ error: "SET_APP_WEBVIEW_MODE requiere al menos un paquete válido." });
+        return;
+      }
+      const normalizedMode = typeof webViewMode === "string" ? webViewMode.trim().toLowerCase() : "";
+      if (!APP_WEBVIEW_MODES.has(normalizedMode)) {
+        res.status(400).json({ error: `Modo WebView por app desconocido: ${webViewMode}` });
+        return;
+      }
+      payload.webViewMode = normalizedMode;
     }
 
     const ahoraFirma = Date.now();

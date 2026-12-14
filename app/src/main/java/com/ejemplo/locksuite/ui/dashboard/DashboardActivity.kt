@@ -59,6 +59,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import com.ejemplo.locksuite.mdm.AppController
 import com.ejemplo.locksuite.mdm.AppInfoData
+import com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector
 import com.ejemplo.locksuite.mdm.EnrollmentProfiles
 import com.ejemplo.locksuite.mdm.PolicyManager
 import com.ejemplo.locksuite.mdm.PolicySpec
@@ -1026,6 +1027,15 @@ fun PoliciesTabContent(context: Context) {
                         label = "Detector de navegadores embebidos (IAB)",
                         isChecked = policyManager.isEmbeddedBrowserFinderEnabled(),
                         onCheckedChange = { policyManager.setEmbeddedBrowserFinder(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
+                        key = "iabFinderStrict",
+                        label = "  ↳ Modo estricto (bloquear WebViews grandes sin URL verificada)",
+                        isChecked = policyManager.getEmbeddedBrowserMode() == EmbeddedBrowserDetector.MODE_STRICT,
+                        onCheckedChange = { strict ->
+                            val m = if (strict) EmbeddedBrowserDetector.MODE_STRICT else EmbeddedBrowserDetector.MODE_STANDARD
+                            policyManager.setEmbeddedBrowserMode(m).also { refreshKey++ }
+                        }
                     ),
                     PolicySwitchItem(
                         key = "iabFinderEnforce",
@@ -2260,6 +2270,13 @@ fun AppManagerTabContent(context: Context) {
                                     val prefs = PrefsHelper.getMdmPrefs(context)
                                     if (block) {
                                         prefs.edit().remove(PolicyManager.KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX + pkg).apply()
+                                        if (com.ejemplo.locksuite.mdm.WebViewBlockManager.getAppMode(context, pkg) ==
+                                            EmbeddedBrowserDetector.APP_MODE_ALLOW
+                                        ) {
+                                            com.ejemplo.locksuite.mdm.WebViewBlockManager.setAppMode(
+                                                context, pkg, EmbeddedBrowserDetector.APP_MODE_INHERIT
+                                            )
+                                        }
                                     } else if (pkg in com.ejemplo.locksuite.mdm.WebViewBlockManager.DEFAULT_PROFILE_BLOCKED_PACKAGES) {
                                         prefs.edit().putBoolean(PolicyManager.KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX + pkg, true).apply()
                                     }
@@ -2267,6 +2284,18 @@ fun AppManagerTabContent(context: Context) {
                                     if (success && block) {
                                         com.ejemplo.locksuite.mdm.PlayStoreManager.releaseWebViewOwnership(context, setOf(pkg))
                                         com.ejemplo.locksuite.mdm.ClassicStorePolicyManager.releaseWebViewOwnership(context, setOf(pkg))
+                                        com.ejemplo.locksuite.mdm.WhitelistManager.releaseNowebOwnership(context, setOf(pkg))
+                                    } else if (success &&
+                                        policyManager.getEmbeddedBrowserMode() == EmbeddedBrowserDetector.MODE_STRICT &&
+                                        com.ejemplo.locksuite.mdm.WebViewBlockManager.getAppMode(context, pkg) ==
+                                        EmbeddedBrowserDetector.APP_MODE_INHERIT
+                                    ) {
+                                        com.ejemplo.locksuite.mdm.WebViewBlockManager.setAppMode(
+                                            context, pkg, EmbeddedBrowserDetector.APP_MODE_STANDARD
+                                        )
+                                    }
+                                    if (success) {
+                                        com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(context)
                                     }
                                     withContext(Dispatchers.Main) {
                                         onComplete(success)
@@ -2285,6 +2314,20 @@ fun AppManagerTabContent(context: Context) {
                                             ensureVpnActiveAfterBlock()
                                         }
                                         refreshApps()
+                                    }
+                                }
+                            },
+                            onWebViewModeChange = { mode, onComplete ->
+                                scope.launch(Dispatchers.IO) {
+                                    val success = policyManager.setAppWebViewMode(app.packageName, mode)
+                                    if (success) {
+                                        com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(context)
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        onComplete(success)
+                                        if (success) {
+                                            refreshApps()
+                                        }
                                     }
                                 }
                             },
@@ -2314,6 +2357,7 @@ fun AppManagerTabContent(context: Context) {
                             onSuspendChange = { _, onComplete -> onComplete(false) },
                             onWebViewChange = { _, onComplete -> onComplete(false) },
                             onInternetChange = { _ -> },
+                            onWebViewModeChange = { _, onComplete -> onComplete(false) },
                             onUninstallClick = {}
                         )
                     }
@@ -2341,12 +2385,14 @@ fun AppRowItem(
     onSuspendChange: (Boolean, (Boolean) -> Unit) -> Unit,
     onWebViewChange: (Boolean, (Boolean) -> Unit) -> Unit,
     onInternetChange: (Boolean) -> Unit,
+    onWebViewModeChange: (String, (Boolean) -> Unit) -> Unit = { _, onComplete -> onComplete(false) },
     onUninstallClick: () -> Unit
 ) {
     var hideState by remember { mutableStateOf(app.isHidden) }
     var suspendState by remember { mutableStateOf(app.isSuspended) }
     var webviewState by remember { mutableStateOf(app.isWebViewBlocked) }
     var perAppNetState by remember { mutableStateOf(app.isInternetBlocked) }
+    var webViewModeState by remember { mutableStateOf(app.webViewMode) }
     var expanded by remember { mutableStateOf(false) }
     val supportsInternetBlock = com.ejemplo.locksuite.mdm.PerAppInternetBlockPolicy.isSupported(app.packageName)
     val context = LocalContext.current
@@ -2356,6 +2402,7 @@ fun AppRowItem(
         suspendState = app.isSuspended
         webviewState = app.isWebViewBlocked
         perAppNetState = app.isInternetBlocked
+        webViewModeState = app.webViewMode
     }
 
     Card(
@@ -2416,23 +2463,36 @@ fun AppRowItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            // Botón de desinstalar y Configuración Avanzada (solo bloqueo por dominios para apps soportadas)
-            if (!app.isCritical) {
-                if (supportsInternetBlock) {
-                    IconButton(onClick = {
-                        // Se quitó un Toast de depuración ("Engranaje presionado: $expanded")
-                        // que quedó de pruebas: le mostraba al admin un mensaje interno cada
-                        // vez que tocaba el engranaje de cada app en la lista.
-                        expanded = !expanded
-                    }) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Configuración Avanzada",
-                            tint = if (perAppNetState) Color(0xFFF5C438) else Color.White
+                if (!app.isCritical && webViewModeState != EmbeddedBrowserDetector.APP_MODE_INHERIT) {
+                    val badgeLabel = when (webViewModeState) {
+                        EmbeddedBrowserDetector.APP_MODE_ALLOW -> "IAB: Permitir"
+                        EmbeddedBrowserDetector.APP_MODE_STANDARD -> "IAB: Estándar"
+                        EmbeddedBrowserDetector.APP_MODE_STRICT -> "IAB: Estricto"
+                        else -> ""
+                    }
+                    if (badgeLabel.isNotEmpty()) {
+                        Text(
+                            text = badgeLabel,
+                            color = Color(0xFFF5C438),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+            }
+
+            // Botón de desinstalar y Configuración Avanzada (WebView/IAB por app + bloqueo por dominios)
+            if (!app.isCritical) {
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Configuración Avanzada",
+                        tint = if (perAppNetState || webViewModeState != EmbeddedBrowserDetector.APP_MODE_INHERIT) {
+                            Color(0xFFF5C438)
+                        } else {
+                            Color.White
+                        }
+                    )
                 }
 
                 IconButton(onClick = onUninstallClick) {
@@ -2552,7 +2612,7 @@ fun AppRowItem(
                 }
             }
 
-            if (expanded && supportsInternetBlock) {
+            if (expanded && !app.isCritical) {
                 HorizontalDivider(color = Color(0xFF0E141B), thickness = 1.dp)
                 Column(
                     modifier = Modifier
@@ -2560,27 +2620,93 @@ fun AppRowItem(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text("Modo WebView / IAB (esta app)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Controla navegadores embebidos solo en esta app sin cortar sus APIs normales.",
+                        color = Color.LightGray,
+                        fontSize = 11.sp
+                    )
+                    if (webviewState) {
+                        Text(
+                            "Bloqueo duro DNS+WebView activo; elegí «Permitir» para quitarlo.",
+                            color = Color(0xFFF5C438),
+                            fontSize = 11.sp
+                        )
+                    }
+                    val modeOptions = listOf(
+                        EmbeddedBrowserDetector.APP_MODE_INHERIT to "Según perfil",
+                        EmbeddedBrowserDetector.APP_MODE_ALLOW to "Permitir",
+                        EmbeddedBrowserDetector.APP_MODE_STANDARD to "Estándar",
+                        EmbeddedBrowserDetector.APP_MODE_STRICT to "Estricto"
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Bloqueo de Internet (por dominios)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("Bloquea los dominios de esta app en el filtro DNS (y datos móviles en Android 9+).", color = Color.LightGray, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = perAppNetState,
-                            onCheckedChange = { enabled ->
-                                perAppNetState = enabled
-                                onInternetChange(enabled)
-                                Toast.makeText(context, if (enabled) "Internet bloqueado en ${app.label}." else "Internet permitido en ${app.label}.", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF0E141B),
-                                checkedTrackColor = Color(0xFFF5C438)
+                        modeOptions.forEach { (modeKey, label) ->
+                            val selected = webViewModeState == modeKey
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        val previous = webViewModeState
+                                        webViewModeState = modeKey
+                                        onWebViewModeChange(modeKey) { ok ->
+                                            if (ok) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "WebView en ${app.label}: $label.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                webViewModeState = previous
+                                                Toast.makeText(
+                                                    context,
+                                                    "No se pudo cambiar modo WebView.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                label = { Text((if (selected) "✓ " else "") + label, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFFF5C438),
+                                    selectedLabelColor = Color(0xFF0E141B),
+                                    containerColor = Color(0xFF0E141B),
+                                    labelColor = Color.White
+                                )
                             )
-                        )
+                        }
+                    }
+
+                    if (supportsInternetBlock) {
+                        HorizontalDivider(color = Color(0xFF0E141B), thickness = 1.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Bloqueo de Internet (por dominios)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("Bloquea los dominios de esta app en el filtro DNS (y datos móviles en Android 9+).", color = Color.LightGray, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = perAppNetState,
+                                onCheckedChange = { enabled ->
+                                    perAppNetState = enabled
+                                    onInternetChange(enabled)
+                                    Toast.makeText(context, if (enabled) "Internet bloqueado en ${app.label}." else "Internet permitido en ${app.label}.", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF0E141B),
+                                    checkedTrackColor = Color(0xFFF5C438)
+                                )
+                            )
+                        }
                     }
                 }
             }

@@ -83,6 +83,7 @@ CLAVES_NO_BOOLEANAS = {
     "suspendedPackages",       # applyDeviceStateFromPreset: optJSONArray
     "hiddenPackages",          # applyDeviceStateFromPreset: optJSONArray
     "dnsRules",                # applyDeviceStateFromPreset: optJSONObject
+    "appWebViewModes",         # applyDeviceStateFromPreset: parseAppWebViewModesFromPreset
 }
 
 # Los tres niveles tienen que existir con el mismo id en el Kotlin y en la Cloud
@@ -121,11 +122,13 @@ def main() -> int:
     funcs = leer(FUNCTIONS_JS)
 
     export_src = bloque(pm, "fun exportPolicyPresetJson(", "private fun addDeviceStateToPreset")
+    add_estado_src = bloque(pm, "private fun addDeviceStateToPreset", "fun importPolicyPresetJson(")
     import_src = bloque(pm, "fun importPolicyPresetJson(", "private fun normalizeRestrictionKey")
     estado_src = bloque(pm, "private fun applyDeviceStateFromPreset", "// PERFILES MAESTROS DE ALTA")
 
     # ── Qué claves escribe cada lado ──────────────────────────────────────────
     escribe_export = set(re.findall(r'dataObj\.put\("([A-Za-z0-9_]+)"', export_src))
+    escribe_export |= set(re.findall(r'dataObj\.put\("([A-Za-z0-9_]+)"', add_estado_src))
     escribe_export |= set(re.findall(r'dataObj\.put\("([A-Za-z0-9_]+)"', estado_src))
 
     # En EnrollmentProfiles las claves están en los mapas `switches`; las restricciones

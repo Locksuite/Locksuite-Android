@@ -1,125 +1,111 @@
 package com.ejemplo.locksuite.mdm
 
+import com.ejemplo.locksuite.dns.RuleType
+
 /**
- * DETECTOR ESTRUCTURAL DE NAVEGADORES EMBEBIDOS (10/9/2026, B.60)
+ * DETECTOR ESTRUCTURAL Y CONTROL DE NAVEGADORES EMBEBIDOS / WEBVIEWS (B.60 → B.154)
  * ═══════════════════════════════════════════════════════════════════════════════
  *
- * El "IAB Finder" de MB Smart, traído a LockSuite. Cierra B.44 de raíz.
+ * Evolución de la Capa 3 inspirada en MB Smart ("IAB Finder" + modos Estándar / Estricto +
+ * lista de excepciones por app + lectura de URL visible + protección anti-bucle).
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * EL PROBLEMA, TAL COMO LO DEJÓ ESCRITO B.44
+ * POR QUÉ EXISTE Y CÓMO EVITA ROMPER APPS NUEVAS
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * La Capa 3 es una lista de apps CONOCIDAS y el bloqueo de WebView es **opt-in por
- * app**: `handleWebViewBlocking()` arranca con
- * `if (!WebViewBlockManager.isBlocked(this, packageName)) return`. O sea que la
- * postura por omisión del equipo es **permitir**, y cada agujero nuevo es "una app
- * en la que no pensamos". B.44 los enumeró —la app de Google, "Ayuda y comentarios",
- * el selector de fondos, Gboard, Instant Apps, el salvapantallas, Takeout, Maps, los
- * de fabricante— y van a seguir apareciendo indefinidamente.
+ * El bloqueo duro por app (`WebViewBlockManager.isBlocked`) restringe también el tráfico DNS
+ * de la app en `KosherVpnService` (`isDomainAllowedForGenericApp`), lo que rompe apps legítimas
+ * cuyos servidores o CDNs no coinciden con su packageName.
  *
- * ⚠️ **El dueño YA RECHAZÓ la lista blanca global de WebView** que proponía B.44
- * (textual: "lista blanca no quiero"; registrado en B.45). Esto NO la necesita: en
- * vez de una lista de nombres, usa una señal ESTRUCTURAL — que es exactamente la
- * regla que el proyecto ya tiene escrita en B.19 punto 3: *"si hay una señal
- * estructural —clase de actividad, view-id, componente resuelto— usarla antes que
- * una palabra"*.
+ * Este motor separa ambos mundos: la app conserva su red normal bajo el filtro DNS global, y
+ * la Capa 3 controla los WebViews y Custom Tabs en tres modos (global + por app):
  *
- * ─────────────────────────────────────────────────────────────────────────────
- * QUÉ SE CONSIDERA UN NAVEGADOR EMBEBIDO, Y POR QUÉ ESA Y NO OTRA DEFINICIÓN
- * ─────────────────────────────────────────────────────────────────────────────
- *
- * **Un WebView no es el problema. Un WebView por el que el usuario puede ir a
- * cualquier lado, sí.** Media app de este catálogo tiene WebViews adentro: la
- * pantalla de ayuda de Waze, los términos y condiciones de Mercado Pago, la ficha de
- * una app en Play Store. Bloquear "todo lo que tenga un WebView" rompería el equipo
- * entero y sería la lista blanca por la puerta de atrás.
- *
- * Lo que distingue a un navegador embebido es que **le da al usuario una forma de
- * elegir a dónde ir**: una barra de direcciones donde escribir, o el juego completo
- * de controles de navegación (atrás / adelante / recargar / abrir en el navegador).
- * Eso es una señal de estructura, no una palabra ni un nombre de paquete, y por eso
- * sirve para apps en las que nadie pensó.
+ *   · `off` / `allow` (Permitir) — no bloquea WebViews de esa app (equivale a "No protection"
+ *     en MB Smart; útil para apps híbridas/bancarias puntuales).
+ *   · `standard` (Estándar) — bloquea Chrome Custom Tabs no técnicos, navegadores embebidos con
+ *     barra de direcciones o controles de navegación, y WebViews con URL visible no autorizada.
+ *     Respeta WebViews internos de contenido sin controles de navegación (no rompe apps híbridas).
+ *   · `strict` (Estricto) — además de lo anterior, bloquea cualquier WebView grande (≥ 45% de
+ *     pantalla) salvo que verifique una URL técnica/propia permitida o una exención del sistema
+ *     o de la app. Incluye protección anti-bucle para no trabar apps híbridas.
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * POR QUÉ ES UNA FUNCIÓN PURA
+ * FUNCIÓN PURA (sin imports de Android)
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * Sin un solo import de Android. Entra un RETRATO del árbol de vistas —que el
- * servicio arma recorriéndolo una vez— y sale un veredicto. Así se le pueden correr
- * aserciones de comportamiento de verdad fuera del equipo, que es lo único que
- * agarra los errores que importan sin Gradle: es lo que se hizo con
- * `WhitelistManager.buildRules()` (B.53), `EnrollmentProfiles.buildData()` (B.57),
- * `ApkChecksum` (B.58) y `AppRequestManager` (B.59).
- *
- * ─────────────────────────────────────────────────────────────────────────────
- * ⚠️ EL FALSO POSITIVO ES CARO. ESTE PROYECTO YA LO PAGÓ TRES VECES
- * ─────────────────────────────────────────────────────────────────────────────
- *
- * Si el detector confunde una app legítima con un navegador, esa app deja de
- * funcionar y **nadie sabe por qué**:
- *
- *   · B.43 — bloqueó la administración entera de la cuenta de Google.
- *   · B.50 — dejó a un usuario sin poder conectarse al Wi-Fi de un aeropuerto y de
- *            un avión, porque le pintaba de negro la página de inicio de sesión.
- *   · B.15 punto 1 — casi no se podía abrir Ajustes.
- *
- * Por eso, tres decisiones de diseño que **no hay que "simplificar"**:
- *
- * 1. **Interruptor propio, APAGADO POR DEFECTO** ([KEY_ENABLED]).
- * 2. **MODO SIMULACIÓN primero** ([KEY_SIMULATION]): no bloquea, publica al panel
- *    qué HABRÍA bloqueado. Es la parte que hizo usable el modo lista blanca entero
- *    en B.53, y acá importa más todavía porque el universo de apps es abierto.
- * 3. **Las exclusiones se evalúan ANTES que cualquier otra cosa** y viven en la
- *    función pura, no en el servicio, para que el banco de pruebas pueda afirmar que
- *    siguen pasando de largo. Son las tres que romperían el equipo si fallaran:
- *      · **el portal cautivo** — su contenido ENTERO es un WebView, y taparlo dejó a
- *        alguien sin poder conectarse (B.46/B.50);
- *      · **el alta de cuenta de Google** (`auth.uiflows.minutemaid`) — LockSuite se
- *        instala con el equipo SIN cuenta, así que ese flujo es **el estado de
- *        fábrica del procedimiento**, no un caso raro (B.43, y el mismo error de
- *        razonamiento que costó B.41 punto 3);
- *      · **`:admin-app`** — es a propósito un WebView del panel; bloquearlo sería
- *        que el administrador no pueda administrar.
- *
- * ⚠️ Y OJO CON B.45 PUNTO 4: `googlequicksearchbox` ya está en
- * `KNOWN_BROWSER_PACKAGES`, y en `handleWebViewBlocking` "ser navegador" significa
- * otra cosa de lo que parece. Este detector corre **después** de esas dos ramas y
- * solo sobre apps que NO están marcadas en `WebViewBlockManager`: no las pisa.
+ * Todo lo que decide vive acá con tipos puros para poder probarse en JUnit sin emulador.
  */
 object EmbeddedBrowserDetector {
 
-    /** Interruptor del detector. Ausente = apagado. Ver punto 1 de arriba. */
+    /** Interruptor global del detector. Ausente en prefs = apagado hasta aplicar perfil o activar. */
     const val KEY_ENABLED = "iab_finder_enabled"
 
-    /** Modo simulación: no bloquea, solo anota. Ausente = **simulación**. */
+    /** Modo simulación: no bloquea, solo anota. En perfiles operativos se aplica en `false`. */
     const val KEY_SIMULATION = "iab_finder_simulation"
+
+    /** Modo global cuando el detector está activo (`standard` o `strict`). */
+    const val KEY_MODE = "iab_finder_mode"
+
+    const val MODE_OFF = "off"
+    const val MODE_STANDARD = "standard"
+    const val MODE_STRICT = "strict"
+
+    /** Modos configurables por aplicación individual. */
+    const val APP_MODE_INHERIT = "inherit"
+    const val APP_MODE_ALLOW = "allow"
+    const val APP_MODE_STANDARD = "standard"
+    const val APP_MODE_STRICT = "strict"
 
     /**
      * Fracción mínima de la pantalla que tiene que ocupar el WebView. Por debajo de
      * esto es un banner, un mapa embebido, un anuncio o una tarjeta: no es una
-     * pantalla de navegación y no se mira.
+     * pantalla de navegación y no se toca.
      */
     const val FRACCION_MINIMA = 0.45f
 
+    /** Parámetros de protección anti-bucle para apps híbridas (Cordova / Ionic / bancos). */
+    const val ANTI_LOOP_WINDOW_MS = 12_000L
+    const val ANTI_LOOP_MAX_BOUNCES = 2
+    const val ANTI_LOOP_COOLDOWN_MS = 20_000L
+    const val ANTI_LOOP_HOME_STUCK_COOLDOWN_MS = 30_000L
+
+    enum class Modo {
+        OFF,
+        STANDARD,
+        STRICT
+    }
+
     enum class Veredicto {
-        /** No hay WebView, o está excluido, o es demasiado chico. */
+        /** No hay WebView, o está excluido, o es demasiado chico, o el modo efectivo es OFF. */
         NO_ES_NAVEGADOR,
 
-        /** Hay un WebView grande, pero el usuario no puede elegir a dónde ir. */
+        /** Hay un WebView grande permitido (contenido interno sin navegación libre o URL autorizada). */
         WEBVIEW_DE_CONTENIDO,
 
-        /** Hay un WebView y una forma de navegar libremente. */
-        NAVEGADOR_EMBEBIDO
+        /** Hay un navegador embebido / Custom Tab / barra de direcciones / URL prohibida. */
+        NAVEGADOR_EMBEBIDO,
+
+        /** En modo ESTRICTO, WebView grande sin URL verificada en whitelist técnica/reglas/app. */
+        WEBVIEW_BLOQUEADO_ESTRICTO
     }
+
+    fun Veredicto.esBloqueable(): Boolean =
+        this == Veredicto.NAVEGADOR_EMBEBIDO || this == Veredicto.WEBVIEW_BLOQUEADO_ESTRICTO
+
+    data class EffectivePlan(
+        val modo: Modo,
+        val simulation: Boolean
+    )
+
+    data class UrlInfo(
+        val host: String,
+        val path: String,
+        val sanitized: String
+    )
 
     /**
      * Retrato del árbol de vistas. Lo arma el servicio en UN recorrido, con el tope
-     * de profundidad y el presupuesto de nodos que ya usan todos los recorridos del
-     * archivo (`MAX_TREE_DEPTH = 40`, `MAX_NODES_PER_SCAN = 2500`).
-     *
-     * Todo lo que entra acá es texto ya extraído: esta clase nunca toca un
-     * `AccessibilityNodeInfo`, que es lo que la mantiene pura y probable.
+     * de profundidad y el presupuesto de nodos del archivo.
      */
     data class Retrato(
         val packageName: String,
@@ -135,109 +121,642 @@ object EmbeddedBrowserDetector {
         /** Texto de los campos EDITABLES visibles. */
         val textosEditables: List<String> = emptyList(),
         /** `contentDescription` de los botones/imágenes, ya en minúsculas. */
-        val descripciones: List<String> = emptyList()
+        val descripciones: List<String> = emptyList(),
+        /** Ventana abierta como Custom Tab / HTML Viewer / navegador auxiliar atribuido a esta app. */
+        val esCustomTab: Boolean = false,
+        /** Textos encontrados en barras de dirección (`IDS_BARRA_URL` o editables) o Custom Tabs. */
+        val urlsBarraDireccion: List<String> = emptyList(),
+        /** URLs/hosts de solo lectura visibles en el cuarto superior de la pantalla. */
+        val urlsVisiblesTop: List<String> = emptyList(),
+        /** Indica si la barra de direcciones editable tiene el foco del teclado en este instante. */
+        val barraEditableEnfocada: Boolean = false,
+        /** Títulos cortos de la barra nativa del Custom Tab (p. ej. `title_bar`). */
+        val titulosBarra: List<String> = emptyList(),
+        /** Textos cortos normalizados dentro de un WebView grande (solo para escapes frameless). */
+        val webViewTextosCortos: List<String> = emptyList()
     )
 
     /**
-     * Paquetes que nunca se miran, con el motivo al lado. Una lista de excepciones
-     * sin motivos escritos se convierte en el lugar donde se esconden los bugs.
+     * Paquetes que nunca se miran, con el motivo al lado.
      */
     private val PAQUETES_EXENTOS = mapOf(
-        // Es a propósito un WebView del panel: bloquearlo es que el administrador no
-        // pueda administrar. Ver la sección ":admin-app" del contexto.
         "com.ejemplo.locksuite.admin" to "es el panel de administración",
         "com.ejemplo.locksuite" to "es LockSuite",
-        // El flujo de actualización de Play Store lo maneja la Capa 3 con su propia
-        // automatización (UpdateFlowManager, B.14/B.41/B.54). Meter otro detector en
-        // esa pantalla es pelearse con el flujo propio.
         "com.android.vending" to "su flujo lo maneja UpdateFlowManager",
-        // Ventana de inicio de sesión de portal cautivo (AOSP y Google / Samsung)
         "com.android.captiveportallogin" to "portal cautivo AOSP",
         "com.google.android.captiveportallogin" to "portal cautivo Google / Samsung"
     )
 
     /**
-     * Fragmentos de clase de actividad que marcan un flujo del sistema que **no se
-     * toca**. Se comparan en minúsculas y por contenido, porque el nombre completo
-     * cambia entre versiones de Android y de Play Services.
+     * Apps que cuentan con su propia política quirúrgica de Capa 3 para WebViews internos.
+     * En modo `STRICT`, sus pantallas de WebView de contenido (sin barra URL ni Custom Tab)
+     * delegan a su política dedicada (`MercadoPagoOffersPolicy`, `SantanderBlockPolicy`) para
+     * no romper pagos ni operatoria bancaria legítima. Si abren un navegador embebido o URL
+     * prohibida, sí se bloquean.
+     */
+    private val PAQUETES_POLITICA_QUIRURGICA = setOf(
+        "com.mercadopago.wallet",
+        SantanderBlockPolicy.PKG_SANTANDER
+    )
+
+    /**
+     * Paquetes críticos del sistema y autenticadores cuya UI propia no debe ser bloqueada a
+     * ciegas en modo `STRICT` cuando carecen de URL visible o controles de navegador (evita
+     * romper Ajustes, cuenta Google, Passkeys, instaladores o teléfono). Si abren un navegador
+     * embebido con barra URL o controles, igual se bloquea (salvo actividades exentas).
+     */
+    private val PAQUETES_SISTEMA_SEGUROS_ESTRICTO = setOf(
+        "com.google.android.gms",
+        "com.android.settings",
+        "com.android.systemui",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.dialer",
+        "com.google.android.dialer",
+        "com.samsung.android.dialer",
+        "com.android.phone",
+        "com.android.incallui",
+        "com.samsung.android.incallui",
+        "com.android.contacts",
+        "com.google.android.contacts",
+        "com.samsung.android.contacts",
+        "com.osp.app.signin",
+        "com.samsung.android.mobileservice",
+        "com.samsung.android.kgclient",
+        "com.xiaomi.account",
+        "com.miui.securitycenter",
+        "com.google.android.gsf",
+        "com.android.settings.intelligence",
+        "com.android.documentsui",
+        "com.google.android.documentsui",
+        "com.android.providers.downloads.ui",
+        "com.android.apps.work.clouddpc",
+        "com.google.android.apps.work.clouddpc",
+        "com.google.android.setupwizard"
+    )
+
+    /**
+     * Aplicaciones cuyo WebView interno muestra contenido propio legítimo (correo, productividad,
+     * billeteras/catálogo kosher), donde el usuario lee contenido propio y los enlaces externos
+     * abren Custom Tabs o URLs visibles. En `STRICT` no se bloquean por el mero hecho de tener
+     * WebView grande sin barra URL, pero siguen sujetas a Custom Tabs, barras URL, controles de
+     * navegación y URLs prohibidas.
+     */
+    private val PAQUETES_WEBVIEW_INTERNO_CONOCIDO = setOf(
+        "com.google.android.gm",
+        "com.microsoft.office.outlook",
+        "com.samsung.android.email.provider",
+        "net.thunderbird.android",
+        "com.fsck.k9",
+        "com.google.android.apps.walletnfcrel",
+        "com.google.android.apps.docs",
+        "com.google.android.apps.docs.editors.docs",
+        "com.google.android.apps.docs.editors.sheets",
+        "com.google.android.apps.docs.editors.slides",
+        "com.google.android.calendar",
+        "com.google.android.keep",
+        "com.google.android.apps.chromecast.app",
+        "com.beatmobile.ak",
+        "life.channel.accurate.local.weather.forecast",
+        "com.tuya.smartlife",
+        "ar.com.personalpay",
+        "com.ubercab"
+    )
+
+    /** Apps de correo/mensajería excluidas de detección frameless por texto (pueden citar enlaces). */
+    private val PAQUETES_SIN_DETECCION_FRAMELESS = setOf(
+        "com.google.android.gm",
+        "com.microsoft.office.outlook",
+        "com.samsung.android.email.provider",
+        "net.thunderbird.android",
+        "com.fsck.k9",
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "com.google.android.apps.messaging",
+        "com.google.android.apps.dynamite"
+    )
+
+    /**
+     * Fragmentos de clase de actividad que marcan un flujo del sistema que nunca se rebota.
      */
     private val ACTIVIDADES_EXENTAS = listOf(
-        // Alta de cuenta de Google. B.43: el equipo se instala SIN cuenta, así que
-        // este flujo es el estado de fábrica del procedimiento.
         "minutemaid",
         "auth.uiflows",
-        // Asistente de configuración inicial del equipo.
+        "authzen",
+        "signin.ui",
+        "fido.u2f",
+        "hybridauthenticate",
         "setupwizard",
         "com.android.settings.suggested",
-        // La ventana del portal cautivo, además del flag de [Retrato.esPortalCautivo]:
-        // dos caminos para lo mismo porque es la exclusión que ya rompió el equipo una
-        // vez (B.50) y no conviene que dependa de una sola señal.
         "captiveportal"
     )
 
     /**
-     * `viewIdResourceName` que solo aparecen en una barra de direcciones de verdad.
-     *
-     * ⚠️ Acá NO va `search_box` ni `search_bar`, y es deliberado: media app de
-     * compras tiene un WebView y un buscador propio, y ese buscador **no** deja ir a
-     * cualquier lado. Meterlo sería estrenar el cuarto falso positivo caro del
-     * proyecto.
+     * `viewIdResourceName` que identifican una barra de direcciones real.
+     * Acá NO va `search_box` ni `search_bar` para no romper buscadores propios de apps de compras.
      */
     private val IDS_BARRA_URL = listOf(
         "url_bar", "urlbar", "url_field", "url_input", "edit_url",
-        "omnibox", "address_bar", "addressbar", "location_bar", "toolbar_url"
+        "omnibox", "address_bar", "addressbar", "location_bar", "toolbar_url",
+        "customtab_url", "sbrowser_url", "mozac_browser_toolbar_origin_view",
+        "webview_url", "iab_url", "browser_url", "browser_address",
+        "url_text", "url_view"
     )
 
-    /**
-     * Controles de navegación, **agrupados por FUNCIÓN**. Se piden dos funciones
-     * DISTINTAS, no dos palabras.
-     *
-     * ⚠️ Que estén agrupados no es cosmético: el banco de pruebas encontró que una
-     * lista plana daba un falso positivo carísimo. `SwipeRefreshLayout` es el widget
-     * de "deslizar para actualizar" que tiene media app de Android, y su view-id
-     * (`swipe_refresh_layout`) contiene `refresh`; si además la pantalla tiene un
-     * botón cuya descripción dice `recargar`, una lista plana cuenta DOS y bloquea la
-     * app. Pero `refresh` y `recargar` **son el mismo control en dos idiomas**. Con
-     * las funciones agrupadas, eso cuenta uno y no alcanza — que es lo correcto.
-     *
-     * Por el mismo motivo `atrás`/`back` no figura en ninguna lista: está en
-     * absolutamente todas las pantallas de Android.
-     */
-    private val CONTROLES_NAVEGACION = mapOf(
-        "adelante" to listOf("forward", "adelante"),
-        "recargar" to listOf("reload", "refresh", "recargar", "volver a cargar"),
-        "abrir_afuera" to listOf("open_in_browser", "abrir en el navegador", "open in browser",
-                                 "open_in_new", "abrir en chrome"),
-        "detener" to listOf("stop_loading", "detener carga"),
-        "favorito" to listOf("bookmark", "marcador", "agregar a marcadores", "añadir a marcadores"),
-        "compartir_enlace" to listOf("copy_link", "copiar enlace", "copy_url", "copiar dirección")
+    private val REFRESH_CONTAINER_EXCLUDES = listOf(
+        "swipe_refresh", "swiperefresh", "pull_to_refresh", "pulltorefresh",
+        "refresh_layout", "refreshlayout", "refresh_container"
     )
 
+    private val FORWARD_EXCLUDES = listOf(
+        "forward_message", "fast_forward", "fastforward", "reenviar",
+        "forward_email", "forward_mail"
+    )
+
+    private val FORWARD_ID_MARKERS = listOf(
+        "go_forward", "nav_forward", "web_forward", "browser_forward",
+        "menu_forward", "btn_forward", "action_forward", "forward_button", "forward_btn"
+    )
+
+    private val FORWARD_DESC_EXACT = setOf(
+        "forward", "go forward", "navigate forward",
+        "adelante", "ir adelante", "navegar hacia adelante",
+        "avançar", "avancar",
+        "קדימה", "הבא בדפדפן"
+    )
+
+    private val RELOAD_MARKERS = listOf(
+        "reload", "recargar", "volver a cargar",
+        "רענון", "טען מחדש", "טעינה מחדש",
+        "recarregar", "refresh"
+    )
+
+    private val OPEN_EXTERNAL_MARKERS = listOf(
+        "open_in_browser", "abrir en el navegador", "open in browser",
+        "open_in_new", "abrir en chrome",
+        "פתח בדפדפן", "פתיחה בדפדפן", "פתח ב-chrome", "פתיחה ב-chrome",
+        "abrir no navegador", "abrir no chrome"
+    )
+
+    private val STOP_LOADING_MARKERS = listOf(
+        "stop_loading", "detener carga", "עצור טעינה", "parar carregamento"
+    )
+
+    private val BOOKMARK_WEB_MARKERS = listOf(
+        "add_bookmark", "browser_bookmark", "bookmark_this_page", "bookmark_page",
+        "agregar a marcadores", "añadir a marcadores",
+        "הוסף לסימניות", "adicionar aos favoritos"
+    )
+
+    private val COPY_LINK_MARKERS = listOf(
+        "copy_link", "copiar enlace", "copy_url", "copiar dirección", "copiar direccion",
+        "העתק קישור", "העתקת קישור", "העתקת הקישור", "copiar link"
+    )
+
+    /** Marcadores de clase de motor Web embebido (WebView, Chromium, Crosswalk, GeckoView, Tencent X5/SMTT). */
+    private val WEBVIEW_CLASS_MARKERS = listOf(
+        "webview", "webkit", "chromium", "renderframe", "xwalk", "geckoview", "smtt"
+    )
+
+    /** Tokens genéricos de packageName que no identifican el dominio propio de una app. */
+    private val GENERIC_PKG_TOKENS = setOf(
+        "com", "org", "net", "io", "ar", "co", "il", "br", "mx", "uy", "cl", "pe", "es", "uk",
+        "android", "apps", "app", "client", "passenger", "mobile", "movil", "user", "play",
+        "mbanking", "wallet", "official", "free", "pro", "lite", "beta",
+        "google", "samsung", "microsoft", "apple", "meta", "amazon", "xiaomi", "miui", "sec",
+        "system", "application", "banking", "bank", "pay", "payment", "payments", "mail", "email",
+        "chat", "music", "video", "news", "info", "life", "channel", "local", "weather",
+        "forecast", "accurate", "home", "smart", "shop", "store", "market", "cloud", "digital",
+        "online", "portal", "web", "browser", "search", "view", "viewer", "player", "live",
+        "plus", "world", "today", "work", "business", "admin", "panel", "global", "latam",
+        "arg", "esp", "isr", "usa", "dev", "gov", "gob", "edu", "site", "tech", "media"
+    )
+
+    private val NON_URL_FILE_EXTENSIONS = setOf(
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt",
+        "jpg", "jpeg", "png", "gif", "webp", "svg", "heic", "bmp", "ico",
+        "mp3", "wav", "ogg", "m4a", "aac", "flac", "mp4", "mkv", "mov", "avi", "webm",
+        "zip", "rar", "7z", "tar", "gz", "apk", "aab", "xapk", "apks", "apkm", "exe", "dmg",
+        "json", "xml", "yaml", "yml", "log", "bak", "tmp", "vcf", "ics", "eml", "locksuite",
+        "kt", "java", "js", "ts", "py", "html", "htm", "css", "php", "sh", "bat", "ps1"
+    )
+
+    private val ANDROID_PACKAGE_ROOTS = setOf(
+        "com", "org", "net", "android", "androidx", "java", "kotlin"
+    )
+
+    private val INVALID_TWO_LETTER_TLDS = setOf(
+        "kt", "js", "ts", "db", "gz", "xz", "jr", "dr", "mr", "ms", "sr", "st", "nd", "rd", "th"
+    )
+
+    private val COMMON_VALID_GTLDS = setOf(
+        "com", "org", "net", "edu", "gov", "gob", "mil", "int", "info", "biz", "io", "app", "dev",
+        "web", "site", "online", "store", "shop", "cloud", "tech", "media", "news", "blog", "live",
+        "tv", "me", "ai", "co", "gg", "xyz", "top", "pro", "page", "link", "google", "goog",
+        "bank", "pay", "aero", "travel", "health", "club", "fun", "world", "today", "digital",
+        "agency", "studio", "email", "chat", "social", "video", "music", "games", "game", "wiki",
+        "tube", "porn", "xxx", "adult", "sex", "name", "mobi", "asia", "jobs", "tel", "cat",
+        "coop", "museum", "post", "onion", "local", "download", "stream", "click", "work",
+        "space", "vip", "win", "bid", "loan", "men", "date", "faith", "review", "party",
+        "racing", "trade", "science", "network", "services", "solutions", "systems", "support",
+        "center", "group", "company", "finance", "money", "cash", "bet", "casino", "poker",
+        "dating", "cam", "cams", "sexy", "webcam", "goo"
+    )
+
+    private val SECOND_LEVEL_PUBLIC_SUFFIX_LABELS = setOf(
+        "com", "co", "org", "net", "edu", "gov", "gob", "ac", "mil"
+    )
+
+    private val BLOCK_ALWAYS_SET: Set<String> by lazy {
+        WhitelistCatalog.BLOCK_ALWAYS.map { it.lowercase().trimEnd('.') }.toSet()
+    }
+
+    private val ML_MP_AUTH_REGEX =
+        Regex("^(auth|checkout|login)\\.mercadopago\\.(com|com\\.(ar|br|mx|uy|co|pe|ve|ec)|cl)$")
+    private val ML_AUTH_REGEX =
+        Regex("^(auth|login-mobile|mobile)\\.mercadolibre\\.(com|com\\.(ar|br|mx|uy|co|pe|ve|ec)|cl)$")
+
+    /** Dominios técnicos permitidos en IAB / Custom Tabs (OAuth, pagos/3DS, captcha, portales). */
+    private val TECHNICAL_ALLOWED_EXACT_HOSTS = setOf(
+        // OAuth / SSO
+        "accounts.google.com",
+        "gds.google.com",
+        "appleid.apple.com",
+        "idmsa.apple.com",
+        "login.microsoftonline.com",
+        "login.live.com",
+        "account.live.com",
+        "login.microsoft.com",
+        "login.windows.net",
+        "sts.windows.net",
+        // Captcha
+        "recaptcha.net",
+        "www.recaptcha.net",
+        "hcaptcha.com",
+        "newassets.hcaptcha.com",
+        "challenges.cloudflare.com",
+        "turnstile.cloudflare.com",
+        // Pagos / 3DS
+        "checkout.stripe.com",
+        "js.stripe.com",
+        "hooks.stripe.com",
+        "m.stripe.network",
+        "checkout.paypal.com",
+        "auth.paypal.com",
+        "sandbox.paypal.com",
+        "pay.google.com",
+        "payments.google.com",
+        "secure.payu.com",
+        "checkout.payu.com",
+        "visacheckout.com",
+        "src.mastercard.com",
+        "checkout.square.site",
+        "connect.squareup.com",
+        // Conectividad del sistema
+        "captive.apple.com",
+        "connectivitycheck.gstatic.com",
+        "connectivitycheck.android.com",
+        "msftconnecttest.com",
+        "detectportal.firefox.com"
+    )
+
+    private val TECHNICAL_ALLOWED_SUFFIXES = setOf(
+        "auth0.com",
+        "okta.com",
+        "oktapreview.com",
+        "onelogin.com",
+        "pingidentity.com",
+        "b2clogin.com",
+        "amazoncognito.com",
+        "cardinalcommerce.com",
+        "arcot.com",
+        "adyen.com",
+        "braintreegateway.com",
+        "decidir.com",
+        "payway.com.ar",
+        "prisma.com.ar",
+        "todopago.com.ar",
+        "tranzila.com",
+        "cardcom.co.il",
+        "meshulam.co.il",
+        "bitpay.co.il",
+        "hyp.co.il",
+        "yaad.net",
+        "pelecard.com",
+        "creditguard.co.il"
+    )
+
+    /** Prefijos simbólicos inocuos que algunos navegadores/Custom Tabs anteponen a la URL. */
+    private val URL_LEADING_PREFIXES = listOf("🔒", "🔓", "ⓘ", "ℹ", "⚠", "•")
+
+    fun normalizeGlobalMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        MODE_STRICT, "estricto" -> MODE_STRICT
+        else -> MODE_STANDARD
+    }
+
+    fun normalizeGlobalModeOrNull(raw: String?): String? = when (raw?.trim()?.lowercase()) {
+        MODE_STANDARD, "estandar", "estándar" -> MODE_STANDARD
+        MODE_STRICT, "estricto" -> MODE_STRICT
+        else -> null
+    }
+
+    fun normalizeAppMode(raw: String?): String = normalizeAppModeOrNull(raw) ?: APP_MODE_INHERIT
+
+    fun normalizeAppModeOrNull(raw: String?): String? = when (raw?.trim()?.lowercase()) {
+        APP_MODE_INHERIT, "perfil", "default", "global" -> APP_MODE_INHERIT
+        APP_MODE_ALLOW, "permitir", "exempt", "exento", "off", "no_protection" -> APP_MODE_ALLOW
+        APP_MODE_STANDARD, "estandar", "estándar" -> APP_MODE_STANDARD
+        APP_MODE_STRICT, "estricto" -> APP_MODE_STRICT
+        else -> null
+    }
+
     /**
-     * ¿Este texto parece una dirección web? Pura y separada para poder afirmarla
-     * sola: es la mitad de la señal más fuerte del detector.
-     *
-     * A propósito NO alcanza con "tiene un punto": `Hola. Qué tal` tiene un punto, y
-     * `3.14` también. Se exige forma de host —sin espacios, con una etiqueta final
-     * alfabética de 2 a 24 letras— o un esquema explícito.
+     * Resuelve el modo efectivo y si está en simulación para una app concreta:
+     *  - `allow` -> OFF (permitido, sin simulación)
+     *  - `standard` / `strict` -> aplica ese modo directamente (enforce)
+     *  - `inherit` -> hereda `globalEnabled`, `globalSimulation` y `globalMode`
      */
-    fun pareceUrl(texto: String?): Boolean {
-        val t = texto?.trim()?.lowercase() ?: return false
-        if (t.isEmpty() || t.length > 2048) return false
-        if (t.startsWith("http://") || t.startsWith("https://")) return true
-        if (t.contains(' ') || t.contains('\n')) return false
-        val host = t.substringBefore('/').substringBefore('?').substringBefore(':')
+    fun resolveEffectivePlan(
+        globalEnabled: Boolean,
+        globalSimulation: Boolean,
+        globalMode: String?,
+        appMode: String?
+    ): EffectivePlan {
+        return when (normalizeAppMode(appMode)) {
+            APP_MODE_ALLOW -> EffectivePlan(Modo.OFF, simulation = false)
+            APP_MODE_STANDARD -> EffectivePlan(Modo.STANDARD, simulation = false)
+            APP_MODE_STRICT -> EffectivePlan(Modo.STRICT, simulation = false)
+            else -> {
+                if (!globalEnabled) {
+                    EffectivePlan(Modo.OFF, simulation = false)
+                } else {
+                    val m = if (normalizeGlobalMode(globalMode) == MODE_STRICT) Modo.STRICT else Modo.STANDARD
+                    EffectivePlan(m, simulation = globalSimulation)
+                }
+            }
+        }
+    }
+
+    fun modeLabel(modo: Modo): String = when (modo) {
+        Modo.OFF -> MODE_OFF
+        Modo.STANDARD -> MODE_STANDARD
+        Modo.STRICT -> MODE_STRICT
+    }
+
+    fun isAddressBarViewId(viewIdLower: String?): Boolean {
+        if (viewIdLower.isNullOrEmpty()) return false
+        return IDS_BARRA_URL.any { viewIdLower.contains(it) }
+    }
+
+    /**
+     * Identifica si una ventana de navegador/proveedor es un Custom Tab o visor HTML embebido
+     * (y NO un navegador independiente completo como `ChromeTabbedActivity`).
+     */
+    fun isCustomTabOrEmbeddedBrowserWindow(
+        windowPkg: String,
+        activityClass: String?,
+        idsDeVista: List<String> = emptyList(),
+        descripciones: List<String> = emptyList()
+    ): Boolean {
+        if (windowPkg == "com.google.android.webview" ||
+            windowPkg == "com.android.webview" ||
+            windowPkg == "com.android.htmlviewer"
+        ) {
+            return true
+        }
+        val act = activityClass?.lowercase() ?: ""
+        // Evaluar primero marcadores positivos de Custom Tab (p. ej. Firefox ExternalAppBrowserActivity
+        // contiene "browseractivity" y es Custom Tab).
+        if (act.contains("customtab") ||
+            act.contains("customtabs") ||
+            act.contains("authtab") ||
+            act.contains("externalappbrowser") ||
+            act.contains("webappactivity") ||
+            act.contains("webviewactivity") ||
+            act.contains("inappbrowser")
+        ) {
+            return true
+        }
+        if (act.contains("chrometabbed") ||
+            act.contains("sbrowsermain") ||
+            act.contains("fenix.homeactivity") ||
+            act.contains("browseractivity")
+        ) {
+            return false
+        }
+        val hasTabSwitcher = idsDeVista.any {
+            it.contains("tab_switcher") || it.contains("tabs_button") || it.contains("new_tab_button")
+        }
+        if (hasTabSwitcher) return false
+        val hasCustomTabUi = idsDeVista.any {
+            it.contains("custom_tabs") || it.contains("customtab") ||
+                it.contains("customtab_close") || it.contains("close_btn") || it.contains("close_button")
+        } || descripciones.any {
+            it.contains("cerrar pestaña") || it.contains("close tab") ||
+                it == "סגור" || it.contains("סגירת הכרטיסייה") || it.contains("סגירת כרטיסייה") ||
+                it.contains("fechar guia") || it.contains("fechar aba")
+        }
+        val hasUrlBar = contieneAlguno(idsDeVista, IDS_BARRA_URL)
+        return hasCustomTabUi && hasUrlBar
+    }
+
+    /**
+     * Extrae host, ruta y texto saneado (sin query ni tokens) de un candidato a URL visible.
+     * Devuelve `null` si el texto es prosa normal, correo electrónico, nombre de archivo,
+     * packageName Android o abreviatura (p.ej. `"israel@gmail.com"`, `"factura.pdf"`, `"com.whatsapp"`, `"Dr.Perez"`).
+     */
+    fun extractUrlInfo(raw: String?): UrlInfo? {
+        var t = raw?.trim() ?: return null
+        if (t.isEmpty() || t.length > 2048) return null
+        // Quitar íconos de candado/info opcionales al principio (ej. "🔒 accounts.google.com")
+        while (t.isNotEmpty()) {
+            val prefix = URL_LEADING_PREFIXES.firstOrNull { t.startsWith(it) } ?: break
+            t = t.removePrefix(prefix).trimStart()
+        }
+        val lower = t.lowercase()
+        if (lower.startsWith("about:") || lower.startsWith("javascript:") ||
+            lower.startsWith("data:") || lower.startsWith("file:") ||
+            lower.startsWith("mailto:") || lower.startsWith("tel:")
+        ) {
+            return null
+        }
+        val hadExplicitScheme = lower.startsWith("https://") || lower.startsWith("http://")
+        val withoutScheme = when {
+            lower.startsWith("https://") -> lower.removePrefix("https://")
+            lower.startsWith("http://") -> lower.removePrefix("http://")
+            else -> lower
+        }
+        if (withoutScheme.isEmpty() || withoutScheme.any { it == ' ' || it == '\n' || it == '\r' || it == '\t' }) {
+            return null
+        }
+        val authorityAndPath = withoutScheme.substringBefore('?').substringBefore('#')
+        val authority = authorityAndPath.substringBefore('/')
+        if (!hadExplicitScheme && authority.contains('@')) {
+            return null
+        }
+        if (!hadExplicitScheme && ':' in authority) {
+            val portStr = authority.substringAfterLast(':')
+            val port = portStr.toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+        }
+        val host = authority.substringAfterLast('@').substringBefore(':').trimEnd('.')
+        if (host.isEmpty()) return null
+
+        val pathPart = if ('/' in authorityAndPath) "/" + authorityAndPath.substringAfter('/') else ""
+        if (!isValidHostOrLocalIp(host, hadExplicitScheme, pathPart)) return null
+
+        val sanitized = (host + pathPart).take(120)
+        return UrlInfo(host = host, path = pathPart, sanitized = sanitized)
+    }
+
+    private fun isValidHostOrLocalIp(
+        host: String,
+        hadExplicitScheme: Boolean,
+        pathPart: String
+    ): Boolean {
+        if (host == "localhost") return hadExplicitScheme
+        if (isPrivateIpv4(host)) return true
         if (!host.contains('.')) return false
-        val etiquetas = host.split('.')
-        if (etiquetas.size < 2) return false
-        if (etiquetas.any { it.isEmpty() }) return false
-        val tld = etiquetas.last()
-        if (tld.length < 2 || tld.length > 24) return false
-        if (!tld.all { it in 'a'..'z' }) return false
-        // El resto de las etiquetas: letras, dígitos o guiones. Así `3.14` y `1.2.3.4`
-        // quedan afuera por el TLD, y `mi_carpeta.txt` por el guión bajo.
-        return etiquetas.dropLast(1).all { e ->
+        val labels = host.split('.')
+        if (labels.size < 2 || labels.any { it.isEmpty() }) return false
+        val tld = labels.last()
+        if (tld.length < 2 || tld.length > 24 || !tld.all { it in 'a'..'z' }) return false
+        val validLabels = labels.dropLast(1).all { e ->
             e.isNotEmpty() && e.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+        }
+        if (!validLabels) return false
+
+        if (!hadExplicitScheme) {
+            if (tld in NON_URL_FILE_EXTENSIONS) return false
+            if (pathPart.isEmpty()) {
+                if (labels.first() in ANDROID_PACKAGE_ROOTS) return false
+                if (labels.size >= 3 && labels[0].length == 2 &&
+                    labels[1] in setOf("com", "org", "net", "co", "gov", "edu")
+                ) {
+                    return false
+                }
+            }
+            if (tld.length == 2) {
+                if (tld in INVALID_TWO_LETTER_TLDS) return false
+            } else if (tld !in COMMON_VALID_GTLDS) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun isPrivateIpv4(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val nums = parts.map { it.toIntOrNull() ?: return false }
+        if (nums.any { it !in 0..255 }) return false
+        return nums[0] == 10 ||
+            nums[0] == 127 ||
+            (nums[0] == 192 && nums[1] == 168) ||
+            (nums[0] == 172 && nums[1] in 16..31)
+    }
+
+    /**
+     * ¿Este texto parece una dirección web? Pura y separada para poder afirmarla sola.
+     */
+    fun pareceUrl(texto: String?): Boolean = extractUrlInfo(texto) != null
+
+    /**
+     * Whitelist técnica acotada para IAB / Custom Tabs: OAuth/SSO, Captcha, pasarelas de pago/3DS
+     * y portales cautivos locales. Nunca habilita buscadores ni redes sociales.
+     */
+    fun isTechnicalAllowedUrl(url: UrlInfo): Boolean {
+        val h = url.host
+        if (h == "localhost" || isPrivateIpv4(h)) return true
+        if (h == "accounts.google.com") {
+            val p = url.path
+            if (p.startsWith("/v3/signin/signup") || p.startsWith("/signin/v2/signup") ||
+                p.startsWith("/lifecycle") || p.startsWith("/tos")
+            ) {
+                return false
+            }
+            return true
+        }
+        if (h == "www.google.com") {
+            return url.path.startsWith("/recaptcha") || url.path.startsWith("/accounts/setosid")
+        }
+        if (h in TECHNICAL_ALLOWED_EXACT_HOSTS) return true
+        if (TECHNICAL_ALLOWED_SUFFIXES.any { h == it || h.endsWith(".$it") }) return true
+        // Mercado Pago / Mercado Libre login y checkout (jamás ofertas, marketplace ni dominios proxy)
+        if ((ML_MP_AUTH_REGEX.matches(h) || ML_AUTH_REGEX.matches(h)) &&
+            !WebViewPolicy.isMercadoPagoOffersDomain(h)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    @JvmOverloads
+    fun isBlacklistedUrl(url: UrlInfo, googleAccountStrict: Boolean = false): Boolean {
+        val h = url.host
+        if (h == "www.google.com" && (url.path.startsWith("/recaptcha") || url.path.startsWith("/accounts/setosid"))) {
+            return false
+        }
+        if (h == "accounts.google.com" && (url.path.startsWith("/v3/signin/signup") ||
+                url.path.startsWith("/signin/v2/signup") || url.path.startsWith("/lifecycle") ||
+                url.path.startsWith("/tos"))
+        ) {
+            return true
+        }
+        if (WebViewPolicy.isGloballyBlacklisted(h)) return true
+        if (GoogleAccountWebPolicy.isBlockedHost(h, strict = googleAccountStrict)) return true
+        if (WebViewPolicy.isMercadoPagoOffersDomain(h)) return true
+        return false
+    }
+
+    private fun registrableLabel(host: String): String? {
+        val labels = host.lowercase().trimEnd('.').split('.').filter { it.isNotEmpty() }
+        if (labels.size < 2) return null
+        if (labels.size >= 3 &&
+            labels.last().length == 2 &&
+            labels[labels.size - 2] in SECOND_LEVEL_PUBLIC_SUFFIX_LABELS
+        ) {
+            return labels[labels.size - 3]
+        }
+        return labels[labels.size - 2]
+    }
+
+    /**
+     * Coincidencia estricta del host contra el catálogo real (`WhitelistCatalog`, `WebViewPolicy.CORE_DOMAINS`)
+     * o la etiqueta registrable (eTLD+1) derivada del `packageName`, sin confiar en CDNs ni subdominios falsos.
+     */
+    fun isAppOwnDomain(packageName: String, host: String): Boolean {
+        val lowerHost = host.lowercase().trimEnd('.')
+        if (lowerHost.isEmpty()) return false
+        if (matchesDomainRule(lowerHost, BLOCK_ALWAYS_SET)) return false
+
+        WhitelistCatalog.entryFor(packageName)?.let { entry ->
+            if (matchesDomainRule(lowerHost, entry.block.toSet())) return false
+            if (matchesDomainRule(lowerHost, entry.allow.toSet())) return true
+        }
+        WebViewPolicy.getCoreDomainsFor(packageName)?.let { core ->
+            val specificCore = core.filterNot { it == "googleapis.com" || it == "gstatic.com" }.toSet()
+            if (matchesDomainRule(lowerHost, specificCore)) return true
+        }
+
+        val tokens = packageName.split('.')
+            .map { it.lowercase() }
+            .filter { it.length >= 4 && it !in GENERIC_PKG_TOKENS }
+        if (tokens.isEmpty()) return false
+        val regLabel = registrableLabel(lowerHost) ?: return false
+        return tokens.any { token ->
+            regLabel == token || regLabel.split('-').contains(token)
+        }
+    }
+
+    private fun matchesDomainRule(host: String, domains: Set<String>): Boolean {
+        if (domains.isEmpty()) return false
+        val lower = host.lowercase().trimEnd('.')
+        return domains.any { d ->
+            val clean = d.lowercase().trimEnd('.')
+            clean.isNotEmpty() && (lower == clean || lower.endsWith(".$clean"))
         }
     }
 
@@ -245,22 +764,173 @@ object EmbeddedBrowserDetector {
     private fun contieneAlguno(donde: List<String>, que: List<String>): Boolean =
         donde.any { d -> que.any { q -> d.contains(q) } }
 
-    /**
-     * Cuántas FUNCIONES distintas de navegación aparecen en la pantalla. Una función
-     * cuenta una sola vez por más sinónimos suyos que haya: ver el comentario de
-     * [CONTROLES_NAVEGACION].
-     */
-    private fun contarFuncionesDeNavegacion(r: Retrato): Int =
-        CONTROLES_NAVEGACION.count { (_, sinonimos) ->
-            sinonimos.any { s ->
-                r.idsDeVista.any { it.contains(s) } || r.descripciones.any { it.contains(s) }
+    private fun contarFuncionesDeNavegacion(r: Retrato): Int {
+        var count = 0
+        val hasForward = r.idsDeVista.any { id ->
+            FORWARD_EXCLUDES.none { id.contains(it) } &&
+                FORWARD_ID_MARKERS.any { id.contains(it) }
+        } || r.descripciones.any { desc ->
+            val clean = desc.trim()
+            FORWARD_EXCLUDES.none { clean.contains(it) } &&
+                (clean in FORWARD_DESC_EXACT || clean.contains("ir adelante") || clean.contains("הבא בדפדפן"))
+        }
+        if (hasForward) count++
+
+        val hasReload = r.idsDeVista.any { id ->
+            REFRESH_CONTAINER_EXCLUDES.none { id.contains(it) } &&
+                RELOAD_MARKERS.any { id.contains(it) }
+        } || r.descripciones.any { desc ->
+            val clean = desc.trim()
+            REFRESH_CONTAINER_EXCLUDES.none { clean.contains(it) } &&
+                !clean.contains("desliza") && !clean.contains("pull to refresh") &&
+                RELOAD_MARKERS.any { clean == it || clean.contains(it) }
+        }
+        if (hasReload) count++
+
+        if (contieneAlguno(r.idsDeVista, OPEN_EXTERNAL_MARKERS) ||
+            contieneAlguno(r.descripciones, OPEN_EXTERNAL_MARKERS)
+        ) {
+            count++
+        }
+        if (contieneAlguno(r.idsDeVista, STOP_LOADING_MARKERS) ||
+            contieneAlguno(r.descripciones, STOP_LOADING_MARKERS)
+        ) {
+            count++
+        }
+        if (contieneAlguno(r.idsDeVista, BOOKMARK_WEB_MARKERS) ||
+            contieneAlguno(r.descripciones, BOOKMARK_WEB_MARKERS)
+        ) {
+            count++
+        }
+        if (contieneAlguno(r.idsDeVista, COPY_LINK_MARKERS) ||
+            contieneAlguno(r.descripciones, COPY_LINK_MARKERS)
+        ) {
+            count++
+        }
+        return count
+    }
+
+    private val FORBIDDEN_CUSTOM_TAB_TITLES = listOf(
+        "crear una cuenta de google",
+        "create your google account",
+        "צור חשבון google",
+        "condiciones del servicio",
+        "terms of service",
+        "politica de privacidad",
+        "privacy policy"
+    )
+
+    private fun hasForbiddenCustomTabTitle(r: Retrato): Boolean {
+        if (!r.esCustomTab || r.titulosBarra.isEmpty()) return false
+        return r.titulosBarra.any { raw ->
+            val norm = MercadoPagoOffersPolicy.plegarAcentos(raw)
+            FORBIDDEN_CUSTOM_TAB_TITLES.any { norm.contains(it) }
+        }
+    }
+
+    private val PLAY_WEB_MARKERS = listOf(
+        "juegos", "aplicaciones", "libros", "ninos",
+        "games", "apps", "books", "kids",
+        "acerca de esta app", "seguridad de los datos", "mil resenas", "esrb"
+    )
+
+    private val APP_STORE_WEB_MARKERS = listOf(
+        "arcade", "iphone", "ipad", "mac", "age rating",
+        "clasificacion por edad", "compras dentro de la app",
+        "vista previa de app store", "app store preview", "tienda de apps"
+    )
+
+    private val YOUTUBE_WEB_MARKERS = listOf(
+        "shorts", "suscripciones", "subscriptions", "tendencias", "trending",
+        "biblioteca", "tu biblioteca", "reproduccion automatica", "ver mas tarde", "watch later"
+    )
+
+    private val SEARCH_ENGINE_BRAND_MARKERS = listOf(
+        "buscar en google", "google search", "voy a tener suerte", "i'm feeling lucky",
+        "duckduckgo", "privacy, simplified", "bing"
+    )
+
+    private val SEARCH_TAB_MARKERS = listOf(
+        "imagenes", "images", "videos", "noticias", "news",
+        "shopping", "todo", "todos", "maps", "preferencias", "herramientas", "tools"
+    )
+
+    private fun matchesFramelessGroup(
+        textos: List<String>,
+        hasAnchor: Boolean,
+        markers: List<String>,
+        requiredHits: Int = 2
+    ): Boolean {
+        if (!hasAnchor) return false
+        var hits = 0
+        val seen = HashSet<String>(4)
+        for (t in textos) {
+            for (m in markers) {
+                if (m in seen) continue
+                val ok = if (' ' in m) t.contains(m) else MercadoPagoOffersPolicy.contienePalabraCompleta(t, m)
+                if (ok) {
+                    seen.add(m)
+                    hits++
+                    if (hits >= requiredHits) return true
+                }
             }
         }
+        return false
+    }
 
-    /** Marcadores de clase de motor Web embebido (WebView, Chromium, Crosswalk, GeckoView, Tencent X5/SMTT). */
-    private val WEBVIEW_CLASS_MARKERS = listOf(
-        "webview", "webkit", "chromium", "renderframe", "xwalk", "geckoview", "smtt"
-    )
+    /**
+     * Detecta escapes inequívocos hacia la web abierta dentro de un WebView sin barra URL
+     * (tanto en `STANDARD` como en `STRICT`), exigiendo marca + múltiples señales de navegación.
+     */
+    fun detectarEscapeFrameless(r: Retrato): String? {
+        if (!r.tieneWebView || r.fraccionWebView < FRACCION_MINIMA) return null
+        if (r.packageName in PAQUETES_SIN_DETECCION_FRAMELESS || r.packageName in PAQUETES_POLITICA_QUIRURGICA) {
+            return null
+        }
+        if (r.webViewTextosCortos.isEmpty()) return null
+        val textos = r.webViewTextosCortos.map { MercadoPagoOffersPolicy.plegarAcentos(it) }
+
+        if (matchesFramelessGroup(
+                textos,
+                textos.any { it.contains("google play") || it.contains("play.google.com") },
+                PLAY_WEB_MARKERS
+            )
+        ) {
+            return "Google Play web en WebView"
+        }
+        if (matchesFramelessGroup(
+                textos,
+                textos.any { it.contains("app store") || it.contains("apps.apple.com") },
+                APP_STORE_WEB_MARKERS
+            )
+        ) {
+            return "App Store web en WebView"
+        }
+        if (matchesFramelessGroup(
+                textos,
+                textos.any {
+                    MercadoPagoOffersPolicy.contienePalabraCompleta(it, "youtube") ||
+                        it.contains("youtube.com")
+                },
+                YOUTUBE_WEB_MARKERS
+            )
+        ) {
+            return "YouTube web en WebView"
+        }
+        if (matchesFramelessGroup(
+                textos,
+                textos.any { t ->
+                    SEARCH_ENGINE_BRAND_MARKERS.any { m ->
+                        if (' ' in m) t.contains(m) else MercadoPagoOffersPolicy.contienePalabraCompleta(t, m)
+                    }
+                },
+                SEARCH_TAB_MARKERS
+            )
+        ) {
+            return "buscador web en WebView"
+        }
+        return null
+    }
 
     fun isWebViewClassName(className: String?): Boolean {
         val lower = className?.lowercase() ?: return false
@@ -274,66 +944,352 @@ object EmbeddedBrowserDetector {
         return ACTIVIDADES_EXENTAS.any { actividad.contains(it) }
     }
 
+    fun isSystemSafeForStrict(packageName: String): Boolean {
+        if (packageName in PAQUETES_SISTEMA_SEGUROS_ESTRICTO) return true
+        if (packageName.endsWith(".settings")) return true
+        if (packageName.startsWith("com.samsung.android.knox.")) return true
+        return false
+    }
+
+    fun isKnownInternalWebViewApp(packageName: String): Boolean =
+        packageName in PAQUETES_WEBVIEW_INTERNO_CONOCIDO
+
+    private fun isUrlExplicitlyBlocked(
+        url: UrlInfo,
+        reglasBloqueadas: Set<String>,
+        resolveDnsRule: ((String) -> RuleType?)?,
+        googleAccountStrict: Boolean
+    ): Boolean {
+        val trieRule = resolveDnsRule?.invoke(url.host)
+        if (trieRule == RuleType.FORCE_BLOCK) return true
+        if (trieRule == RuleType.FORCE_ALLOW) return false
+        if (isBlacklistedUrl(url, googleAccountStrict)) return true
+        if (trieRule == RuleType.BLOCK) return true
+        if (trieRule == RuleType.ALLOW) return false
+        return matchesDomainRule(url.host, reglasBloqueadas)
+    }
+
+    private fun isUrlExplicitlyAllowed(
+        url: UrlInfo,
+        packageName: String,
+        reglasPermitidas: Set<String>,
+        allowOwnDomain: Boolean,
+        resolveDnsRule: ((String) -> RuleType?)?
+    ): Boolean {
+        val trieRule = resolveDnsRule?.invoke(url.host)
+        if (trieRule == RuleType.FORCE_BLOCK || trieRule == RuleType.BLOCK) return false
+        if (trieRule == RuleType.FORCE_ALLOW || trieRule == RuleType.ALLOW) return true
+        if (isTechnicalAllowedUrl(url)) return true
+        if (matchesDomainRule(url.host, reglasPermitidas)) return true
+        if (allowOwnDomain && isAppOwnDomain(packageName, url.host)) return true
+        return false
+    }
+
+    private fun collectParsedUrls(rawList: List<String>): List<UrlInfo> =
+        rawList.mapNotNull { extractUrlInfo(it) }
+
     /**
-     * **LA FUNCIÓN PURA CENTRAL.**
-     *
-     * El orden de las comprobaciones no es arbitrario: las exclusiones van primero y
-     * cortan del todo, porque un falso positivo en cualquiera de ellas deja el equipo
-     * inusable (B.43, B.50). Recién después se mira si hay WebView, si es grande, y
-     * al final si hay señales de navegación.
+     * Evalúa qué hacer con la pantalla representada por [r].
      */
-    fun evaluar(r: Retrato): Veredicto {
-        // ── 1. Exclusiones duras. Siempre primero. ──
-        if (r.esPortalCautivo || r.packageName.contains("captiveportal")) return Veredicto.NO_ES_NAVEGADOR
-        if (PAQUETES_EXENTOS.containsKey(r.packageName)) return Veredicto.NO_ES_NAVEGADOR
+    @JvmOverloads
+    fun evaluar(
+        r: Retrato,
+        modo: Modo = Modo.STANDARD,
+        reglasPermitidas: Set<String> = emptySet(),
+        reglasBloqueadas: Set<String> = emptySet(),
+        resolveDnsRule: ((String) -> RuleType?)? = null,
+        googleAccountStrict: Boolean = false
+    ): Veredicto {
+        // 1. Exclusiones duras
+        if (isExempt(r)) return Veredicto.NO_ES_NAVEGADOR
+
+        // 2. Modo apagado / app exenta explícitamente
+        if (modo == Modo.OFF) return Veredicto.NO_ES_NAVEGADOR
+
+        // 3. Sin WebView ni Custom Tab
+        if (!r.tieneWebView && !r.esCustomTab) return Veredicto.NO_ES_NAVEGADOR
+
+        // 4. WebView chico (banner / mapa / tarjeta) salvo Custom Tab
+        if (!r.esCustomTab && r.fraccionWebView < FRACCION_MINIMA) return Veredicto.NO_ES_NAVEGADOR
+
+        val editableUrls = collectParsedUrls(r.textosEditables)
+        val barUrls = collectParsedUrls(r.urlsBarraDireccion)
+        val topUrls = collectParsedUrls(r.urlsVisiblesTop)
+        val allVisibleUrls = editableUrls + barUrls + topUrls
+
+        // 5. URL explícitamente en lista negra / reglas bloqueadas (respetando FORCE_ALLOW y Trie)
+        if (allVisibleUrls.any { isUrlExplicitlyBlocked(it, reglasBloqueadas, resolveDnsRule, googleAccountStrict) }) {
+            return Veredicto.NAVEGADOR_EMBEBIDO
+        }
+
+        // 6. Campo editable fuera de barra permitida o barra editable enfocada -> navegador libre
+        if (editableUrls.isNotEmpty() || r.barraEditableEnfocada) {
+            return Veredicto.NAVEGADOR_EMBEBIDO
+        }
+
+        val hasAddressBarId = contieneAlguno(r.idsDeVista, IDS_BARRA_URL)
+        val navCount = contarFuncionesDeNavegacion(r)
+
+        // 7. Barra de direcciones por view-id, URL en barra, Custom Tab o ≥ 2 controles de navegación
+        if (hasAddressBarId || barUrls.isNotEmpty() || r.esCustomTab || navCount >= 2) {
+            if (hasForbiddenCustomTabTitle(r)) return Veredicto.NAVEGADOR_EMBEBIDO
+            val candidateUrls = if (barUrls.isNotEmpty()) barUrls else topUrls
+            val allowedByUrl = candidateUrls.isNotEmpty() && candidateUrls.all {
+                isUrlExplicitlyAllowed(it, r.packageName, reglasPermitidas, allowOwnDomain = false, resolveDnsRule = resolveDnsRule)
+            }
+            return if (allowedByUrl) Veredicto.WEBVIEW_DE_CONTENIDO else Veredicto.NAVEGADOR_EMBEBIDO
+        }
+
+        // 8. En Estándar y Estricto: URL superior no autorizada acompañada de al menos 1 control
+        if (topUrls.isNotEmpty() && navCount >= 1) {
+            val allAllowed = topUrls.all {
+                isUrlExplicitlyAllowed(it, r.packageName, reglasPermitidas, allowOwnDomain = true, resolveDnsRule = resolveDnsRule)
+            }
+            if (!allAllowed) return Veredicto.NAVEGADOR_EMBEBIDO
+        }
+
+        // 8b. Escape frameless hacia web abierta sin barra de direcciones
+        if (detectarEscapeFrameless(r) != null) {
+            return Veredicto.NAVEGADOR_EMBEBIDO
+        }
+
+        if (modo == Modo.STANDARD) {
+            return Veredicto.WEBVIEW_DE_CONTENIDO
+        }
+
+        // 9. Modo ESTRICTO sobre WebView grande de contenido
+        if (isSystemSafeForStrict(r.packageName) ||
+            r.packageName in PAQUETES_POLITICA_QUIRURGICA ||
+            isKnownInternalWebViewApp(r.packageName)
+        ) {
+            return Veredicto.WEBVIEW_DE_CONTENIDO
+        }
+        val checkUrls = if (barUrls.isNotEmpty()) barUrls else topUrls
+        if (checkUrls.isNotEmpty() && checkUrls.all {
+                isUrlExplicitlyAllowed(it, r.packageName, reglasPermitidas, allowOwnDomain = true, resolveDnsRule = resolveDnsRule)
+            }
+        ) {
+            return Veredicto.WEBVIEW_DE_CONTENIDO
+        }
+        return Veredicto.WEBVIEW_BLOQUEADO_ESTRICTO
+    }
+
+    /** URL principal saneada detectada para mostrar en auditoría/motivo, o cadena vacía. */
+    fun primeraUrlSaneada(r: Retrato): String {
+        val candidates = r.urlsBarraDireccion + r.textosEditables + r.urlsVisiblesTop
+        for (raw in candidates) {
+            extractUrlInfo(raw)?.let { return it.sanitized }
+        }
+        return ""
+    }
+
+    @JvmOverloads
+    fun motivo(
+        r: Retrato,
+        modo: Modo = Modo.STANDARD,
+        reglasPermitidas: Set<String> = emptySet(),
+        reglasBloqueadas: Set<String> = emptySet(),
+        resolveDnsRule: ((String) -> RuleType?)? = null,
+        googleAccountStrict: Boolean = false
+    ): String {
+        if (r.esPortalCautivo || r.packageName.contains("captiveportal")) return "portal cautivo"
+        PAQUETES_EXENTOS[r.packageName]?.let { return "exento: $it" }
         val actividad = r.activityClass.lowercase()
-        if (ACTIVIDADES_EXENTAS.any { actividad.contains(it) }) return Veredicto.NO_ES_NAVEGADOR
+        ACTIVIDADES_EXENTAS.firstOrNull { actividad.contains(it) }?.let { return "exento: actividad $it" }
+        if (modo == Modo.OFF) return "permitido para esta app"
+        if (!r.tieneWebView && !r.esCustomTab) return "sin WebView"
+        if (!r.esCustomTab && r.fraccionWebView < FRACCION_MINIMA) {
+            return "WebView chico (${(r.fraccionWebView * 100).toInt()}%)"
+        }
 
-        // ── 2. Sin WebView no hay nada que mirar. ──
-        if (!r.tieneWebView) return Veredicto.NO_ES_NAVEGADOR
+        val veredicto = evaluar(r, modo, reglasPermitidas, reglasBloqueadas, resolveDnsRule, googleAccountStrict)
+        val firstUrl = primeraUrlSaneada(r)
+        val suffixUrl = if (firstUrl.isNotEmpty()) " ($firstUrl)" else ""
 
-        // ── 3. Un WebView chico es un banner, un mapa o una tarjeta. ──
-        if (r.fraccionWebView < FRACCION_MINIMA) return Veredicto.NO_ES_NAVEGADOR
+        if (veredicto == Veredicto.WEBVIEW_DE_CONTENIDO) {
+            if (firstUrl.isNotEmpty()) return "URL autorizada$suffixUrl"
+            return "WebView de contenido"
+        }
+        if (veredicto == Veredicto.WEBVIEW_BLOQUEADO_ESTRICTO) {
+            return "WebView grande (${(r.fraccionWebView * 100).toInt()}%) en modo estricto$suffixUrl"
+        }
 
-        // ── 4. ¿Le da al usuario una forma de elegir a dónde ir? ──
-        //
-        // Señal A: una barra de direcciones identificada por su view-id. Es
-        // estructural y muy específica, así que alcanza sola.
-        if (contieneAlguno(r.idsDeVista, IDS_BARRA_URL)) return Veredicto.NAVEGADOR_EMBEBIDO
+        val editableUrls = collectParsedUrls(r.textosEditables)
+        val barUrls = collectParsedUrls(r.urlsBarraDireccion)
+        val topUrls = collectParsedUrls(r.urlsVisiblesTop)
+        val allVisible = editableUrls + barUrls + topUrls
+        val blockedUrl = allVisible.firstOrNull {
+            isUrlExplicitlyBlocked(it, reglasBloqueadas, resolveDnsRule, googleAccountStrict)
+        }
+        if (blockedUrl != null) return "URL prohibida (${blockedUrl.sanitized})"
+        if (hasForbiddenCustomTabTitle(r)) return "título de página prohibida en Custom Tab$suffixUrl"
+        if (editableUrls.isNotEmpty() || r.barraEditableEnfocada) {
+            return "campo editable con una dirección$suffixUrl"
+        }
+        if (r.esCustomTab) return "Custom Tab no autorizado$suffixUrl"
+        if (contieneAlguno(r.idsDeVista, IDS_BARRA_URL) || barUrls.isNotEmpty()) {
+            return "barra de direcciones por view-id$suffixUrl"
+        }
+        val controles = contarFuncionesDeNavegacion(r)
+        if (controles >= 2) return "$controles funciones de navegación$suffixUrl"
+        if (topUrls.isNotEmpty() && controles >= 1) return "WebView con enlace externo$suffixUrl"
+        detectarEscapeFrameless(r)?.let { return "$it$suffixUrl" }
+        return "navegador embebido$suffixUrl"
+    }
 
-        // Señal B: un campo EDITABLE que hoy contiene algo con forma de dirección. Que
-        // sea editable es lo que importa: un texto de solo lectura con la URL es un
-        // subtítulo informativo (los WebViews de contenido lo muestran seguido), y
-        // bloquear por eso sería el falso positivo caro.
-        if (r.textosEditables.any { pareceUrl(it) }) return Veredicto.NAVEGADOR_EMBEBIDO
+    /**
+     * Filtro puro para reconciliadores de tiendas / lista blanca (H-9): conserva fuera del
+     * bloqueo duro DNS+WebView a toda app a la que el administrador marcó explícitamente `allow`.
+     */
+    fun filterOutAllowedWebViewApps(
+        desired: Set<String>,
+        appModes: Map<String, String>
+    ): Set<String> {
+        if (desired.isEmpty() || appModes.isEmpty()) return desired
+        return desired.filterTo(LinkedHashSet()) { pkg ->
+            normalizeAppMode(appModes[pkg]) != APP_MODE_ALLOW
+        }
+    }
 
-        // Señal C: el juego de controles de un navegador. Se piden DOS FUNCIONES
-        // distintas (ver el comentario de CONTROLES_NAVEGACION: contar palabras en vez
-        // de funciones bloqueaba cualquier app con `SwipeRefreshLayout` y un botón que
-        // dijera "recargar"). Con una función sola no alcanza: "recargar" hay en
-        // cualquier pantalla con lista, y "atrás" está en todas.
-        if (contarFuncionesDeNavegacion(r) >= 2) return Veredicto.NAVEGADOR_EMBEBIDO
-
-        // ── 5. Hay un WebView grande, pero el usuario no puede ir a otro lado. ──
-        return Veredicto.WEBVIEW_DE_CONTENIDO
+    /**
+     * Parsea entradas `"paquete=modo"` (formato seguro para arrays en Firebase RTDB, donde las
+     * claves no admiten puntos `.`). Descarta entradas vacías, malformadas o `inherit`.
+     */
+    fun parseAppWebViewModeEntries(entries: Iterable<String>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (raw in entries) {
+            val sep = raw.indexOf('=')
+            if (sep <= 0 || sep >= raw.lastIndex) continue
+            val pkg = raw.substring(0, sep).trim()
+            val mode = normalizeAppModeOrNull(raw.substring(sep + 1)) ?: continue
+            if (pkg.isNotEmpty() && mode != APP_MODE_INHERIT) {
+                out[pkg] = mode
+            }
+        }
+        return out
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // AUDITORÍA — la mitad que hace usable el modo entero
+    // PROTECCIÓN ANTI-BUCLE PARA APPS HÍBRIDAS (B.154)
     // ─────────────────────────────────────────────────────────────────────────
-    //
-    // Sin esto, encender el detector es una apuesta a ciegas sobre un universo de
-    // apps abierto: el administrador no tiene forma de saber qué se rompería antes
-    // de romperlo. Con esto, se enciende en simulación, se usa el equipo unos días,
-    // y el panel muestra la lista exacta de lo que HABRÍA bloqueado. Es la misma
-    // pieza que hizo usable el modo lista blanca en B.53 — y acá pesa más todavía,
-    // porque allá la lista de apps era cerrada y acá no.
-    //
-    // Vive en este archivo, y no en WhitelistManager, porque el dato es de otra
-    // forma (app + motivo, no dominio + golpes) y mezclarlos ensucia las dos cosas.
-    // Sigue sin depender de Android: es un mapa sincronizado y nada más.
 
-    /** Tope de apps distintas anotadas. Más que esto no aporta y ocupa memoria. */
+    private data class BounceRecord(
+        val timestampsMs: ArrayDeque<Long> = ArrayDeque(),
+        var cooldownUntilMs: Long = 0L,
+        var triggeredCount: Int = 0
+    )
+
+    data class AntiLoopDecision(
+        val shouldBlock: Boolean,
+        val inCooldown: Boolean,
+        val cooldownJustStarted: Boolean
+    )
+
+    private val antiLoopLock = Any()
+    private val bounceHistory = HashMap<String, BounceRecord>()
+    private val browserEscalationHistory = HashMap<String, ArrayDeque<Long>>()
+
+    const val BROWSER_ESCALATE_WINDOW_MS = 6_000L
+    const val BROWSER_ESCALATE_THRESHOLD = 2
+
+    /**
+     * El anti-bucle (pausa temporal) aplica **únicamente** a `WEBVIEW_BLOQUEADO_ESTRICTO` sin
+     * Custom Tab ni URL visible, para no trabar apps híbridas legítimas. Jamás debe liberar
+     * un navegador embebido, Custom Tab, barra URL ni URL prohibida (H-1).
+     */
+    fun isAntiLoopAllowed(veredicto: Veredicto, r: Retrato): Boolean =
+        veredicto == Veredicto.WEBVIEW_BLOQUEADO_ESTRICTO &&
+            !r.esCustomTab &&
+            primeraUrlSaneada(r).isEmpty()
+
+    /**
+     * Si un navegador embebido o Custom Tab persiste y reaparece ≥ 2 veces en 6 s tras
+     * `GLOBAL_ACTION_BACK`, escala directo a `GLOBAL_ACTION_HOME` en vez de aflojar el filtro.
+     */
+    fun shouldEscalateBrowserBlockToHome(packageName: String, nowMs: Long): Boolean {
+        synchronized(antiLoopLock) {
+            val q = browserEscalationHistory.getOrPut(packageName) { ArrayDeque() }
+            while (q.isNotEmpty() && nowMs - q.first() > BROWSER_ESCALATE_WINDOW_MS) {
+                q.removeFirst()
+            }
+            q.addLast(nowMs)
+            return q.size >= BROWSER_ESCALATE_THRESHOLD
+        }
+    }
+
+    private fun antiLoopKey(packageName: String, activityClass: String?): String {
+        val act = activityClass?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "*"
+        return "$packageName|$act"
+    }
+
+    /**
+     * Evalúa si corresponde ejecutar otro rebote (`BACK` / `HOME`) sobre `(packageName, activityClass)`
+     * o si la app entró en bucle rápido (típico de apps híbridas cuya raíz es un WebView).
+     * Nunca deshabilita la protección de forma permanente: aplica un enfriamiento temporal
+     * y avisa en la auditoría para que el admin decida (`Permitir` o `Estándar`).
+     */
+    fun checkAndRecordAntiLoop(
+        packageName: String,
+        activityClass: String?,
+        nowMs: Long
+    ): AntiLoopDecision {
+        val key = antiLoopKey(packageName, activityClass)
+        synchronized(antiLoopLock) {
+            val rec = bounceHistory.getOrPut(key) { BounceRecord() }
+            if (nowMs < rec.cooldownUntilMs) {
+                return AntiLoopDecision(
+                    shouldBlock = false,
+                    inCooldown = true,
+                    cooldownJustStarted = false
+                )
+            }
+            while (rec.timestampsMs.isNotEmpty() && nowMs - rec.timestampsMs.first() > ANTI_LOOP_WINDOW_MS) {
+                rec.timestampsMs.removeFirst()
+            }
+            if (rec.timestampsMs.size >= ANTI_LOOP_MAX_BOUNCES) {
+                rec.cooldownUntilMs = nowMs + ANTI_LOOP_COOLDOWN_MS
+                rec.triggeredCount++
+                rec.timestampsMs.clear()
+                return AntiLoopDecision(
+                    shouldBlock = false,
+                    inCooldown = true,
+                    cooldownJustStarted = true
+                )
+            }
+            rec.timestampsMs.addLast(nowMs)
+            return AntiLoopDecision(
+                shouldBlock = true,
+                inCooldown = false,
+                cooldownJustStarted = false
+            )
+        }
+    }
+
+    /**
+     * Registra que incluso `GLOBAL_ACTION_HOME` no pudo sacar la ventana bloqueada (la app
+     * híbrida retuvo el foco). Activa enfriamiento inmediato para evitar bucle de HOME/Toast.
+     */
+    fun markHomeFallbackStuck(packageName: String, activityClass: String?, nowMs: Long) {
+        val key = antiLoopKey(packageName, activityClass)
+        synchronized(antiLoopLock) {
+            val rec = bounceHistory.getOrPut(key) { BounceRecord() }
+            rec.cooldownUntilMs = nowMs + ANTI_LOOP_HOME_STUCK_COOLDOWN_MS
+            rec.triggeredCount++
+            rec.timestampsMs.clear()
+        }
+    }
+
+    fun resetAntiLoop() {
+        synchronized(antiLoopLock) {
+            bounceHistory.clear()
+            browserEscalationHistory.clear()
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // AUDITORÍA — visible en el panel para decidir excepciones por app
+    // ─────────────────────────────────────────────────────────────────────────
+
     const val MAX_AUDITORIA = 60
 
     private val auditLock = Any()
@@ -345,11 +1301,24 @@ object EmbeddedBrowserDetector {
         val motivo: String,
         /** false = se vio en simulación y NO se bloqueó. */
         val bloqueado: Boolean,
-        val veces: Int
+        val veces: Int,
+        val activityClass: String = "",
+        val detectedUrl: String = "",
+        val effectiveMode: String = MODE_STANDARD,
+        val antiLoopTriggered: Boolean = false
     )
 
     /** Anota una detección. La llama el servicio de accesibilidad. */
-    fun anotar(packageName: String, motivo: String, bloqueado: Boolean) {
+    @JvmOverloads
+    fun anotar(
+        packageName: String,
+        motivo: String,
+        bloqueado: Boolean,
+        activityClass: String = "",
+        detectedUrl: String = "",
+        effectiveMode: String = MODE_STANDARD,
+        antiLoopTriggered: Boolean = false
+    ) {
         synchronized(auditLock) {
             val previa = auditoria[packageName]
             if (previa == null && auditoria.size >= MAX_AUDITORIA) {
@@ -359,11 +1328,12 @@ object EmbeddedBrowserDetector {
             auditoria[packageName] = Anotacion(
                 packageName = packageName,
                 motivo = motivo,
-                // Si alguna vez se bloqueó de verdad, la anotación queda marcada como
-                // bloqueada aunque después se pase a simulación: al administrador le
-                // importa saber que a esa app le pasó algo, no cuál fue la última vez.
                 bloqueado = bloqueado || (previa?.bloqueado ?: false),
-                veces = (previa?.veces ?: 0) + 1
+                veces = (previa?.veces ?: 0) + 1,
+                activityClass = activityClass.ifBlank { previa?.activityClass ?: "" },
+                detectedUrl = detectedUrl.ifBlank { previa?.detectedUrl ?: "" },
+                effectiveMode = effectiveMode.ifBlank { previa?.effectiveMode ?: MODE_STANDARD },
+                antiLoopTriggered = antiLoopTriggered || (previa?.antiLoopTriggered ?: false)
             )
         }
     }
@@ -381,20 +1351,5 @@ object EmbeddedBrowserDetector {
             auditoria.clear()
             auditDescartadas = 0
         }
-    }
-
-    /** El motivo del veredicto, para el registro y para la auditoría del panel. */
-    fun motivo(r: Retrato): String {
-        if (r.esPortalCautivo) return "portal cautivo"
-        PAQUETES_EXENTOS[r.packageName]?.let { return "exento: $it" }
-        val actividad = r.activityClass.lowercase()
-        ACTIVIDADES_EXENTAS.firstOrNull { actividad.contains(it) }?.let { return "exento: actividad $it" }
-        if (!r.tieneWebView) return "sin WebView"
-        if (r.fraccionWebView < FRACCION_MINIMA) return "WebView chico (${(r.fraccionWebView * 100).toInt()}%)"
-        if (contieneAlguno(r.idsDeVista, IDS_BARRA_URL)) return "barra de direcciones por view-id"
-        if (r.textosEditables.any { pareceUrl(it) }) return "campo editable con una dirección"
-        val controles = contarFuncionesDeNavegacion(r)
-        if (controles >= 2) return "$controles funciones de navegación"
-        return "WebView de contenido"
     }
 }

@@ -109,6 +109,34 @@ class PolicyManager(private val context: Context) {
             return false
         }
 
+        /**
+         * Extrae el mapa `paquete -> modoWebView` desde un preset `dataObj`, aceptando tanto el
+         * formato `JSONObject` (respaldos `.locksuite` locales) como `JSONArray` de `"pkg=mode"`
+         * (presets guardados en Firebase RTDB, donde las claves no admiten puntos `.`).
+         */
+        internal fun parseAppWebViewModesFromPreset(dataObj: org.json.JSONObject): Map<String, String> {
+            val obj = dataObj.optJSONObject("appWebViewModes")
+            if (obj != null) {
+                val out = LinkedHashMap<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val pkg = keys.next()
+                    val mode = EmbeddedBrowserDetector.normalizeAppModeOrNull(obj.optString(pkg, "")) ?: continue
+                    if (pkg.isNotBlank() && mode != EmbeddedBrowserDetector.APP_MODE_INHERIT) {
+                        out[pkg] = mode
+                    }
+                }
+                return out
+            }
+            val arr = dataObj.optJSONArray("appWebViewModes") ?: return emptyMap()
+            val entries = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "")
+                if (item.isNotBlank()) entries.add(item)
+            }
+            return EmbeddedBrowserDetector.parseAppWebViewModeEntries(entries)
+        }
+
         internal val KNOWN_BROWSER_PACKAGES = listOf(
             "com.android.chrome",
             "com.chrome.beta",
@@ -2128,6 +2156,47 @@ class PolicyManager(private val context: Context) {
     fun isEmbeddedBrowserSimulation(): Boolean =
         PrefsHelper.getMdmPrefs(context).getBoolean(EmbeddedBrowserDetector.KEY_SIMULATION, true)
 
+    fun getEmbeddedBrowserMode(): String =
+        EmbeddedBrowserDetector.normalizeGlobalMode(
+            PrefsHelper.getMdmPrefs(context).getString(
+                EmbeddedBrowserDetector.KEY_MODE,
+                EmbeddedBrowserDetector.MODE_STANDARD
+            )
+        )
+
+    fun setEmbeddedBrowserMode(mode: String): Boolean {
+        val normalized = EmbeddedBrowserDetector.normalizeGlobalModeOrNull(mode) ?: return false
+        PrefsHelper.getMdmPrefs(context).edit()
+            .putString(EmbeddedBrowserDetector.KEY_MODE, normalized).apply()
+        if (isLockSuiteSuspended()) {
+            android.util.Log.i("PolicyManager", "LockSuite suspendido: modo WebView/IAB guardado sin aplicar")
+        }
+        return true
+    }
+
+    fun getAppWebViewMode(packageName: String): String =
+        WebViewBlockManager.getAppMode(context, packageName)
+
+    fun setAppWebViewMode(packageName: String, mode: String): Boolean {
+        val normalized = EmbeddedBrowserDetector.normalizeAppModeOrNull(mode) ?: return false
+        val ok = WebViewBlockManager.setAppMode(context, packageName, normalized)
+        if (ok && normalized == EmbeddedBrowserDetector.APP_MODE_ALLOW) {
+            // Si el admin marca explícitamente "Permitir WebViews" en esta app, levantamos también
+            // el bloqueo duro legacy si estuviera activo (respetando la marca manual de Waze/DiDi).
+            val prefs = PrefsHelper.getMdmPrefs(context)
+            if (packageName in WebViewBlockManager.DEFAULT_PROFILE_BLOCKED_PACKAGES) {
+                prefs.edit().putBoolean(KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX + packageName, true).apply()
+            }
+            if (WebViewBlockManager.isBlocked(context, packageName)) {
+                WebViewBlockManager.setBlocked(context, packageName, false)
+            }
+            PlayStoreManager.releaseWebViewOwnership(context, setOf(packageName))
+            ClassicStorePolicyManager.releaseWebViewOwnership(context, setOf(packageName))
+            WhitelistManager.releaseNowebOwnership(context, setOf(packageName))
+        }
+        return ok
+    }
+
     fun setSettingsEvasionEnabled(enabled: Boolean): Boolean {
         if (deferIfSuspended("settings_evasion_enabled", enabled)) return true
         PrefsHelper.getMdmPrefs(context).edit().putBoolean("settings_evasion_enabled", enabled).apply()
@@ -2404,6 +2473,9 @@ class PolicyManager(private val context: Context) {
         dataObj.put("playStoreAppBlocked", isPlayStoreAppBlocked())
         dataObj.put("playStoreAccessibilityBlocked", isPlayStoreAccessibilityBlocked())
         dataObj.put("blockPopularNonKosher", isBlockPopularNonKosherEnabled())
+        dataObj.put("iabFinderEnabled", isEmbeddedBrowserFinderEnabled())
+        dataObj.put("iabFinderSimulation", isEmbeddedBrowserSimulation())
+        dataObj.put("iabFinderMode", getEmbeddedBrowserMode())
         // 29/10/2026 (B.101) — modo de la Tienda Play (cerrada/kosher/trabajo/lite). Texto,
         // no booleano: son cuatro modos. Los paquetes extra y el catálogo NO viajan en el
         // perfil (el catálogo es global y vive en Firebase; los extras son de cada equipo).
@@ -2465,6 +2537,15 @@ class PolicyManager(private val context: Context) {
                 dnsRules.put(domain, type.name)
             }
             dataObj.put("dnsRules", dnsRules)
+
+            val appModes = WebViewBlockManager.getAllAppModes(context)
+            if (appModes.isNotEmpty()) {
+                val wvModesObj = org.json.JSONObject()
+                for ((pkg, mode) in appModes) {
+                    wvModesObj.put(pkg, mode)
+                }
+                dataObj.put("appWebViewModes", wvModesObj)
+            }
         } catch (e: Exception) {
             // Que falte el estado del equipo no puede invalidar el perfil de políticas:
             // es información de más, no el contenido principal.
@@ -2625,6 +2706,16 @@ class PolicyManager(private val context: Context) {
             setPlayStoreAccessibilityBlocked(
                 dataObj.optBoolean("playStoreAccessibilityBlocked", isPlayStoreAccessibilityBlocked())
             )
+            setEmbeddedBrowserFinder(
+                dataObj.optBoolean("iabFinderEnabled", isEmbeddedBrowserFinderEnabled())
+            )
+            setEmbeddedBrowserSimulation(
+                dataObj.optBoolean("iabFinderSimulation", isEmbeddedBrowserSimulation())
+            )
+            val importedIabMode = dataObj.optString("iabFinderMode", "")
+            if (importedIabMode.isNotEmpty()) {
+                setEmbeddedBrowserMode(importedIabMode)
+            }
 
             // 29/10/2026 (B.101) — Tienda Play. Clave AUSENTE o con un valor que no se
             // reconoce = no se toca (un perfil guardado antes de la tienda no la abre ni la
@@ -2657,11 +2748,13 @@ class PolicyManager(private val context: Context) {
                 syncMeteredDataDisabledPackages()
             }
 
-            applyDeviceStateFromPreset(dataObj)
-
+            // H-9 #2: aplicar primero los bloqueos por defecto de Waze/DiDi y DESPUÉS el estado
+            // explícito del preset, para que `appWebViewModes` (p. ej. `com.waze=allow`) no sea pisado.
             if (applyDefaultWebViewBlocks) {
                 applyDefaultProfileWebViewBlocks(clearManualUnblocks = true)
             }
+
+            applyDeviceStateFromPreset(dataObj)
 
             com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context)
             com.ejemplo.locksuite.util.FirebaseDeviceSync.syncDeviceInfo(context)
@@ -2697,6 +2790,9 @@ class PolicyManager(private val context: Context) {
             if (clearManualUnblocks) {
                 for (pkg in WebViewBlockManager.DEFAULT_PROFILE_BLOCKED_PACKAGES) {
                     edit.remove(KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX + pkg)
+                    if (WebViewBlockManager.getAppMode(context, pkg) == EmbeddedBrowserDetector.APP_MODE_ALLOW) {
+                        WebViewBlockManager.setAppMode(context, pkg, EmbeddedBrowserDetector.APP_MODE_INHERIT)
+                    }
                 }
             }
             edit.apply()
@@ -2770,6 +2866,9 @@ class PolicyManager(private val context: Context) {
                     if (type != null) ruleManager.setRule(domain, type)
                 }
             }
+            for ((pkg, mode) in parseAppWebViewModesFromPreset(dataObj)) {
+                setAppWebViewMode(pkg, mode)
+            }
         } catch (e: Exception) {
             android.util.Log.e("PolicyManager", "No se pudo aplicar el estado del equipo del perfil: ${e.message}", e)
         }
@@ -2837,6 +2936,20 @@ class PolicyManager(private val context: Context) {
                 applyDefaultWebViewBlocks = (profileId != EnrollmentProfiles.LEVEL_BASE)
             )
             if (applied) {
+                // H-9 #4: Nivel 3 (base_minima) promete "sin bloqueo automático de WebView/IAB";
+                // limpiar overrides restrictivos por app (`standard`/`strict`) para no dejar filtros activos.
+                if (profileId == EnrollmentProfiles.LEVEL_BASE) {
+                    for ((pkg, mode) in WebViewBlockManager.getAllAppModes(context)) {
+                        if (mode == EmbeddedBrowserDetector.APP_MODE_STANDARD ||
+                            mode == EmbeddedBrowserDetector.APP_MODE_STRICT
+                        ) {
+                            WebViewBlockManager.setAppMode(
+                                context, pkg, EmbeddedBrowserDetector.APP_MODE_INHERIT
+                            )
+                        }
+                    }
+                }
+
                 // Queda anotado cuál se aplicó y cuándo: el panel lo muestra, y es lo
                 // primero que hay que mirar cuando un equipo "se comporta distinto a los
                 // demás" sin que nadie recuerde cómo se lo dio de alta.

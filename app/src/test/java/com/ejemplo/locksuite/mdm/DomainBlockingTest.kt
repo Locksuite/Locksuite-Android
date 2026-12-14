@@ -318,4 +318,26 @@ class DomainBlockingTest {
         org.junit.Assert.assertNotNull("CORE_DOMAINS debe incluir com.irlox", irloxCore)
         assertTrue(irloxCore!!.contains("api.irlox.com"))
     }
+
+    @Test
+    fun googleCcTlds_buscadoresYRedesAgregadosEnH8_estanBloqueadosSinRomperGooglePermitidos() {
+        val newlyBlacklisted = listOf(
+            "google.com.ar", "google.co.il", "google.co.uk", "google.es",
+            "startpage.com", "ecosia.org", "search.brave.com", "yandex.com", "perplexity.ai",
+            "reddit.com", "twitch.tv", "pinterest.com", "snapchat.com", "threads.net",
+            "dailymotion.com", "discord.com", "web.telegram.org", "t.me"
+        )
+        for (domain in newlyBlacklisted) {
+            assertTrue("$domain debe estar bloqueado globalmente", WebViewPolicy.isGloballyBlacklisted(domain))
+            assertTrue("www.$domain debe estar bloqueado globalmente", WebViewPolicy.isGloballyBlacklisted("www.$domain"))
+        }
+
+        val allowedGoogle = listOf("maps.google.com", "mail.google.com", "accounts.google.com")
+        for (domain in allowedGoogle) {
+            org.junit.Assert.assertFalse(
+                "$domain no debe bloquearse globalmente",
+                WebViewPolicy.isGloballyBlacklisted(domain)
+            )
+        }
+    }
 }

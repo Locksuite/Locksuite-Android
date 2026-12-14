@@ -20,7 +20,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh" || exit $?
 # Cada línea: <clase de test completa>|<fuentes bajo app/src/main/java/com/ejemplo/locksuite>|<test bajo app/src/test/java/com/ejemplo/locksuite>
 SUITES=(
   "com.ejemplo.locksuite.mdm.PlayStoreCatalogTest|mdm/PlayStoreCatalog.kt|mdm/PlayStoreCatalogTest.kt"
-  "com.ejemplo.locksuite.mdm.EnrollmentProfilesStoreModeTest|mdm/PlayStoreCatalog.kt mdm/EnrollmentProfiles.kt|mdm/EnrollmentProfilesStoreModeTest.kt"
+  "com.ejemplo.locksuite.mdm.EnrollmentProfilesStoreModeTest|dns/DomainRuleTrie.kt mdm/WhitelistCatalog.kt mdm/MercadoPagoOffersPolicy.kt mdm/PlayStoreCatalog.kt mdm/WebViewPolicy.kt mdm/GoogleAccountWebPolicy.kt mdm/SantanderBlockPolicy.kt mdm/EmbeddedBrowserDetector.kt mdm/EnrollmentProfiles.kt|mdm/EnrollmentProfilesStoreModeTest.kt"
+  "com.ejemplo.locksuite.mdm.EmbeddedBrowserDetectorTest|dns/DomainRuleTrie.kt mdm/WhitelistCatalog.kt mdm/MercadoPagoOffersPolicy.kt mdm/PlayStoreCatalog.kt mdm/WebViewPolicy.kt mdm/GoogleAccountWebPolicy.kt mdm/SantanderBlockPolicy.kt mdm/EmbeddedBrowserDetector.kt|mdm/EmbeddedBrowserDetectorTest.kt"
   "com.ejemplo.locksuite.ui.playstore.PlayStoreUiLogicTest|mdm/PlayStoreCatalog.kt mdm/AppRequestManager.kt ui/playstore/PlayStoreText.kt ui/playstore/PlayStoreRows.kt|ui/playstore/PlayStoreUiLogicTest.kt"
   "com.ejemplo.locksuite.mdm.UpdateRoutePlannerTest|mdm/UpdateRoutePlanner.kt|mdm/UpdateRoutePlannerTest.kt"
   "com.ejemplo.locksuite.mdm.UpdateStepLogTest|mdm/UpdateStepLog.kt|mdm/UpdateStepLogTest.kt"

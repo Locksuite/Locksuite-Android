@@ -165,4 +165,39 @@ class EnrollmentProfilesStoreModeTest {
             assertTrue("postAlta no debería exigir bloqueo para $id", EnrollmentProfiles.pendientesDeAlta(id).isEmpty())
         }
     }
+
+    @Test
+    fun perfilesAutomaticos_configuranBloqueoWebViewPorDefectoYModosEsperados() {
+        val estricto = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_STRICT)!!
+        val soloLlamadas = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_CALLS_ONLY)!!
+        val trabajo = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_WORK)!!
+        val lite = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_LITE)!!
+        val gracia = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_GRACE)!!
+        val base = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_BASE)!!
+
+        // Operativos: IAB encendido y bloqueando de verdad por defecto (no solo simulación)
+        for (p in listOf(estricto, soloLlamadas, trabajo, lite, gracia)) {
+            assertEquals(true, p.switches["iabFinderEnabled"])
+            assertEquals(false, p.switches["iabFinderSimulation"])
+            assertNotNull("iabMode ausente en ${p.id}", p.iabMode)
+            assertNotNull(
+                "iabMode inválido en ${p.id}: ${p.iabMode}",
+                EmbeddedBrowserDetector.normalizeGlobalModeOrNull(p.iabMode)
+            )
+        }
+
+        // Solo llamadas -> modo ESTRICTO
+        assertEquals(EmbeddedBrowserDetector.MODE_STRICT, soloLlamadas.iabMode)
+
+        // H-5 Opción A: Kosher estricto, Trabajo, Lite y Gracia -> modo ESTÁNDAR endurecido
+        assertEquals(EmbeddedBrowserDetector.MODE_STANDARD, estricto.iabMode)
+        assertEquals(EmbeddedBrowserDetector.MODE_STANDARD, trabajo.iabMode)
+        assertEquals(EmbeddedBrowserDetector.MODE_STANDARD, lite.iabMode)
+        assertEquals(EmbeddedBrowserDetector.MODE_STANDARD, gracia.iabMode)
+
+        // Base mínima -> diagnóstico, sin filtro IAB activo
+        assertEquals(false, base.switches["iabFinderEnabled"])
+        assertEquals(true, base.switches["iabFinderSimulation"])
+        assertNull(base.iabMode)
+    }
 }

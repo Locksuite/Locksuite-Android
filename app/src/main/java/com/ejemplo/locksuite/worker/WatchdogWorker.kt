@@ -188,7 +188,11 @@ class WatchdogWorker(context: Context, params: WorkerParameters) : Worker(contex
 
             try {
                 if (com.ejemplo.locksuite.mdm.PolicyManager(applicationContext)
-                        .isEmbeddedBrowserFinderEnabled()
+                        .isEmbeddedBrowserFinderEnabled() ||
+                    com.ejemplo.locksuite.mdm.WebViewBlockManager
+                        .getAllAppModes(applicationContext).isNotEmpty() ||
+                    com.ejemplo.locksuite.mdm.EmbeddedBrowserDetector
+                        .instantanea().isNotEmpty()
                 ) {
                     com.ejemplo.locksuite.util.FirebaseDeviceSync
                         .syncEmbeddedBrowserState(applicationContext)

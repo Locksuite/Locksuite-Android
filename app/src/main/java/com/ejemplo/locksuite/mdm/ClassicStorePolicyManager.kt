@@ -130,10 +130,15 @@ object ClassicStorePolicyManager {
             if (policy.isLockSuiteSuspended()) return
 
             val p = prefs(ctx)
-            val wvDesired = p.getStringSet(KEY_WV_DESIRED, emptySet()) ?: emptySet()
+            val appModes = WebViewBlockManager.getAllAppModes(ctx)
+            val rawWvDesired = p.getStringSet(KEY_WV_DESIRED, emptySet()) ?: emptySet()
+            val wvDesired = EmbeddedBrowserDetector.filterOutAllowedWebViewApps(rawWvDesired, appModes)
             val wvOwned = p.getStringSet(KEY_WV_OWNED, emptySet()) ?: emptySet()
             val playStoreNoWeb = try {
-                PlayStoreCatalog.noWebPackages(PlayStoreManager.offered(ctx))
+                EmbeddedBrowserDetector.filterOutAllowedWebViewApps(
+                    PlayStoreCatalog.noWebPackages(PlayStoreManager.offered(ctx)),
+                    appModes
+                )
             } catch (_: Exception) {
                 emptySet()
             }

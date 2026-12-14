@@ -619,6 +619,7 @@ class AppController(private val context: Context) {
                         isSuspended = isAppSuspendedWithOsFlag(app.packageName, osSuspended),
                         appType = appType,
                         isWebViewBlocked = WebViewBlockManager.isBlocked(context, app.packageName),
+                        webViewMode = WebViewBlockManager.getAppMode(context, app.packageName),
                         isInternetBlocked = policyManager.isPerAppInternetBlocked(app.packageName),
                         isCritical = isCritical(app.packageName)
                     )
@@ -688,5 +689,6 @@ data class AppInfoData(
     val appType: String,
     var isWebViewBlocked: Boolean = false,
     var isInternetBlocked: Boolean = false,
-    val isCritical: Boolean = false
+    val isCritical: Boolean = false,
+    var webViewMode: String = EmbeddedBrowserDetector.APP_MODE_INHERIT
 )

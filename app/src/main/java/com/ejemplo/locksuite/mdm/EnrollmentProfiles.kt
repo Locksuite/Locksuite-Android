@@ -94,6 +94,8 @@ object EnrollmentProfiles {
      *                      `trabajo` o `lite`; ver `PlayStoreCatalog`). `null` = el perfil no
      *                      toca la tienda ("clave ausente = no se toca"). Viaja en la clave
      *                      `playStoreMode` y la lee `importPolicyPresetJson`.
+     * @param iabMode       Modo del bloqueo inteligente de WebView/IAB (`standard` o `strict`;
+     *                      ver `EmbeddedBrowserDetector`). `null` = diagnóstico sin filtro.
      */
     data class MasterProfile(
         val id: String,
@@ -102,7 +104,8 @@ object EnrollmentProfiles {
         val warning: String?,
         val restrictions: Map<String, Boolean>,
         val switches: Map<String, Boolean>,
-        val storeMode: String? = null
+        val storeMode: String? = null,
+        val iabMode: String? = null
     ) {
         /**
          * Las restricciones de este perfil que NO se pueden aplicar durante el
@@ -234,7 +237,9 @@ object EnrollmentProfiles {
         "screenCaptureBlocked" to false,
         "statusBarDisabled" to false,
         "persistentNotificationsEnabled" to false,
-        "keyguardDisabled" to false
+        "keyguardDisabled" to false,
+        "iabFinderEnabled" to true,
+        "iabFinderSimulation" to false
     )
 
     private val BASE_RESTRICTIONS: Map<String, Boolean> = ANTI_TAMPER
@@ -255,7 +260,9 @@ object EnrollmentProfiles {
         "nokiaTouchEnabled" to true,
         "statusBarDisabled" to false,
         "persistentNotificationsEnabled" to false,
-        "keyguardDisabled" to false
+        "keyguardDisabled" to false,
+        "iabFinderEnabled" to false,
+        "iabFinderSimulation" to true
     )
 
     /**
@@ -281,73 +288,83 @@ object EnrollmentProfiles {
             id = LEVEL_CALLS_ONLY,
             label = "Nivel 5 — Solo llamadas",
             summary = "Mismas protecciones unificadas que el resto de los niveles (sin launcher kosher; " +
-                "permite zona WiFi, fondo, idioma y desinstalar apps), con la Tienda Play CERRADA.",
+                "permite zona WiFi, fondo, idioma y desinstalar apps), WebView/IAB en modo Estricto " +
+                "y Tienda Play CERRADA.",
             warning = "Activa la suspensión de apps si la Accesibilidad se apaga y la espera de " +
                 "Accesibilidad en el arranque protegido: dejá el servicio de Accesibilidad activo.",
             restrictions = UNIFIED_RESTRICTIONS,
             switches = UNIFIED_SWITCHES,
-            storeMode = PlayStoreCatalog.MODE_CLOSED
+            storeMode = PlayStoreCatalog.MODE_CLOSED,
+            iabMode = EmbeddedBrowserDetector.MODE_STRICT
         ),
         MasterProfile(
             id = LEVEL_STRICT,
             label = "Nivel 1 — Kosher estricto",
             summary = "Mismas protecciones unificadas (sin launcher kosher; permite zona WiFi, fondo, " +
-                "idioma y desinstalar apps; sin navegador, ofertas ni estados). Lo único que cambia " +
-                "es la Tienda Play en modo kosher (nivel 1).",
+                "idioma y desinstalar apps; sin navegador, ofertas ni estados), WebView/IAB en modo " +
+                "Estándar endurecido y Tienda Play en modo kosher (nivel 1).",
             warning = "Activa la suspensión de apps si la Accesibilidad se apaga y la espera de " +
                 "Accesibilidad en el arranque protegido: dejá el servicio de Accesibilidad activo.",
             restrictions = UNIFIED_RESTRICTIONS,
             switches = UNIFIED_SWITCHES,
-            storeMode = PlayStoreCatalog.MODE_KOSHER
+            storeMode = PlayStoreCatalog.MODE_KOSHER,
+            iabMode = EmbeddedBrowserDetector.MODE_STANDARD
         ),
         MasterProfile(
             id = LEVEL_WORK,
             label = "Nivel 2 — Trabajo",
             summary = "Mismas protecciones unificadas (sin launcher kosher; permite zona WiFi, fondo, " +
-                "idioma y desinstalar apps). La Tienda Play queda en modo trabajo (niveles 1 y 2).",
+                "idioma y desinstalar apps), WebView/IAB en modo Estándar y Tienda Play en modo " +
+                "trabajo (niveles 1 y 2).",
             warning = "Activa la suspensión de apps si la Accesibilidad se apaga y la espera de " +
                 "Accesibilidad en el arranque protegido: dejá el servicio de Accesibilidad activo.",
             restrictions = UNIFIED_RESTRICTIONS,
             switches = UNIFIED_SWITCHES,
-            storeMode = PlayStoreCatalog.MODE_WORK
+            storeMode = PlayStoreCatalog.MODE_WORK,
+            iabMode = EmbeddedBrowserDetector.MODE_STANDARD
         ),
         MasterProfile(
             id = LEVEL_LITE,
             label = "Nivel 6 — Lite",
             summary = "Mismas protecciones unificadas (sin launcher kosher; permite zona WiFi, fondo, " +
-                "idioma y desinstalar apps), con la Tienda Play abierta COMPLETA: niveles 1, 2 y 3.",
+                "idioma y desinstalar apps), WebView/IAB en modo Estándar y Tienda Play abierta " +
+                "COMPLETA: niveles 1, 2 y 3.",
             warning = "Activa la suspensión de apps si la Accesibilidad se apaga y la espera de " +
                 "Accesibilidad en el arranque protegido: dejá el servicio de Accesibilidad activo.",
             restrictions = UNIFIED_RESTRICTIONS,
             switches = UNIFIED_SWITCHES,
-            storeMode = PlayStoreCatalog.MODE_LITE
+            storeMode = PlayStoreCatalog.MODE_LITE,
+            iabMode = EmbeddedBrowserDetector.MODE_STANDARD
         ),
         MasterProfile(
             id = LEVEL_GRACE,
             label = "Nivel 4 — Período de gracia",
-            summary = "Mismas protecciones unificadas con la Tienda Play abierta COMPLETA por un plazo " +
-                "elegido. Al vencer se aplica el Nivel 1, pasando la Tienda Play a modo kosher.",
+            summary = "Mismas protecciones unificadas con WebView/IAB en modo Estándar y la Tienda Play " +
+                "abierta COMPLETA por el plazo elegido. Al vencer se aplica el Nivel 1 (Tienda kosher " +
+                "y WebView/IAB Estándar endurecido).",
             warning = "Mientras dure, la Tienda Play queda abierta completa (niveles 1, 2 y 3) y al vencer " +
                 "pasa a modo kosher. Activa la suspensión de apps sin Accesibilidad y su espera en arranque. " +
                 "El plazo se elige al aplicarlo.",
             restrictions = UNIFIED_RESTRICTIONS,
             switches = UNIFIED_SWITCHES,
-            storeMode = PlayStoreCatalog.MODE_LITE
+            storeMode = PlayStoreCatalog.MODE_LITE,
+            iabMode = EmbeddedBrowserDetector.MODE_STANDARD
         ),
         MasterProfile(
             id = LEVEL_BASE,
             label = "Nivel 3 — Base mínima",
             summary = "Solo el piso anti-manipulación: no se puede formatear, ni entrar " +
-                "en modo seguro, ni desinstalar LockSuite. Ningún filtro de contenido. " +
-                "No toca la Tienda Play.",
+                "en modo seguro, ni desinstalar LockSuite. Ningún filtro de contenido ni " +
+                "bloqueo automático de WebView/IAB. No toca la Tienda Play.",
             // Este es el único que AFLOJA. Decirlo en el aviso y no en la
             // descripción: la confirmación es lo único que la persona lee seguro.
             warning = "Este perfil APAGA los filtros de contenido (anuncios, GIFs, estados " +
-                "de WhatsApp, ofertas, cuenta de Google, launcher kosher). Usalo para " +
+                "de WhatsApp, ofertas, cuenta de Google, WebView/IAB, launcher kosher). Usalo para " +
                 "diagnosticar, no para entregar un equipo.",
             restrictions = BASE_RESTRICTIONS,
             switches = BASE_SWITCHES,
-            storeMode = null
+            storeMode = null,
+            iabMode = null
         )
     )
 
@@ -384,6 +401,9 @@ object EnrollmentProfiles {
         // Tienda Play (B.101). Solo se escribe si el perfil decide sobre la tienda: sin la
         // clave, el importador no la toca. Es TEXTO (el modo), no un booleano.
         profile.storeMode?.let { data.put("playStoreMode", it) }
+
+        // Bloqueo inteligente de WebView / IAB (B.154): Estándar vs Estricto.
+        profile.iabMode?.let { data.put("iabFinderMode", it) }
 
         // Nunca se manda un array vacío: Realtime Database los descarta y la clave
         // desaparece, que fue exactamente el bug de B.28 (el perfil firmado y el perfil

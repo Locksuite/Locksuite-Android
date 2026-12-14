@@ -134,12 +134,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const tras = await p.evaluate(() => document.querySelector('#c-inst .ls-irow[data-pkg="com.whatsapp"] button[data-acc="oculta"]').textContent);
   ok(/Mostrar/.test(tras), 'cuando el celular reporta la app oculta, el botón ofrece «Mostrar»: ' + tras);
 
-  // «Más»: en Waze NO aparece el botón de internet (restringido a Pulsar / Subway Surfers), pero sí WebView.
+  // «Más»: en Waze NO aparece el botón de internet (restringido a Pulsar / Subway Surfers), pero sí WebView y el selector por app.
   await p.click('#c-inst .ls-irow[data-pkg="com.waze"] button[data-mas]');
   await sleep(100);
   const wazeNet = await p.evaluate(() => !!document.querySelector('#c-inst .ls-irow[data-pkg="com.waze"] button[data-acc="internet"]'));
   const wazeWeb = await p.evaluate(() => !!document.querySelector('#c-inst .ls-irow[data-pkg="com.waze"] button[data-acc="web"]'));
-  ok(!wazeNet && wazeWeb, '«Más» en Waze: no ofrece cortar internet, conserva WebView');
+  const wazeSel = await p.evaluate(() => !!document.querySelector('#c-inst .ls-irow[data-pkg="com.waze"] select[data-wvmode]'));
+  ok(!wazeNet && wazeWeb && wazeSel, '«Más» en Waze: no ofrece cortar internet, conserva WebView y selector Modo WebView');
+  n = await p.evaluate(() => __calls.length);
+  await p.selectOption('#c-inst .ls-irow[data-pkg="com.waze"] select[data-wvmode]', 'strict');
+  await sleep(250);
+  await p.evaluate(() => __deviceApplies('dev1', __lastCid, null));
+  const wvAppCmd = await p.evaluate((n) => __calls.slice(n)[0], n);
+  ok(wvAppCmd && wvAppCmd.command === 'SET_APP_WEBVIEW_MODE' && wvAppCmd.packages === 'com.waze' && wvAppCmd.webViewMode === 'strict',
+    '«Más» en Waze: cambiar Modo WebView manda SET_APP_WEBVIEW_MODE ' + JSON.stringify(wvAppCmd));
 
   // En Subway Surfers SÍ aparece «Cortarle internet» y manda BLOCK_APP_INTERNET.
   await p.click('#c-inst .ls-irow[data-pkg="com.kiloo.subwaysurf"] button[data-mas]');
@@ -252,6 +260,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(250);
   await p.evaluate(() => __deviceApplies('dev1', __lastCid, null));
   ok(await p.evaluate((n) => __calls.slice(n).some(c => c.command === 'ENABLE_IAB_FINDER'), n), 'Políticas: «Encender detector» → ENABLE_IAB_FINDER');
+  n = await p.evaluate(() => __calls.length);
+  await p.click('#c-iab-mode-strict');
+  await sleep(250);
+  await p.evaluate(() => __deviceApplies('dev1', __lastCid, null));
+  ok(await p.evaluate((n) => __calls.slice(n).some(c => c.command === 'SET_IAB_MODE_STRICT'), n), 'Políticas: «Modo: Estricto» → SET_IAB_MODE_STRICT');
+  await p.evaluate(() => __fakeDb.setAt('devices/dev1/embeddedBrowserAudit/com_ejemplo_nueva', {
+    packageName: 'com.ejemplo.nueva', reason: 'barra URL', detectedUrl: 'google.com', effectiveMode: 'strict', blocked: true, hits: 2
+  }));
+  await sleep(250);
+  n = await p.evaluate(() => __calls.length);
+  await p.click('#c-iab button[data-iab-pkg="com.ejemplo.nueva"][data-iab-mode="allow"]');
+  await sleep(250);
+  await p.evaluate(() => __deviceApplies('dev1', __lastCid, null));
+  const iabEx = await p.evaluate((n) => __calls.slice(n).find(c => c.command === 'SET_APP_WEBVIEW_MODE'), n);
+  ok(iabEx && iabEx.packages === 'com.ejemplo.nueva' && iabEx.webViewMode === 'allow',
+    'Políticas auditoría IAB: botón Permitir manda SET_APP_WEBVIEW_MODE allow ' + JSON.stringify(iabEx));
 
   // ── Diagnóstico ──
   await p.click('#c-rail button[data-sec="diag"]');

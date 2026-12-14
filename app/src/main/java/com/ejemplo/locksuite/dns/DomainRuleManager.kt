@@ -28,6 +28,47 @@ class DomainRuleManager(
             RuleType.FORCE_BLOCK to KEY_FORCE_BLOCKED,
             RuleType.FORCE_ALLOW to KEY_FORCE_ALLOWED
         )
+
+        /**
+         * Extrae en un único paso ligero los conjuntos de dominios permitidos y bloqueados
+         * desde `SharedPreferences` (para Capa 3 IAB/WebView sin allocar en cada evento).
+         */
+        fun splitRulesFromPrefs(prefs: android.content.SharedPreferences): Pair<Set<String>, Set<String>> {
+            val allowed = LinkedHashSet<String>()
+            val blocked = LinkedHashSet<String>()
+            for (d in prefs.getStringSet(KEY_ALLOWED, emptySet()) ?: emptySet()) {
+                val n = normalizeDomain(d)
+                if (n.isNotEmpty()) allowed.add(n)
+            }
+            for (d in prefs.getStringSet(KEY_FORCE_ALLOWED, emptySet()) ?: emptySet()) {
+                val n = normalizeDomain(d)
+                if (n.isNotEmpty()) allowed.add(n)
+            }
+            for (d in prefs.getStringSet(KEY_BLOCKED, emptySet()) ?: emptySet()) {
+                val n = normalizeDomain(d)
+                if (n.isNotEmpty()) blocked.add(n)
+            }
+            for (d in prefs.getStringSet(KEY_FORCE_BLOCKED, emptySet()) ?: emptySet()) {
+                val n = normalizeDomain(d)
+                if (n.isNotEmpty()) blocked.add(n)
+            }
+            return allowed to blocked
+        }
+
+        /**
+         * Construye un [DomainRuleTrie] desde `SharedPreferences` preservando la precedencia
+         * exacta (`FORCE_BLOCK` / `FORCE_ALLOW` sobre reglas normales y más específico gana).
+         */
+        fun buildRuleTrieFromPrefs(prefs: android.content.SharedPreferences): DomainRuleTrie {
+            val map = LinkedHashMap<String, RuleType>()
+            for ((type, key) in KEY_BY_TYPE) {
+                for (d in prefs.getStringSet(key, emptySet()) ?: emptySet()) {
+                    val n = normalizeDomain(d)
+                    if (n.isNotEmpty()) map[n] = type
+                }
+            }
+            return DomainRuleTrie.build(map)
+        }
     }
 
     private fun prefs() = PrefsHelper.getMdmPrefs(context)
