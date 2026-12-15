@@ -745,6 +745,7 @@ class KosherVpnService : VpnService() {
     @Volatile private var cachedGoogleAccountStrict = false
     @Volatile private var cachedMpOffersVpn = false
     @Volatile private var cachedPlayStoreNoImages = false
+    @Volatile private var cachedSurgicalPlayActive = false
     private val validatedByNetworkHandle = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
     private var hotPrefsListenerRegistered = false
     private val hotPrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -755,6 +756,7 @@ class KosherVpnService : VpnService() {
             key == com.ejemplo.locksuite.mdm.GoogleAccountWebPolicy.KEY_MODE ||
             key == "mercadopago_block_offers_vpn" ||
             key == com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.PREF_KEY ||
+            key == "surgical_play_active" ||
             key == "play_store_mode" ||
             key == "locksuite_suspended"
         ) {
@@ -775,6 +777,7 @@ class KosherVpnService : VpnService() {
             )
             cachedMpOffersVpn = policyManager.isMercadoPagoBlockOffersVpnEnabled()
             cachedPlayStoreNoImages = policyManager.isPlayStoreOpenNoImagesEffective()
+            cachedSurgicalPlayActive = com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isActive(this)
         } catch (_: Exception) { }
     }
 
@@ -1417,7 +1420,7 @@ class KosherVpnService : VpnService() {
 
         // Modo Play Store abierta sin imágenes (B.156): debe correr ANTES de INFRASTRUCTURE
         // (googleusercontent.com es FORCE_ALLOW) y después de FORCE_BLOCK/FORCE_ALLOW custom.
-        if (cachedPlayStoreNoImages &&
+        if ((cachedPlayStoreNoImages || cachedSurgicalPlayActive) &&
             com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.isBlockedMediaDomain(queriedDomain)
         ) {
             android.util.Log.i("KosherVPN", "🚫 BLOQUEADO MEDIA PLAY STORE (sin imágenes): $queriedDomain")

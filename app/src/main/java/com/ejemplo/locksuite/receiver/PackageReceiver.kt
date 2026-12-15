@@ -103,14 +103,13 @@ class PackageReceiver : BroadcastReceiver() {
             }
 
             if (action == UpdateFlowManager.ACTION_TIMEOUT) {
-                // BUG CORREGIDO (16/8/2026): este camino limpiaba las preferencias y
-                // restauraba las restricciones, pero NO sacaba el overlay negro. Como
-                // el overlay lo dibuja el servicio de accesibilidad y nadie más lo
-                // tocaba, la pantalla "Actualizando..." quedaba fija para siempre y el
-                // equipo no respondía a nada. Ese era exactamente el síntoma reportado.
-                // Ahora se delega en el camino único de salida, que siempre lo saca.
                 Log.w("PackageReceiver", "⏳ Tiempo límite de actualización alcanzado. Cerrando el flujo y re-bloqueando...")
                 UpdateFlowManager.forceCleanup(context, UpdateFlowManager.RESULT_TIMEOUT)
+                return
+            }
+            if (action == com.ejemplo.locksuite.util.PlayStoreSurgicalManager.ACTION_TIMEOUT) {
+                Log.w("PackageReceiver", "⏳ Tiempo límite de ventana quirúrgica alcanzado. Cerrando y re-bloqueando...")
+                com.ejemplo.locksuite.util.PlayStoreSurgicalManager.finish(context, success = false, reason = "timeout")
                 return
             }
 
@@ -160,17 +159,22 @@ class PackageReceiver : BroadcastReceiver() {
                     Log.i("PackageReceiver", "✅ Actualización/Instalación de $packageName completada. Cerrando el flujo...")
                     UpdateFlowManager.finish(context, UpdateFlowManager.RESULT_UPDATED, null)
                 }
+                if (com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isTargetPackage(context, packageName)) {
+                    com.ejemplo.locksuite.util.PlayStoreSurgicalManager.onPackageCompleted(context, packageName)
+                }
             }
 
             if (action == Intent.ACTION_PACKAGE_ADDED && !isReplacing && !isIntentionalUnhide) {
                 val isInstallBlockedAdmin = prefs.getBoolean("install_apps_blocked_admin", false)
                 val isInstallBlockedProg = prefs.getBoolean("install_blocked_programmatic", false)
                 val isTempInstallActive = com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(context)
+                val surgicalActive = com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context)
                 if (com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(
                         installAppsBlockedAdmin = isInstallBlockedAdmin,
                         installBlockedProgrammatic = isInstallBlockedProg,
                         openModeEffective = openModeEffective,
-                        tempInstallActive = isTempInstallActive
+                        tempInstallActive = isTempInstallActive,
+                        surgicalActive = surgicalActive
                     )
                 ) {
                     val allowed = prefs.getStringSet("allowed_packages", null) ?: emptySet()
@@ -196,12 +200,16 @@ class PackageReceiver : BroadcastReceiver() {
                         com.ejemplo.locksuite.mdm.PlayStoreManager.isAllowedByStore(context, packageName)
                     } catch (_: Exception) { false }
 
+                    val surgicalTarget = com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isTargetPackage(context, packageName) ||
+                        com.ejemplo.locksuite.util.PlayStoreSurgicalManager.wasRecentlyCompleted(context, packageName)
+
                     val isAllowed = allowed.contains(packageName) ||
                         wlDecision == com.ejemplo.locksuite.mdm.WhitelistManager.STATE_ALLOW ||
                         offeredByStore ||
                         packageName == context.packageName ||
                         packageName == updatingPkg ||
                         recentlyUpdated ||
+                        surgicalTarget ||
                         storeInstalling ||
                         isSystemApp ||
                         isWebViewOrTrichrome ||
@@ -258,6 +266,8 @@ class PackageReceiver : BroadcastReceiver() {
                 if (packageName == com.ejemplo.locksuite.mdm.AndroidAutoStubs.PKG_ANDROID_AUTO &&
                     (isStoreInstalling(context, packageName) ||
                         UpdateFlowManager.wasRecentlyUpdated(context, packageName) ||
+                        com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isTargetPackage(context, packageName) ||
+                        com.ejemplo.locksuite.util.PlayStoreSurgicalManager.wasRecentlyCompleted(context, packageName) ||
                         openModeEffective)
                 ) {
                     try {

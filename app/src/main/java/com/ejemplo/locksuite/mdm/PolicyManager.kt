@@ -391,6 +391,10 @@ class PolicyManager(private val context: Context) {
             android.util.Log.i("PolicyManager", "Ventana temporal de instalación activa: omitiendo refreshInstallRestriction")
             return true
         }
+        if (com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context)) {
+            android.util.Log.i("PolicyManager", "Sesión quirúrgica de Google Play activa: omitiendo refreshInstallRestriction")
+            return true
+        }
 
         val isBlocked = prefs.getBoolean("install_apps_blocked_admin", false)
         val allowed = prefs.getStringSet("allowed_packages", null) ?: emptySet()
@@ -560,7 +564,8 @@ class PolicyManager(private val context: Context) {
             ensurePlayStoreVisibleForOpenMode()
             com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context)
         } else if (!com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) &&
-            !TempInstallWindowManager.isActive(context)
+            !TempInstallWindowManager.isActive(context) &&
+            !com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context)
         ) {
             restoreInstallRestrictions()
             com.ejemplo.locksuite.service.LockSuiteAccessibilityService.onPlayStoreOpenModeDisabled()
@@ -587,8 +592,10 @@ class PolicyManager(private val context: Context) {
         // llama en ese momento es otra instalación (la Tienda del celular, el OTA) que
         // terminó; las restricciones las restaura el cierre del flujo, que llama acá cuando
         // el flujo ya figura cerrado.
-        if (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context)) {
-            android.util.Log.i("PolicyManager", "restoreInstallRestrictions: actualización por Google Play en curso; la restaura su cierre")
+        if (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
+            com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context)
+        ) {
+            android.util.Log.i("PolicyManager", "restoreInstallRestrictions: flujo o ventana quirúrgica de Google Play en curso; la restaura su cierre")
             return
         }
         if (TempInstallWindowManager.isActive(context)) {
@@ -990,6 +997,7 @@ class PolicyManager(private val context: Context) {
         // a escribir la lista al empezar y al terminar (refreshKioskForUpdate).
         val porActualizacion = try {
             if (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
+                com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context) ||
                 isPlayStoreOpenNoImagesEffective()
             ) setOf("com.android.vending")
             else emptySet()
@@ -1507,7 +1515,8 @@ class PolicyManager(private val context: Context) {
             ) + PROFILE_CREATION_RESTRICTIONS
             val tempInstallActive = TempInstallWindowManager.isActive(context)
             val openModeOrProgrammatic = isPlayStoreOpenNoImagesEffective() ||
-                PrefsHelper.getMdmPrefs(context).getBoolean("install_blocked_programmatic", false)
+                PrefsHelper.getMdmPrefs(context).getBoolean("install_blocked_programmatic", false) ||
+                com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context)
             val userSwitchBlocked = isUserSwitchBlocked()
             candidatas.distinct().filter { r ->
                 if (tempInstallActive &&
@@ -3950,7 +3959,8 @@ class PolicyManager(private val context: Context) {
         // Ocultar/suspender Google Play Store si corresponde y no hay actualización/ventana temporal
         val appController = AppController(context)
         val isPlayUpdateOpen = try {
-            com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context)
+            com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
+                com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context)
         } catch (_: Exception) {
             false
         }

@@ -782,7 +782,7 @@ fun PoliciesTabContent(context: Context) {
                 items = listOf(
                     PolicySwitchItem(
                         key = "playStoreOpenNoImages",
-                        label = "Play Store abierta sin imágenes (solo apps autorizadas)",
+                        label = "Google Play confinada sin imágenes (solo apps autorizadas)",
                         isChecked = policyManager.isPlayStoreOpenNoImagesEnabled(),
                         onCheckedChange = { policyManager.setPlayStoreOpenNoImages(it).also { refreshKey++ } }
                     ),

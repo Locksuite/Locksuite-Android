@@ -204,7 +204,12 @@ class AppController(private val context: Context) {
             } catch (_: Exception) {
                 false
             }
-            val playStoreSuspended = !installInProgress && !tempInstallActive && !playStoreOpenMode &&
+            val surgicalPlayActive = try {
+                com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context)
+            } catch (_: Exception) {
+                false
+            }
+            val playStoreSuspended = !installInProgress && !tempInstallActive && !playStoreOpenMode && !surgicalPlayActive &&
                 prefs.getBoolean("suspend_com.android.vending", prefs.getBoolean("install_apps_blocked_admin", false))
             val browserPackages = if (browsersSuspended) {
                 PolicyManager(context).getBrowserPackagesForReconcile()

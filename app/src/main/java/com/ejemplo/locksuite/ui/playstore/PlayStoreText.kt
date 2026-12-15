@@ -69,7 +69,25 @@ object PlayStoreText {
         OPEN_PLAY_STORE_BTN,
         PLAY_NOT_AVAILABLE,
         UNAUTHORIZED_APP_TITLE,
-        UNAUTHORIZED_APP_BODY_FMT
+        UNAUTHORIZED_APP_BODY_FMT,
+        SOURCE_LABEL,
+        SOURCE_SERVERS,
+        SOURCE_PLAY,
+        APP_SOURCE_TITLE,
+        APP_SOURCE_INHERIT,
+        APP_SOURCE_SERVERS,
+        APP_SOURCE_PLAY,
+        CHECK_UPDATE_PLAY,
+        TAG_SOURCE_PLAY,
+        TAG_SOURCE_SERVERS,
+        SURGICAL_LOADING,
+        SURGICAL_TAP_INSTALL,
+        SURGICAL_SEARCHING,
+        SURGICAL_RETRY,
+        SURGICAL_RETURN_STORE,
+        SURGICAL_SCROLL_DOWN,
+        SURGICAL_AUTH_HINT,
+        SURGICAL_CANCEL_FAILED
     }
 
     const val LANG_ES = "es"
@@ -153,6 +171,24 @@ object PlayStoreText {
         Key.PLAY_NOT_AVAILABLE -> "Google Play Store no está disponible en este celular."
         Key.UNAUTHORIZED_APP_TITLE -> "App no autorizada eliminada"
         Key.UNAUTHORIZED_APP_BODY_FMT -> "%s no está autorizada y fue desinstalada. Podés ver o pedir apps permitidas en la Tienda."
+        Key.SOURCE_LABEL -> "Origen de descargas:"
+        Key.SOURCE_SERVERS -> "Servidores (auto)"
+        Key.SOURCE_PLAY -> "Google Play (segura)"
+        Key.APP_SOURCE_TITLE -> "Origen para %s"
+        Key.APP_SOURCE_INHERIT -> "Seguir ajuste general (%s)"
+        Key.APP_SOURCE_SERVERS -> "Siempre servidores (auto)"
+        Key.APP_SOURCE_PLAY -> "Siempre Google Play (segura)"
+        Key.CHECK_UPDATE_PLAY -> "Buscar actualización en Google Play"
+        Key.TAG_SOURCE_PLAY -> "Vía Google Play"
+        Key.TAG_SOURCE_SERVERS -> "Vía servidores"
+        Key.SURGICAL_LOADING -> "Abriendo ficha segura de %s…"
+        Key.SURGICAL_TAP_INSTALL -> "Tocá Instalar o Actualizar arriba"
+        Key.SURGICAL_SEARCHING -> "Buscando el botón de instalación…"
+        Key.SURGICAL_RETRY -> "Reintentar"
+        Key.SURGICAL_RETURN_STORE -> "Volver a la Tienda"
+        Key.SURGICAL_SCROLL_DOWN -> "Bajar"
+        Key.SURGICAL_AUTH_HINT -> "Iniciá sesión con tu cuenta de Google para continuar"
+        Key.SURGICAL_CANCEL_FAILED -> "Instalación cancelada"
     }
 
     private fun english(key: Key): String = when (key) {
@@ -215,6 +251,24 @@ object PlayStoreText {
         Key.PLAY_NOT_AVAILABLE -> "Google Play Store is not available on this device."
         Key.UNAUTHORIZED_APP_TITLE -> "Unauthorized app removed"
         Key.UNAUTHORIZED_APP_BODY_FMT -> "%s is not authorized and was uninstalled. You can view or request allowed apps in the Store."
+        Key.SOURCE_LABEL -> "Download source:"
+        Key.SOURCE_SERVERS -> "Servers (auto)"
+        Key.SOURCE_PLAY -> "Google Play (safe)"
+        Key.APP_SOURCE_TITLE -> "Source for %s"
+        Key.APP_SOURCE_INHERIT -> "Follow general setting (%s)"
+        Key.APP_SOURCE_SERVERS -> "Always servers (auto)"
+        Key.APP_SOURCE_PLAY -> "Always Google Play (safe)"
+        Key.CHECK_UPDATE_PLAY -> "Check update in Google Play"
+        Key.TAG_SOURCE_PLAY -> "From Google Play"
+        Key.TAG_SOURCE_SERVERS -> "From servers"
+        Key.SURGICAL_LOADING -> "Opening safe page for %s…"
+        Key.SURGICAL_TAP_INSTALL -> "Tap Install or Update above"
+        Key.SURGICAL_SEARCHING -> "Looking for install button…"
+        Key.SURGICAL_RETRY -> "Retry"
+        Key.SURGICAL_RETURN_STORE -> "Back to Store"
+        Key.SURGICAL_SCROLL_DOWN -> "Scroll"
+        Key.SURGICAL_AUTH_HINT -> "Sign in to your Google account to continue"
+        Key.SURGICAL_CANCEL_FAILED -> "Installation cancelled"
     }
 
     private fun hebrew(key: Key): String = when (key) {
@@ -277,5 +331,23 @@ object PlayStoreText {
         Key.PLAY_NOT_AVAILABLE -> "Google Play אינה זמינה במכשיר זה."
         Key.UNAUTHORIZED_APP_TITLE -> "אפליקציה לא מאושרת הוסרה"
         Key.UNAUTHORIZED_APP_BODY_FMT -> "%s אינה מאושרת והוסרה. ניתן לראות או לבקש אפליקציות מותרות בחנות."
+        Key.SOURCE_LABEL -> "מקור הורדות:"
+        Key.SOURCE_SERVERS -> "שרתים (אוטומטי)"
+        Key.SOURCE_PLAY -> "Google Play (מאובטח)"
+        Key.APP_SOURCE_TITLE -> "מקור הורדה עבור %s"
+        Key.APP_SOURCE_INHERIT -> "לפי הגדרה כללית (%s)"
+        Key.APP_SOURCE_SERVERS -> "תמיד שרתים (אוטומטי)"
+        Key.APP_SOURCE_PLAY -> "תמיד Google Play (מאובטח)"
+        Key.CHECK_UPDATE_PLAY -> "בדוק עדכון ב-Google Play"
+        Key.TAG_SOURCE_PLAY -> "דרך Google Play"
+        Key.TAG_SOURCE_SERVERS -> "דרך שרתים"
+        Key.SURGICAL_LOADING -> "פותח דף מאובטח עבור %s…"
+        Key.SURGICAL_TAP_INSTALL -> "לחץ על התקנה או עדכון למעלה"
+        Key.SURGICAL_SEARCHING -> "מחפש את כפתור ההתקנה…"
+        Key.SURGICAL_RETRY -> "נסה שוב"
+        Key.SURGICAL_RETURN_STORE -> "חזרה לחנות"
+        Key.SURGICAL_SCROLL_DOWN -> "גלול"
+        Key.SURGICAL_AUTH_HINT -> "התחבר לחשבון Google שלך כדי להמשיך"
+        Key.SURGICAL_CANCEL_FAILED -> "ההתקנה בוטלה"
     }
 }

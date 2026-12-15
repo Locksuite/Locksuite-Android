@@ -14,7 +14,7 @@ window.LOCKSUITE_POLICIES = {
   "policies": [
     {
       "field": "playStoreOpenNoImages",
-      "label": "Play Store abierta sin imágenes (solo apps autorizadas)",
+      "label": "Google Play confinada sin imágenes (solo apps autorizadas)",
       "group": "Bloqueo de Play Store",
       "on": "ENABLE_PLAY_STORE_OPEN_NO_IMAGES",
       "off": "DISABLE_PLAY_STORE_OPEN_NO_IMAGES"

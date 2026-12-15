@@ -387,6 +387,16 @@ class BlockOverlayManager(private val service: AccessibilityService) {
      */
     private var blockingPct: Int? = null
 
+    // ── B.157: Ventana Quirúrgica de Google Play ────────────────────────────
+    @Volatile private var surgicalLoadingView: android.view.View? = null
+    @Volatile private var surgicalTopCurtain: android.view.View? = null
+    @Volatile private var surgicalBottomCurtain: android.widget.LinearLayout? = null
+    @Volatile private var surgicalAuthChip: android.view.View? = null
+    private var surgicalLastTopPx: Int = -1
+    private var surgicalLastBottomPx: Int = -1
+    private var surgicalLastFallback: Boolean = false
+    private var surgicalLastMode: Int = 0 // 0=none, 1=loading, 2=curtains, 3=authchip
+
     fun isBlockingMessageVisible(): Boolean = blockingView != null
 
     @JvmOverloads
@@ -631,7 +641,392 @@ class BlockOverlayManager(private val service: AccessibilityService) {
         }
     }
 
-    /** Saca todo de pantalla: regiones de portal cautivo y la pantalla de actualización. */
+    // ────────────────────────────────────────────────────────────────────────
+    // B.157 — CORTINAS DE VENTANA QUIRÚRGICA (Google Play controlada)
+    // ────────────────────────────────────────────────────────────────────────
+
+    fun showSurgicalLoading(
+        title: String,
+        subtitle: String,
+        backLabel: String,
+        onReturnToStore: () -> Unit
+    ) {
+        onMain {
+            removeSurgicalCurtains()
+            removeSurgicalAuthChip()
+            val existing = surgicalLoadingView
+            if (existing != null && surgicalLastMode == 1) {
+                existing.findViewWithTag<android.widget.TextView>("s_title")?.text = title
+                existing.findViewWithTag<android.widget.TextView>("s_sub")?.text = subtitle
+                return@onMain
+            }
+            removeSurgicalLoading()
+            val density = service.resources.displayMetrics.density
+            fun dp(v: Int) = (v * density).toInt()
+
+            val view = android.widget.LinearLayout(service).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(Color.parseColor("#090A0F"))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                isClickable = true
+                setOnTouchListener { _, _ -> true }
+                setPadding(dp(24), dp(48), dp(24), dp(48))
+
+                addView(android.widget.TextView(service).apply {
+                    tag = "s_title"
+                    text = title
+                    setTextColor(Color.WHITE)
+                    textSize = 20f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setPadding(0, 0, 0, dp(10))
+                })
+                addView(android.widget.TextView(service).apply {
+                    tag = "s_sub"
+                    text = subtitle
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 14.5f
+                    gravity = Gravity.CENTER
+                    setPadding(0, 0, 0, dp(22))
+                })
+                addView(android.widget.ProgressBar(service).apply {
+                    isIndeterminate = true
+                })
+                addView(android.widget.Button(service).apply {
+                    text = backLabel
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#334155"))
+                    setPadding(dp(22), dp(10), dp(22), dp(10))
+                    setOnClickListener { onReturnToStore() }
+                }, android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(28) })
+            }
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.OPAQUE
+            ).apply {
+                gravity = Gravity.CENTER
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            try {
+                windowManager.addView(view, params)
+                surgicalLoadingView = view
+                surgicalLastMode = 1
+            } catch (e: Exception) {
+                android.util.Log.e("LockSuite_Overlay", "Error mostrando carga quirúrgica: ${e.message}", e)
+            }
+        }
+    }
+
+    fun showSurgicalCurtains(
+        topCurtainBottomPx: Int,
+        bottomCurtainTopPx: Int,
+        realScreenHeightPx: Int,
+        appTitle: String,
+        statusLine: String,
+        showScrollBtn: Boolean,
+        showRetryBtn: Boolean,
+        scrollLabel: String,
+        retryLabel: String,
+        backLabel: String,
+        onScroll: () -> Unit,
+        onRetry: () -> Unit,
+        onReturnToStore: () -> Unit
+    ) {
+        onMain {
+            removeSurgicalLoading()
+            removeSurgicalAuthChip()
+            val topH = topCurtainBottomPx.coerceAtLeast(1)
+            val botY = bottomCurtainTopPx.coerceAtLeast(topH + 20)
+            val botH = (realScreenHeightPx - botY + 120).coerceAtLeast(80)
+
+            val existingTop = surgicalTopCurtain
+            val existingBot = surgicalBottomCurtain
+            if (existingTop != null && existingBot != null && surgicalLastMode == 2 &&
+                surgicalLastTopPx == topH && surgicalLastBottomPx == botY &&
+                surgicalLastFallback == (showScrollBtn || showRetryBtn)
+            ) {
+                existingBot.findViewWithTag<android.widget.TextView>("sc_status")?.text = statusLine
+                return@onMain
+            }
+
+            if (existingTop != null && existingBot != null && surgicalLastMode == 2 &&
+                surgicalLastFallback == (showScrollBtn || showRetryBtn)
+            ) {
+                try {
+                    val tp = existingTop.layoutParams as WindowManager.LayoutParams
+                    if (tp.height != topH) {
+                        tp.height = topH
+                        windowManager.updateViewLayout(existingTop, tp)
+                    }
+                    val bp = existingBot.layoutParams as WindowManager.LayoutParams
+                    if (bp.y != botY || bp.height != botH) {
+                        bp.y = botY
+                        bp.height = botH
+                        windowManager.updateViewLayout(existingBot, bp)
+                    }
+                    existingBot.findViewWithTag<android.widget.TextView>("sc_status")?.text = statusLine
+                    surgicalLastTopPx = topH
+                    surgicalLastBottomPx = botY
+                    return@onMain
+                } catch (_: Exception) {
+                    removeSurgicalCurtains()
+                }
+            } else {
+                removeSurgicalCurtains()
+            }
+
+            val density = service.resources.displayMetrics.density
+            fun dp(v: Int) = (v * density).toInt()
+
+            val topView = View(service).apply {
+                setBackgroundColor(Color.parseColor("#090A0F"))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                isClickable = true
+                setOnTouchListener { _, _ -> true }
+            }
+
+            val topParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                topH,
+                0,
+                0,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.OPAQUE
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+
+            val botView = android.widget.LinearLayout(service).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
+                setBackgroundColor(Color.parseColor("#090A0F"))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                isClickable = true
+                setOnTouchListener { _, _ -> true }
+                setPadding(dp(20), dp(18), dp(20), dp(24))
+
+                addView(View(service).apply {
+                    setBackgroundColor(Color.parseColor("#1E293B"))
+                }, android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(1)
+                ).apply { bottomMargin = dp(14) })
+
+                addView(android.widget.TextView(service).apply {
+                    text = appTitle
+                    setTextColor(Color.WHITE)
+                    textSize = 17f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+
+                addView(android.widget.TextView(service).apply {
+                    tag = "sc_status"
+                    text = statusLine
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 13.5f
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(6), 0, dp(16))
+                })
+
+                val btnRow = android.widget.LinearLayout(service).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                }
+
+                if (showScrollBtn) {
+                    btnRow.addView(android.widget.Button(service).apply {
+                        text = scrollLabel
+                        textSize = 13f
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(Color.parseColor("#1E3A5F"))
+                        setPadding(dp(14), dp(8), dp(14), dp(8))
+                        setOnClickListener { onScroll() }
+                    }, android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { rightMargin = dp(8) })
+                }
+
+                if (showRetryBtn) {
+                    btnRow.addView(android.widget.Button(service).apply {
+                        text = retryLabel
+                        textSize = 13f
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(Color.parseColor("#1E3A5F"))
+                        setPadding(dp(14), dp(8), dp(14), dp(8))
+                        setOnClickListener { onRetry() }
+                    }, android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { rightMargin = dp(8) })
+                }
+
+                btnRow.addView(android.widget.Button(service).apply {
+                    text = backLabel
+                    textSize = 13f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#334155"))
+                    setPadding(dp(16), dp(8), dp(16), dp(8))
+                    setOnClickListener { onReturnToStore() }
+                })
+
+                addView(btnRow)
+            }
+
+            val botParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                botH,
+                0,
+                botY,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.OPAQUE
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+
+            try {
+                windowManager.addView(topView, topParams)
+                windowManager.addView(botView, botParams)
+                surgicalTopCurtain = topView
+                surgicalBottomCurtain = botView
+                surgicalLastTopPx = topH
+                surgicalLastBottomPx = botY
+                surgicalLastFallback = showScrollBtn || showRetryBtn
+                surgicalLastMode = 2
+            } catch (e: Exception) {
+                android.util.Log.e("LockSuite_Overlay", "Error mostrando cortinas quirúrgicas: ${e.message}", e)
+                removeSurgicalCurtains()
+            }
+        }
+    }
+
+    fun showSurgicalAuthChip(hint: String, backLabel: String, onReturnToStore: () -> Unit) {
+        onMain {
+            removeSurgicalLoading()
+            removeSurgicalCurtains()
+            if (surgicalAuthChip != null && surgicalLastMode == 3) return@onMain
+            removeSurgicalAuthChip()
+
+            val density = service.resources.displayMetrics.density
+            fun dp(v: Int) = (v * density).toInt()
+
+            val chip = android.widget.LinearLayout(service).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.parseColor("#E60F172A"))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+
+                addView(android.widget.TextView(service).apply {
+                    text = hint
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    textSize = 12f
+                    setPadding(0, 0, dp(10), 0)
+                }, android.widget.LinearLayout.LayoutParams(
+                    0,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                ))
+                addView(android.widget.Button(service).apply {
+                    text = backLabel
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#334155"))
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    setOnClickListener { onReturnToStore() }
+                })
+            }
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                0,
+                dp(28),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+            }
+
+            try {
+                windowManager.addView(chip, params)
+                surgicalAuthChip = chip
+                surgicalLastMode = 3
+            } catch (e: Exception) {
+                android.util.Log.e("LockSuite_Overlay", "Error mostrando chip auth quirúrgico: ${e.message}", e)
+            }
+        }
+    }
+
+    fun hideSurgicalOverlay() {
+        onMain {
+            removeSurgicalLoading()
+            removeSurgicalCurtains()
+            removeSurgicalAuthChip()
+            surgicalLastMode = 0
+        }
+    }
+
+    fun isSurgicalOverlayVisible(): Boolean =
+        surgicalLoadingView != null || surgicalTopCurtain != null || surgicalAuthChip != null
+
+    private fun removeSurgicalLoading() {
+        val v = surgicalLoadingView ?: return
+        surgicalLoadingView = null
+        try { windowManager.removeView(v) } catch (_: Exception) {}
+    }
+
+    private fun removeSurgicalCurtains() {
+        val t = surgicalTopCurtain
+        val b = surgicalBottomCurtain
+        surgicalTopCurtain = null
+        surgicalBottomCurtain = null
+        surgicalLastTopPx = -1
+        surgicalLastBottomPx = -1
+        if (t != null) try { windowManager.removeView(t) } catch (_: Exception) {}
+        if (b != null) try { windowManager.removeView(b) } catch (_: Exception) {}
+    }
+
+    private fun removeSurgicalAuthChip() {
+        val v = surgicalAuthChip ?: return
+        surgicalAuthChip = null
+        try { windowManager.removeView(v) } catch (_: Exception) {}
+    }
+
+    /** Saca todo de pantalla: regiones de portal cautivo, pantalla de actualización y cortinas quirúrgicas. */
     fun clearAll() {
         synchronized(lock) {
             regions.clear()
@@ -644,6 +1039,10 @@ class BlockOverlayManager(private val service: AccessibilityService) {
             sweepScheduled = false
             detachOverlay()
             removeBlockingView()
+            removeSurgicalLoading()
+            removeSurgicalCurtains()
+            removeSurgicalAuthChip()
+            surgicalLastMode = 0
             blockingCancelAction = null
             blockingCancelable = false
             blockingPct = null

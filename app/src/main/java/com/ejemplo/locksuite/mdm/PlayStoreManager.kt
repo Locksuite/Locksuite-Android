@@ -519,7 +519,11 @@ object PlayStoreManager {
         } catch (_: Exception) {
             false
         }
-        if ((pending == packageName && dentroDelTiempo) || porFlujoEnCurso || porModoAbierto) {
+        val porQuirurgica = isOffered(ctx, packageName) && (
+            com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isTargetPackage(ctx, packageName) ||
+                com.ejemplo.locksuite.util.PlayStoreSurgicalManager.wasRecentlyCompleted(ctx, packageName)
+            )
+        if ((pending == packageName && dentroDelTiempo) || porFlujoEnCurso || porModoAbierto || porQuirurgica) {
             claim(ctx, packageName)
             if (pending == packageName) {
                 p.edit().remove(KEY_PENDING_PKG).remove(KEY_PENDING_AT).apply()

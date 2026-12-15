@@ -52,6 +52,10 @@ SUITES=(
   "com.ejemplo.locksuite.ui.aurora.AuroraStoreUiLogicTest|mdm/PlayStoreCatalog.kt ui/aurora/AuroraStoreText.kt|ui/aurora/AuroraStoreUiLogicTest.kt"
   # 2/12/2026 — Resolución multi-servidor OTA y Tienda (locksuite.download + Google)
   "com.ejemplo.locksuite.mdm.OtaUrlResolverTest|mdm/OtaUrlResolver.kt|mdm/OtaUrlResolverTest.kt"
+  # B.156 / B.157 — Play Store confinada sin imágenes + Ventana Quirúrgica + Origen de descarga
+  "com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicyTest|mdm/PlayStoreOpenModePolicy.kt|mdm/PlayStoreOpenModePolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.PlayStoreDownloadSourcePolicyTest|mdm/PlayStoreDownloadSourcePolicy.kt|mdm/PlayStoreDownloadSourcePolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicyTest|mdm/PlayStoreSurgicalPolicy.kt|mdm/PlayStoreSurgicalPolicyTest.kt"
 )
 
 declare -A SEEN=()

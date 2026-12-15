@@ -443,7 +443,8 @@ object PlayButtonFinder {
         /** Por qué se lo eligió. Va a los logs de diagnóstico. */
         val reason: String,
         val top: Int,
-        val left: Int
+        val left: Int,
+        val bottom: Int = top
     )
 
     class Result(
@@ -508,7 +509,10 @@ object PlayButtonFinder {
          * B.97). Si cambia, la descarga se movió aunque su barra no informe el valor. Ver
          * UpdateRoutePlanner.progressSignature.
          */
-        val progressSignature: String = ""
+        val progressSignature: String = "",
+        /** B.157: bounds verticales de la barra de progreso dentro de la franja (si existe). */
+        val progressRectTop: Int = -1,
+        val progressRectBottom: Int = -1
     ) {
         val isEmpty: Boolean get() = actions.isEmpty() && opens.isEmpty() && dialogs.isEmpty() && dismissals.isEmpty()
         /** true si la ficha ya tiene contenido dibujado (no es una pantalla en blanco). */
@@ -595,7 +599,9 @@ object PlayButtonFinder {
             diagnosis = diagnosis,
             diagnosisEvidence = evidence,
             scrollable = state.scrollable,
-            progressSignature = com.ejemplo.locksuite.mdm.UpdateRoutePlanner.progressSignature(notices)
+            progressSignature = com.ejemplo.locksuite.mdm.UpdateRoutePlanner.progressSignature(notices),
+            progressRectTop = state.progressRectTop,
+            progressRectBottom = state.progressRectBottom
         )
     }
 
@@ -633,6 +639,8 @@ object PlayButtonFinder {
         var sawProgressBar = false
         var progressInBand = false
         var bandProgressPct = -1
+        var progressRectTop = -1
+        var progressRectBottom = -1
         var scrollable: AccessibilityNodeInfo? = null
         val rect = Rect()
 
@@ -763,6 +771,7 @@ object PlayButtonFinder {
         node.getBoundsInScreen(state.rect)
         val top = state.rect.top
         val left = state.rect.left
+        val bottom = state.rect.bottom
         val width = state.rect.width()
         val height = state.rect.height()
         val onScreen = !state.rect.isEmpty && top >= 0 && top < state.screenHeight
@@ -770,6 +779,8 @@ object PlayButtonFinder {
         val inBand = onScreen && top >= state.bandTop && top <= state.bandBottom
         if (isProgress && inBand) {
             state.progressInBand = true
+            if (state.progressRectTop < 0 || top < state.progressRectTop) state.progressRectTop = top
+            if (bottom > state.progressRectBottom) state.progressRectBottom = bottom
             if (state.bandProgressPct < 0) state.bandProgressPct = rangePercent(node)
         }
 
@@ -810,7 +821,7 @@ object PlayButtonFinder {
             var addedToPrimaryList = false
             // 1. Por ID de vista — lo más confiable donde existe (excluyendo barra de toolbar).
             if (viewId in ACTION_VIEW_IDS && onScreen && top >= state.bandTop) {
-                actions.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_VIEW_ID, "viewId=$viewId", top, left))
+                actions.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_VIEW_ID, "viewId=$viewId", top, left, bottom))
                 addedToPrimaryList = true
             } else if (probe.isNotEmpty()) {
                 val isActionWord = isActionText(probe)
@@ -826,7 +837,7 @@ object PlayButtonFinder {
                                     inBand -> SCORE_WORD - 10
                                     else -> SCORE_WORD - 20
                                 }
-                                actions.add(Candidate(AccessibilityNodeInfo.obtain(node), score, "texto='$probe'", top, left))
+                                actions.add(Candidate(AccessibilityNodeInfo.obtain(node), score, "texto='$probe'", top, left, bottom))
                                 addedToPrimaryList = true
                                 if (usedDescendant) matchedContainerViaDescendant = true
                             }
@@ -835,19 +846,19 @@ object PlayButtonFinder {
                             val isStoreBranding = probe.contains("google play") || probe.contains("play store") ||
                                 probe.contains("play pass") || probe.contains("play juegos")
                             if (inBand && !isStoreBranding) {
-                                opens.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "texto='$probe'", top, left))
+                                opens.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "texto='$probe'", top, left, bottom))
                                 addedToPrimaryList = true
                                 if (usedDescendant) matchedContainerViaDescendant = true
                             }
                         }
                         DIALOG_WORDS.any { containsWord(probe, it) } ->
                             if (clickable) {
-                                dialogs.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "dialogo='$probe'", top, left))
+                                dialogs.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "dialogo='$probe'", top, left, bottom))
                                 if (usedDescendant) matchedContainerViaDescendant = true
                             }
                         DISMISS_WORDS.any { containsWord(probe, it) } ->
                             if (clickable) {
-                                dismissals.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "descartar='$probe'", top, left))
+                                dismissals.add(Candidate(AccessibilityNodeInfo.obtain(node), SCORE_WORD, "descartar='$probe'", top, left, bottom))
                                 addedToPrimaryList = true
                                 if (usedDescendant) matchedContainerViaDescendant = true
                             }
@@ -862,7 +873,7 @@ object PlayButtonFinder {
                 !addedToPrimaryList
             ) {
                 val score = if (inPreferred) SCORE_POSITION else SCORE_POSITION_WIDE
-                actions.add(Candidate(AccessibilityNodeInfo.obtain(node), score, "posicion top=$top h=$height", top, left))
+                actions.add(Candidate(AccessibilityNodeInfo.obtain(node), score, "posicion top=$top h=$height", top, left, bottom))
             }
         }
 

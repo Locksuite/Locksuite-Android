@@ -184,6 +184,11 @@ object PlayStoreRows {
                     parts.add("v${row.installedVersionName.trim()}")
                 }
                 parts.add(PlayStoreText.t(PlayStoreText.Key.UP_TO_DATE, lang))
+                if (row.userForcedPlay) {
+                    parts.add(PlayStoreText.t(PlayStoreText.Key.TAG_SOURCE_PLAY, lang))
+                } else if (row.userForcedServers) {
+                    parts.add(PlayStoreText.t(PlayStoreText.Key.TAG_SOURCE_SERVERS, lang))
+                }
             }
             RowAction.INSTALL_SILENT, RowAction.INSTALL_PLAY -> {
                 if (row.availableVersionName.isNotBlank()) {
@@ -214,6 +219,9 @@ object PlayStoreRows {
                 if (ver.isNotEmpty()) parts.add(ver)
                 if (row.delivery == UnifiedStoreLogic.Delivery.GOOGLE_PLAY) {
                     parts.add(PlayStoreText.t(PlayStoreText.Key.VIA_GOOGLE_PLAY, lang))
+                    if (livePct != null && livePct in 0..100) {
+                        parts.add(String.format(Locale.US, PlayStoreText.t(PlayStoreText.Key.DOWNLOADING_FMT, lang), livePct))
+                    }
                 } else if (installingPhase) {
                     val sizeTxt = AuroraStoreCatalog.formatSizeMb(row.sizeBytes)
                     if (sizeTxt.isNotEmpty()) parts.add(sizeTxt)

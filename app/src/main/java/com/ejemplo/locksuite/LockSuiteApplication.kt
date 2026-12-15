@@ -400,6 +400,11 @@ class LockSuiteApplication : Application(), Configuration.Provider {
         } catch (e: Exception) {
             android.util.Log.w(TAG, "No se pudo revisar la actualización a medias: ${e.message}")
         }
+        try {
+            com.ejemplo.locksuite.util.PlayStoreSurgicalManager.healAfterRestart(this)
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "No se pudo limpiar sesión quirúrgica huérfana: ${e.message}")
+        }
 
         // 2. Re-aplicar restricciones MDM locales fuera del hilo principal.
         // En instalaciones nuevas (y en arranques con muchas apps instaladas),

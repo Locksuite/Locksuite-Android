@@ -101,6 +101,11 @@ class WatchdogWorker(context: Context, params: WorkerParameters) : Worker(contex
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        try {
+            com.ejemplo.locksuite.util.PlayStoreSurgicalManager.healStaleSession(applicationContext)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
 
         // Re-aplicar todas las restricciones MDM guardadas.
         // Envuelto en try/catch: antes, una excepción acá (p.ej. un fallo transitorio

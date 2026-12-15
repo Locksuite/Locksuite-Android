@@ -108,7 +108,10 @@ object UnifiedStoreLogic {
         val signatureMismatch: Boolean,
         val requiredMinSdk: Int? = null,
         val queuePosition: Int? = null,
-        val installingPhase: Boolean = false
+        val installingPhase: Boolean = false,
+        val userForcedPlay: Boolean = false,
+        val userForcedServers: Boolean = false,
+        val surgicalActive: Boolean = false
     ) {
         val isUpdateAction: Boolean
             get() = action == RowAction.UPDATE_SILENT || action == RowAction.UPDATE_PLAY
@@ -162,7 +165,11 @@ object UnifiedStoreLogic {
         deviceSdk: Int = Int.MAX_VALUE,
         activeSilentInstalling: Boolean = false,
         queuedPackages: List<String> = emptyList(),
-        directPlayStoreMode: Boolean = false
+        directPlayStoreMode: Boolean = false,
+        playForcedPackages: Set<String> = emptySet(),
+        serversForcedPackages: Set<String> = emptySet(),
+        activeSurgicalPkg: String? = null,
+        activeSurgicalProgress: Int? = null
     ): List<StoreRowModel> {
         val installedMap = LinkedHashMap<String, InstalledAppSnapshot>()
         for (snap in installedApps) {
@@ -220,10 +227,18 @@ object UnifiedStoreLogic {
             val pausedByStore = isInstalled && pkg in pausedByStorePackages
             val status = cat?.status ?: if (isInstalled) PlayStoreCatalog.STATUS_ENABLED else PlayStoreCatalog.STATUS_REQUEST
             val label = inst?.label?.takeIf { it.isNotBlank() } ?: cat?.label ?: serverPkg?.title ?: pkg
-            val isInstallingNow = pkg == activeSilentPkg || pkg == activePlayPkg
-            val progressPct = if (pkg == activeSilentPkg) activeSilentProgress else null
+            val isSurgicalNow = pkg == activeSurgicalPkg
+            val isInstallingNow = pkg == activeSilentPkg || pkg == activePlayPkg || isSurgicalNow
+            val progressPct = when {
+                pkg == activeSilentPkg -> activeSilentProgress
+                isSurgicalNow -> activeSurgicalProgress
+                else -> null
+            }
             val queuedIdx = queuedPackages.indexOf(pkg)
             val installingPhase = (pkg == activeSilentPkg) && activeSilentInstalling
+            val forcedPlay = pkg in playForcedPackages && pkg !in serversForcedPackages
+            val forcedServers = pkg in serversForcedPackages && pkg !in playForcedPackages
+            val usePlayForPkg = (directPlayStoreMode || pkg in playForcedPackages) && pkg !in serversForcedPackages
 
             val variantSigners = variant?.allSigners().orEmpty()
             val installedSigners = inst?.allSigners().orEmpty()
@@ -251,8 +266,9 @@ object UnifiedStoreLogic {
             when {
                 isInstallingNow -> {
                     action = RowAction.INSTALLING
-                    delivery = if (pkg == activePlayPkg) Delivery.GOOGLE_PLAY else Delivery.SERVER_SILENT
-                    source = if (pkg == activePlayPkg) "play" else (variant?.source?.ifBlank { serverPkg?.primarySource ?: "" } ?: "")
+                    val viaPlay = pkg == activePlayPkg || isSurgicalNow
+                    delivery = if (viaPlay) Delivery.GOOGLE_PLAY else Delivery.SERVER_SILENT
+                    source = if (viaPlay) "play" else (variant?.source?.ifBlank { serverPkg?.primarySource ?: "" } ?: "")
                 }
                 queuedIdx >= 0 -> {
                     action = RowAction.QUEUED
@@ -267,7 +283,7 @@ object UnifiedStoreLogic {
                 }
                 isInstalled -> {
                     when {
-                        directPlayStoreMode && (hasSilentUpdate || hasPlayUpdate) -> {
+                        usePlayForPkg && (hasSilentUpdate || hasPlayUpdate) -> {
                             action = RowAction.UPDATE_PLAY
                             delivery = Delivery.GOOGLE_PLAY
                             source = "play"
@@ -291,7 +307,7 @@ object UnifiedStoreLogic {
                 }
                 else -> {
                     // No instalada (solo entra acá si storeOpen == true y es app habilitada del catálogo)
-                    if (!directPlayStoreMode && variant != null) {
+                    if (!usePlayForPkg && variant != null) {
                         action = RowAction.INSTALL_SILENT
                         delivery = Delivery.SERVER_SILENT
                         source = variant.source.ifBlank { serverPkg?.primarySource ?: "aurora" }
@@ -325,7 +341,10 @@ object UnifiedStoreLogic {
                     signatureMismatch = signatureMismatch,
                     requiredMinSdk = requiredMinSdk,
                     queuePosition = queuePosition,
-                    installingPhase = installingPhase
+                    installingPhase = installingPhase,
+                    userForcedPlay = forcedPlay,
+                    userForcedServers = forcedServers,
+                    surgicalActive = isSurgicalNow
                 )
             )
         }

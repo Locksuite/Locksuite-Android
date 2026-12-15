@@ -60,7 +60,8 @@ object PlayStoreOpenModePolicy {
         installAppsBlockedAdmin: Boolean,
         installBlockedProgrammatic: Boolean,
         openModeEffective: Boolean,
-        tempInstallActive: Boolean
+        tempInstallActive: Boolean,
+        surgicalActive: Boolean = false
     ): Boolean = !tempInstallActive &&
-        (installAppsBlockedAdmin || installBlockedProgrammatic || openModeEffective)
+        (installAppsBlockedAdmin || installBlockedProgrammatic || openModeEffective || surgicalActive)
 }

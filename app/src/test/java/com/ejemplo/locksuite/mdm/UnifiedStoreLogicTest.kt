@@ -428,4 +428,52 @@ class UnifiedStoreLogicTest {
         assertEquals(RowAction.OPEN_UP_TO_DATE, rows["com.uptodate"]!!.action)
         assertEquals(RowAction.REQUEST, rows["com.request.app"]!!.action)
     }
+
+    @Test
+    fun perAppSourceOverridesAndSurgicalProgressWork() {
+        val catalog = listOf(
+            PlayStoreCatalog.StoreApp("com.waze", "Waze", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED),
+            PlayStoreCatalog.StoreApp("com.whatsapp", "WhatsApp", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED),
+            PlayStoreCatalog.StoreApp("com.signal", "Signal", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED)
+        )
+        val installed = listOf(
+            inst("com.whatsapp", "WhatsApp", vc = 100L),
+            inst("com.signal", "Signal", vc = 100L)
+        )
+        val server = mapOf(
+            "com.waze" to serverPkg("com.waze", 200L, source = "apkpure"),
+            "com.whatsapp" to serverPkg("com.whatsapp", 200L, source = "apkpure"),
+            "com.signal" to serverPkg("com.signal", 200L, source = "apkpure")
+        )
+
+        val rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = catalog,
+            installedApps = installed,
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            playForcedPackages = setOf("com.waze"),
+            serversForcedPackages = setOf("com.whatsapp"),
+            activeSurgicalPkg = "com.signal",
+            activeSurgicalProgress = 42
+        ).associateBy { it.packageName }
+
+        // com.waze forced to Google Play surgical even though server variant exists
+        assertEquals(RowAction.INSTALL_PLAY, rows["com.waze"]!!.action)
+        assertEquals(Delivery.GOOGLE_PLAY, rows["com.waze"]!!.delivery)
+        assertTrue(rows["com.waze"]!!.userForcedPlay)
+        assertFalse(rows["com.waze"]!!.userForcedServers)
+
+        // com.whatsapp forced to Servers
+        assertEquals(RowAction.UPDATE_SILENT, rows["com.whatsapp"]!!.action)
+        assertEquals(Delivery.SERVER_SILENT, rows["com.whatsapp"]!!.delivery)
+        assertTrue(rows["com.whatsapp"]!!.userForcedServers)
+        assertFalse(rows["com.whatsapp"]!!.userForcedPlay)
+
+        // com.signal active in background surgical handoff with 42% progress
+        assertEquals(RowAction.INSTALLING, rows["com.signal"]!!.action)
+        assertEquals(Delivery.GOOGLE_PLAY, rows["com.signal"]!!.delivery)
+        assertEquals(42, rows["com.signal"]!!.progressPct)
+        assertTrue(rows["com.signal"]!!.surgicalActive)
+    }
 }

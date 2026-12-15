@@ -219,10 +219,15 @@ class BootReceiver : BroadcastReceiver() {
                 } catch (e: Exception) {
                     false
                 }
+                val hasSurgicalPlay = try {
+                    com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isActive(context)
+                } catch (_: Exception) {
+                    false
+                }
 
                 isVpnConfigBlocked || hasAdBlocking || hasGifsBlocked || hasWebViewBlocked ||
                     hasPerAppInternetBlocked || hasMercadoPagoVpnBlock || hasCustomDnsRules ||
-                    isWhitelistEnabled || hasWhitelistBlockedApps || hasPlayStoreNoImages
+                    isWhitelistEnabled || hasWhitelistBlockedApps || hasPlayStoreNoImages || hasSurgicalPlay
             } catch (e: Exception) {
                 android.util.Log.e("BootReceiver", "Fallo evaluando shouldVpnBeRunning: ${e.message}")
                 false

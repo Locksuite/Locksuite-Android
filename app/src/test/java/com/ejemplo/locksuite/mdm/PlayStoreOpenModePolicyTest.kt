@@ -77,7 +77,8 @@ class PlayStoreOpenModePolicyTest {
         assertTrue(PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(false, false, true, false))
         assertTrue(PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(true, false, false, false))
         assertTrue(PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(false, true, false, false))
-        assertFalse(PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(true, true, true, true))
+        assertTrue(PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(false, false, false, false, surgicalActive = true))
+        assertFalse(PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(true, true, true, true, surgicalActive = true))
         assertFalse(PlayStoreOpenModePolicy.shouldEnforcePackageAllowlist(false, false, false, false))
     }
 
