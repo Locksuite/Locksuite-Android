@@ -155,6 +155,11 @@ class EnrollmentProfilesStoreModeTest {
                 false,
                 p.switches["persistentNotificationsEnabled"]
             )
+            assertEquals(
+                "mapsImagesBlocked debe estar encendido por defecto en ${p.id}",
+                true,
+                p.switches["mapsImagesBlocked"]
+            )
             assertEquals(false, p.restrictions[android.os.UserManager.DISALLOW_UNINSTALL_APPS])
         }
         for (id in listOf(

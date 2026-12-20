@@ -53,6 +53,7 @@ class PolicyManager(private val context: Context) {
         const val KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX = "webview_manual_unblock_"
         const val KEY_PLAY_STORE_A11Y_BLOCKED = "play_store_accessibility_blocked"
         const val KEY_PLAY_STORE_OPEN_NO_IMAGES = PlayStoreOpenModePolicy.PREF_KEY
+        const val KEY_MAPS_IMAGES_BLOCKED = MapsNoImagesPolicy.PREF_KEY
 
         /**
          * Restricciones de creación de perfiles/usuarios secundarios asociadas a
@@ -2002,6 +2003,46 @@ class PolicyManager(private val context: Context) {
         return PrefsHelper.getMdmPrefs(context).getBoolean("block_gifs", false)
     }
 
+    /**
+     * Bloqueo DNS de imágenes, miniaturas y panorámicas de Street View en Google Maps (B.159).
+     * Encendido por defecto (`true`) en `PolicyManager` y en todos los perfiles automáticos.
+     */
+    fun isMapsImagesBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(KEY_MAPS_IMAGES_BLOCKED, MapsNoImagesPolicy.DEFAULT_ENABLED)
+
+    fun isMapsImagesBlockedEffective(): Boolean =
+        MapsNoImagesPolicy.isEffectivelyActive(
+            switchEnabled = isMapsImagesBlocked(),
+            lockSuiteSuspended = isLockSuiteSuspended(),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+
+    fun setMapsImagesBlocked(enabled: Boolean): Boolean {
+        if (deferIfSuspended(KEY_MAPS_IMAGES_BLOCKED, enabled)) return true
+        return try {
+            PrefsHelper.getMdmPrefs(context).edit()
+                .putBoolean(KEY_MAPS_IMAGES_BLOCKED, enabled)
+                .apply()
+            if (enabled) {
+                try {
+                    com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context)
+                } catch (e: Exception) {
+                    android.util.Log.w("PolicyManager", "ensureVpnRunning (mapsImagesBlocked) falló: ${e.message}")
+                }
+            } else {
+                if (!com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(context)) {
+                    try {
+                        context.stopService(Intent(context, com.ejemplo.locksuite.service.KosherVpnService::class.java))
+                    } catch (_: Exception) {}
+                }
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
     fun setInternetBlocked(block: Boolean): Boolean {
         if (deferIfSuspended("internet_blocked", block)) return true
         return try {
@@ -2646,6 +2687,7 @@ class PolicyManager(private val context: Context) {
         dataObj.put("internetBlocked", isInternetBlocked())
         dataObj.put("adBlockingEnabled", isAdBlockingEnabled())
         dataObj.put("gifsBlocked", isGifsBlocked())
+        dataObj.put("mapsImagesBlocked", isMapsImagesBlocked())
         dataObj.put("whatsappBlockStatus", isWhatsAppBlockStatusEnabled())
         dataObj.put("whatsappBlockChannels", isWhatsAppBlockChannelsEnabled())
         dataObj.put("mercadoPagoBlockOffersAccessibility", isMercadoPagoBlockOffersAccessibilityEnabled())
@@ -2903,6 +2945,7 @@ class PolicyManager(private val context: Context) {
             // en particular el arranque protegido y la protección de accesibilidad, que
             // vienen encendidas por defecto. Un perfil solo cambia lo que dice.
             setHideSuspendedApps(dataObj.optBoolean("hideSuspendedApps", isHideSuspendedApps()))
+            setMapsImagesBlocked(dataObj.optBoolean("mapsImagesBlocked", isMapsImagesBlocked()))
             setSettingsEvasionEnabled(dataObj.optBoolean("settingsEvasionEnabled", isSettingsEvasionEnabled()))
             if (dataObj.has("blockPopularNonKosher")) {
                 val targetPopular = dataObj.optBoolean("blockPopularNonKosher", isBlockPopularNonKosherEnabled())

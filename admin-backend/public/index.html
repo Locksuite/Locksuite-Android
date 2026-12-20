@@ -664,6 +664,7 @@
                 <label class="toggle-row"><span>Bloquear Zona WiFi / Tethering</span><input type="checkbox" class="policy-switch" data-policy="tetheringBlocked" /></label>
                 <label class="toggle-row"><span>Filtro de Anuncios DNS (AdBlock)</span><input type="checkbox" class="policy-switch" data-policy="adBlockingEnabled" /></label>
                 <label class="toggle-row"><span>Bloquear GIFs y Stickers (Tenor)</span><input type="checkbox" class="policy-switch" data-policy="gifsBlocked" /></label>
+                <label class="toggle-row"><span>Bloquear imágenes y Street View en Google Maps (DNS)</span><input type="checkbox" class="policy-switch" data-policy="mapsImagesBlocked" /></label>
                 <label class="toggle-row"><span>Modo Oculto (Stealth Mode)</span><input type="checkbox" class="policy-switch" data-policy="stealthModeEnabled" /></label>
               </div>
             </div>
@@ -914,6 +915,7 @@
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Bloquear Zona WiFi / Tethering</span><input type="checkbox" class="group-policy-switch" data-policy="tetheringBlocked" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Filtro de Anuncios DNS (AdBlock)</span><input type="checkbox" class="group-policy-switch" data-policy="adBlockingEnabled" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Bloquear GIFs y Stickers (Tenor)</span><input type="checkbox" class="group-policy-switch" data-policy="gifsBlocked" /></label>
+                <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Bloquear imágenes y Street View en Google Maps (DNS)</span><input type="checkbox" class="group-policy-switch" data-policy="mapsImagesBlocked" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Modo Oculto (Stealth Mode)</span><input type="checkbox" class="group-policy-switch" data-policy="stealthModeEnabled" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Detector de navegadores embebidos (IAB)</span><input type="checkbox" class="group-policy-switch" data-policy="iabFinderEnabled" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span style="padding-left:10px;">↳ Modo estricto IAB (WebViews grandes)</span><input type="checkbox" class="group-policy-switch" data-policy="iabFinderStrict" /></label>
@@ -1148,12 +1150,12 @@
   <!-- 26/10/2026 (B.95): app.js usa policies.js para saber qué interruptor toca cada
        comando pendiente (marca «⏳ pendiente»). Es el mismo archivo generado que ya usa
        la ficha nueva; si faltara, la barra funciona igual, solo sin esa marca. -->
-  <script src="policies.js?v=10"></script>
+  <script src="policies.js?v=11"></script>
   <!-- 29/10/2026 (B.101): aprobar un pedido de la Tienda Play usa la lógica pura de la pantalla
        tienda.html (TiendaLogic.approveRequest). Si faltara, el resto del panel sigue igual y solo
        esos pedidos avisan que no se pueden aprobar desde acá. -->
   <script src="tienda_logic.js?v=4"></script>
   <script src="usage_limits.js?v=1"></script>
-  <script src="app.js?v=67"></script>
+  <script src="app.js?v=68"></script>
 </body>
 </html>

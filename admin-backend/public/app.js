@@ -632,7 +632,7 @@ function updateSidebarUI(e, t) {
         }
         const defVal = (n === "googleAccountWebBlocked" || n === "contactPhotoPickerBlocked" || n === "geminiMessagesBlocked"
                         || n === "santanderBlocked" || n === "whitelistSharedCdn" || n === "nokiaTouchEnabled"
-                        || n === "captivePortalGuard" || n === "captivePortalCoverImages");
+                        || n === "captivePortalGuard" || n === "captivePortalCoverImages" || n === "mapsImagesBlocked");
         e.checked = field(t, n, defVal) === true;
     });
     const diagUploadToggle = document.getElementById("sidebar-diag-upload-toggle");
@@ -1964,6 +1964,7 @@ saveNameBtn.addEventListener("click", async () => {
             tetheringBlocked: ["BLOCK_TETHERING", "UNBLOCK_TETHERING"],
             adBlockingEnabled: ["ENABLE_ADBLOCK", "DISABLE_ADBLOCK"],
             gifsBlocked: ["BLOCK_GIFS", "UNBLOCK_GIFS"],
+            mapsImagesBlocked: ["BLOCK_MAPS_IMAGES", "UNBLOCK_MAPS_IMAGES"],
             whatsappBlockStatus: ["BLOCK_WHATSAPP_STATUS", "UNBLOCK_WHATSAPP_STATUS"],
             whatsappBlockChannels: ["BLOCK_WHATSAPP_CHANNELS", "UNBLOCK_WHATSAPP_CHANNELS"],
             mercadoPagoBlockOffers: ["BLOCK_MERCADOPAGO_OFFERS", "UNBLOCK_MERCADOPAGO_OFFERS"],
@@ -3257,6 +3258,7 @@ if (savePresetBtn) {
             contactPhotoPickerBlocked: dev.contactPhotoPickerBlocked !== false,
             geminiMessagesBlocked: dev.geminiMessagesBlocked !== false,
             santanderBlocked: dev.santanderBlocked !== false,
+            mapsImagesBlocked: dev.mapsImagesBlocked !== false,
             playStoreAppBlocked: dev.playStoreAppBlocked !== undefined ? !!dev.playStoreAppBlocked : !!dev.installAppsBlocked,
             playStoreAccessibilityBlocked: dev.playStoreAccessibilityBlocked !== undefined ? !!dev.playStoreAccessibilityBlocked : !!dev.installAppsBlocked,
             playStoreOpenNoImages: !!dev.playStoreOpenNoImages,
@@ -3822,6 +3824,7 @@ async function applyGroupPoliciesToSingleDevice(groupId, deviceId) {
             tetheringBlocked: ["BLOCK_TETHERING", "UNBLOCK_TETHERING"],
             adBlockingEnabled: ["ENABLE_ADBLOCK", "DISABLE_ADBLOCK"],
             gifsBlocked: ["BLOCK_GIFS", "UNBLOCK_GIFS"],
+            mapsImagesBlocked: ["BLOCK_MAPS_IMAGES", "UNBLOCK_MAPS_IMAGES"],
             whatsappBlockStatus: ["BLOCK_WHATSAPP_STATUS", "UNBLOCK_WHATSAPP_STATUS"],
             whatsappBlockChannels: ["BLOCK_WHATSAPP_CHANNELS", "UNBLOCK_WHATSAPP_CHANNELS"],
             mercadoPagoBlockOffers: ["BLOCK_MERCADOPAGO_OFFERS", "UNBLOCK_MERCADOPAGO_OFFERS"],
@@ -3908,6 +3911,7 @@ if (groupSidebar) {
             tetheringBlocked: ["BLOCK_TETHERING", "UNBLOCK_TETHERING"],
             adBlockingEnabled: ["ENABLE_ADBLOCK", "DISABLE_ADBLOCK"],
             gifsBlocked: ["BLOCK_GIFS", "UNBLOCK_GIFS"],
+            mapsImagesBlocked: ["BLOCK_MAPS_IMAGES", "UNBLOCK_MAPS_IMAGES"],
             whatsappBlockStatus: ["BLOCK_WHATSAPP_STATUS", "UNBLOCK_WHATSAPP_STATUS"],
             whatsappBlockChannels: ["BLOCK_WHATSAPP_CHANNELS", "UNBLOCK_WHATSAPP_CHANNELS"],
             mercadoPagoBlockOffers: ["BLOCK_MERCADOPAGO_OFFERS", "UNBLOCK_MERCADOPAGO_OFFERS"],

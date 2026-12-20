@@ -56,6 +56,8 @@ SUITES=(
   "com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicyTest|mdm/PlayStoreOpenModePolicy.kt|mdm/PlayStoreOpenModePolicyTest.kt"
   "com.ejemplo.locksuite.mdm.PlayStoreDownloadSourcePolicyTest|mdm/PlayStoreDownloadSourcePolicy.kt|mdm/PlayStoreDownloadSourcePolicyTest.kt"
   "com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicyTest|mdm/PlayStoreSurgicalPolicy.kt|mdm/PlayStoreSurgicalPolicyTest.kt"
+  # B.159 — Bloqueo DNS de imágenes y Street View en Google Maps
+  "com.ejemplo.locksuite.mdm.MapsNoImagesPolicyTest|mdm/MapsNoImagesPolicy.kt|mdm/MapsNoImagesPolicyTest.kt"
 )
 
 declare -A SEEN=()

@@ -1036,6 +1036,7 @@ object FirebaseDeviceSync {
                     "systemWebViewSuspended" to policyManager.isSystemWebViewSuspended(),
                     "adBlockingEnabled" to policyManager.isAdBlockingEnabled(),
                     "gifsBlocked" to policyManager.isGifsBlocked(),
+                    "mapsImagesBlocked" to policyManager.isMapsImagesBlocked(),
                     "whatsappBlockStatus" to policyManager.isWhatsAppBlockStatusEnabled(),
                     "whatsappBlockChannels" to policyManager.isWhatsAppBlockChannelsEnabled(),
                     "mercadoPagoBlockOffers" to policyManager.isMercadoPagoBlockOffersEnabled(),

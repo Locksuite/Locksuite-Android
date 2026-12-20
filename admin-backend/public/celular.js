@@ -576,7 +576,7 @@
     }
     const defVal = (f === "googleAccountWebBlocked" || f === "contactPhotoPickerBlocked" ||
       f === "geminiMessagesBlocked" || f === "santanderBlocked" || f === "whitelistSharedCdn" ||
-      f === "captivePortalGuard" || f === "captivePortalCoverImages");
+      f === "captivePortalGuard" || f === "captivePortalCoverImages" || f === "mapsImagesBlocked");
     return campo(f, defVal) === true;
   }
 

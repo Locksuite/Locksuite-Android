@@ -1190,6 +1190,12 @@ fun PoliciesTabContent(context: Context) {
                         onCheckedChange = { policyManager.setGifsBlocked(it).also { refreshKey++ } }
                     ),
                     PolicySwitchItem(
+                        key = "mapsImagesBlocked",
+                        label = "Bloquear imágenes y Street View en Google Maps (DNS)",
+                        isChecked = policyManager.isMapsImagesBlocked(),
+                        onCheckedChange = { policyManager.setMapsImagesBlocked(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
                         key = "stealthModeEnabled",
                         label = "Modo Oculto (Stealth Mode)",
                         isChecked = isStealthModeEnabled(context),

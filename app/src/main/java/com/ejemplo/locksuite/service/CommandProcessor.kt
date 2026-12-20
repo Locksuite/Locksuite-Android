@@ -379,6 +379,8 @@ class CommandProcessor(private val context: Context) {
                 "DISABLE_ADBLOCK" -> policyManager.setAdBlockingEnabled(false)
                 "BLOCK_GIFS" -> policyManager.setGifsBlocked(true)
                 "UNBLOCK_GIFS" -> policyManager.setGifsBlocked(false)
+                "BLOCK_MAPS_IMAGES" -> policyManager.setMapsImagesBlocked(true)
+                "UNBLOCK_MAPS_IMAGES" -> policyManager.setMapsImagesBlocked(false)
                 "BLOCK_WHATSAPP_STATUS" -> {
                     policyManager.setWhatsAppBlockStatus(true)
                     true

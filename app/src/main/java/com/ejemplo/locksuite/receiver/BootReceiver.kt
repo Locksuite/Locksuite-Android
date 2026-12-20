@@ -173,6 +173,7 @@ class BootReceiver : BroadcastReceiver() {
                 val isVpnConfigBlocked = prefs?.getBoolean(android.os.UserManager.DISALLOW_CONFIG_VPN, false) ?: false
                 val hasAdBlocking = prefs?.getBoolean("global_ad_blocking", false) ?: false
                 val hasGifsBlocked = prefs?.getBoolean("block_gifs", false) ?: false
+                val hasMapsImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.MapsNoImagesPolicy.PREF_KEY, false) == true
                 val hasWebViewBlocked = try {
                     com.ejemplo.locksuite.mdm.WebViewBlockManager.getBlockedPackages(context).isNotEmpty()
                 } catch (e: Exception) {
@@ -225,7 +226,7 @@ class BootReceiver : BroadcastReceiver() {
                     false
                 }
 
-                isVpnConfigBlocked || hasAdBlocking || hasGifsBlocked || hasWebViewBlocked ||
+                isVpnConfigBlocked || hasAdBlocking || hasGifsBlocked || hasMapsImagesBlocked || hasWebViewBlocked ||
                     hasPerAppInternetBlocked || hasMercadoPagoVpnBlock || hasCustomDnsRules ||
                     isWhitelistEnabled || hasWhitelistBlockedApps || hasPlayStoreNoImages || hasSurgicalPlay
             } catch (e: Exception) {

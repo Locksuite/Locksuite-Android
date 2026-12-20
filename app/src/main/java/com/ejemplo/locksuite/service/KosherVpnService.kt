@@ -745,6 +745,7 @@ class KosherVpnService : VpnService() {
     @Volatile private var cachedGoogleAccountStrict = false
     @Volatile private var cachedMpOffersVpn = false
     @Volatile private var cachedPlayStoreNoImages = false
+    @Volatile private var cachedMapsImagesBlocked = com.ejemplo.locksuite.mdm.MapsNoImagesPolicy.DEFAULT_ENABLED
     @Volatile private var cachedSurgicalPlayActive = false
     private val validatedByNetworkHandle = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
     private var hotPrefsListenerRegistered = false
@@ -756,6 +757,7 @@ class KosherVpnService : VpnService() {
             key == com.ejemplo.locksuite.mdm.GoogleAccountWebPolicy.KEY_MODE ||
             key == "mercadopago_block_offers_vpn" ||
             key == com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.PREF_KEY ||
+            key == com.ejemplo.locksuite.mdm.MapsNoImagesPolicy.PREF_KEY ||
             key == "surgical_play_active" ||
             key == "play_store_mode" ||
             key == "locksuite_suspended"
@@ -777,6 +779,7 @@ class KosherVpnService : VpnService() {
             )
             cachedMpOffersVpn = policyManager.isMercadoPagoBlockOffersVpnEnabled()
             cachedPlayStoreNoImages = policyManager.isPlayStoreOpenNoImagesEffective()
+            cachedMapsImagesBlocked = policyManager.isMapsImagesBlockedEffective()
             cachedSurgicalPlayActive = com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isActive(this)
         } catch (_: Exception) { }
     }
@@ -1424,6 +1427,22 @@ class KosherVpnService : VpnService() {
             com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.isBlockedMediaDomain(queriedDomain)
         ) {
             android.util.Log.i("KosherVPN", "🚫 BLOQUEADO MEDIA PLAY STORE (sin imágenes): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de imágenes, miniaturas y Street View en Google Maps (B.159): debe correr
+        // ANTES de INFRASTRUCTURE (googleusercontent.com / ggpht.com / googleapis.com / gstatic.com)
+        // y después de FORCE_BLOCK/FORCE_ALLOW custom (escape manual por dominio).
+        if (cachedMapsImagesBlocked &&
+            com.ejemplo.locksuite.mdm.MapsNoImagesPolicy.isBlockedImageDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES MAPS (DNS): $queriedDomain")
             com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
                 queriedDomain,
                 logPackage,

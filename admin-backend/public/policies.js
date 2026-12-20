@@ -503,6 +503,13 @@ window.LOCKSUITE_POLICIES = {
       "off": "UNBLOCK_GIFS"
     },
     {
+      "field": "mapsImagesBlocked",
+      "label": "Bloquear imágenes y Street View en Google Maps (DNS)",
+      "group": "Conectividad y Filtros",
+      "on": "BLOCK_MAPS_IMAGES",
+      "off": "UNBLOCK_MAPS_IMAGES"
+    },
+    {
       "field": "stealthModeEnabled",
       "label": "Modo Oculto (Stealth Mode)",
       "group": "Conectividad y Filtros",
