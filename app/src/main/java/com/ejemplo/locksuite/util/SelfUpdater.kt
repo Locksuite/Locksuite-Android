@@ -85,19 +85,27 @@ object SelfUpdater {
         pendingInstallAwaiters.remove(packageName)?.complete(InstallOutcome(status, message))
     }
 
-    suspend fun checkAndPerformUpdate(context: Context, showToasts: Boolean = false, onProgress: ((Int) -> Unit)? = null): String? {
+    suspend fun checkAndPerformUpdate(
+        context: Context,
+        showToasts: Boolean = false,
+        channel: String = com.ejemplo.locksuite.mdm.BetaUpdatePolicy.CHANNEL_STABLE,
+        onProgress: ((Int) -> Unit)? = null
+    ): String? {
+        val normalizedChannel = com.ejemplo.locksuite.mdm.BetaUpdatePolicy.normalizeChannel(channel)
+        val isBeta = com.ejemplo.locksuite.mdm.BetaUpdatePolicy.isBetaChannel(normalizedChannel)
         return withContext(Dispatchers.IO) {
             var temporaryInstallAccessPrepared = false
             var installCommitSubmitted = false
             var tempFile: File? = null
             try {
                 if (showToasts) {
+                    val searchMsg = if (isBeta) "Buscando actualización Beta de LockSuite..." else "Buscando actualizaciones de LockSuite..."
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "Buscando actualizaciones de LockSuite...", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, searchMsg, Toast.LENGTH_SHORT).show()
                     }
                 }
 
-                val responseText = fetchVersionManifest()
+                val responseText = fetchVersionManifest(normalizedChannel)
                 val json = JSONObject(responseText)
                 val serverVersionCode = json.optInt("versionCode", 0)
                 val apkUrl = json.optString("url", "")
@@ -127,16 +135,22 @@ object SelfUpdater {
 
                 if (serverVersionCode <= currentVersionCode) {
                     if (showToasts) {
+                        val upToDateMsg = if (isBeta) {
+                            "LockSuite ya está en la última Beta (v${pInfo.versionName})"
+                        } else {
+                            "LockSuite ya está actualizado (v${pInfo.versionName})"
+                        }
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "LockSuite ya está actualizado (v${pInfo.versionName})", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, upToDateMsg, Toast.LENGTH_SHORT).show()
                         }
                     }
                     return@withContext null
                 }
 
                 if (showToasts) {
+                    val dlMsg = if (isBeta) "Descargando actualización Beta de LockSuite..." else "Descargando actualización de LockSuite..."
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "Descargando actualización de LockSuite...", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, dlMsg, Toast.LENGTH_SHORT).show()
                     }
                 }
 
@@ -172,8 +186,9 @@ object SelfUpdater {
                 }
 
                 if (showToasts) {
+                    val instMsg = if (isBeta) "Instalando actualización Beta de LockSuite..." else "Instalando actualización de LockSuite..."
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "Instalando actualización de LockSuite...", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, instMsg, Toast.LENGTH_SHORT).show()
                     }
                 }
 
@@ -1180,11 +1195,15 @@ object SelfUpdater {
         throw IOException("Demasiadas redirecciones (7) al descargar el APK")
     }
 
-    private fun fetchVersionManifest(): String {
+    private fun fetchVersionManifest(
+        channel: String = com.ejemplo.locksuite.mdm.BetaUpdatePolicy.CHANNEL_STABLE
+    ): String {
+        val isBeta = com.ejemplo.locksuite.mdm.BetaUpdatePolicy.isBetaChannel(channel)
+        val manifestUrls = OtaUrlResolver.manifestUrlsForChannel(channel)
         var lastFailure: Exception? = null
         val candidates = mutableListOf<OtaUrlResolver.ManifestCandidate>()
         var webAppSucceeded = false
-        for (manifestUrl in OtaUrlResolver.SELF_MANIFEST_URLS) {
+        for (manifestUrl in manifestUrls) {
             // firebaseapp.com es espejo del mismo Firebase Hosting que web.app; solo hace falta si web.app falló.
             if (manifestUrl.contains("firebaseapp.com") && webAppSucceeded) continue
             try {
@@ -1227,12 +1246,15 @@ object SelfUpdater {
                 }
             } catch (e: Exception) {
                 lastFailure = e
-                Log.w("SelfUpdater", "No se pudo consultar manifiesto OTA: $manifestUrl", e)
+                Log.w("SelfUpdater", "No se pudo consultar manifiesto OTA ($channel): $manifestUrl", e)
             }
         }
-        val best = OtaUrlResolver.pickHighestManifest(candidates)
+        val best = OtaUrlResolver.pickHighestManifest(candidates, manifestUrls)
         if (best != null) {
             return best.rawJson
+        }
+        if (isBeta) {
+            throw IOException("No hay ninguna actualización Beta publicada en este momento.", lastFailure)
         }
         throw IOException("No se pudo consultar ningún manifiesto OTA", lastFailure)
     }

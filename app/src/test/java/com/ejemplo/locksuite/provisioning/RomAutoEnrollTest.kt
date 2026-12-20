@@ -3,6 +3,7 @@ package com.ejemplo.locksuite.provisioning
 import android.os.Build
 import android.os.UserManager
 import com.ejemplo.locksuite.mdm.EnrollmentProfiles
+import com.ejemplo.locksuite.mdm.PolicySpec
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,6 +89,8 @@ class RomAutoEnrollTest {
                 UserManager.DISALLOW_USER_SWITCH,
                 UserManager.DISALLOW_CONFIG_VPN,
                 UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
+                UserManager.DISALLOW_CONTENT_CAPTURE,
+                PolicySpec.RESTRICTION_ASSIST_CONTENT,
                 UserManager.DISALLOW_CONFIG_WIFI,
                 "no_add_wifi_config",
                 "no_change_wifi_state",
@@ -107,7 +110,6 @@ class RomAutoEnrollTest {
             UserManager.DISALLOW_CONFIG_LOCATION,
             UserManager.DISALLOW_PRINTING,
             UserManager.DISALLOW_AUTOFILL,
-            UserManager.DISALLOW_CONTENT_CAPTURE,
             UserManager.DISALLOW_OUTGOING_BEAM,
             UserManager.DISALLOW_CONFIG_CREDENTIALS,
             UserManager.DISALLOW_NETWORK_RESET,
@@ -132,6 +134,8 @@ class RomAutoEnrollTest {
                 UserManager.DISALLOW_USER_SWITCH,
                 UserManager.DISALLOW_CONFIG_VPN,
                 UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
+                UserManager.DISALLOW_CONTENT_CAPTURE,
+                PolicySpec.RESTRICTION_ASSIST_CONTENT,
                 UserManager.DISALLOW_CONFIG_WIFI
             ),
             result

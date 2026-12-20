@@ -171,6 +171,11 @@ class WatchdogWorker(context: Context, params: WorkerParameters) : Worker(contex
                     e.printStackTrace()
                 }
                 try {
+                    com.ejemplo.locksuite.util.HageziUpdater.syncIfDue(applicationContext)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                try {
                     com.ejemplo.locksuite.util.FirebaseDeviceSync.syncDeviceInfo(applicationContext)
                 } catch (e: Exception) {
                     e.printStackTrace()

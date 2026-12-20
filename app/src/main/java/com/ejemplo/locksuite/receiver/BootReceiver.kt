@@ -172,8 +172,14 @@ class BootReceiver : BroadcastReceiver() {
 
                 val isVpnConfigBlocked = prefs?.getBoolean(android.os.UserManager.DISALLOW_CONFIG_VPN, false) ?: false
                 val hasAdBlocking = prefs?.getBoolean("global_ad_blocking", false) ?: false
+                val hasHageziLists = prefs?.getBoolean(com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_DOH_BYPASS, false) == true ||
+                    prefs?.getBoolean(com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_NSFW, false) == true ||
+                    prefs?.getBoolean(com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_GAMBLING_FAKE, false) == true
                 val hasGifsBlocked = prefs?.getBoolean("block_gifs", false) ?: false
                 val hasMapsImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.MapsNoImagesPolicy.PREF_KEY, false) == true
+                val hasWaMediaStrict = prefs?.getBoolean(com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_STRICT, false) == true
+                val hasWaMediaBalanced = prefs?.getBoolean(com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_BALANCED, false) == true
+                val hasMlClipsBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.PREF_KEY, false) == true
                 val hasWebViewBlocked = try {
                     com.ejemplo.locksuite.mdm.WebViewBlockManager.getBlockedPackages(context).isNotEmpty()
                 } catch (e: Exception) {
@@ -226,7 +232,8 @@ class BootReceiver : BroadcastReceiver() {
                     false
                 }
 
-                isVpnConfigBlocked || hasAdBlocking || hasGifsBlocked || hasMapsImagesBlocked || hasWebViewBlocked ||
+                isVpnConfigBlocked || hasAdBlocking || hasHageziLists || hasGifsBlocked || hasMapsImagesBlocked ||
+                    hasWaMediaStrict || hasWaMediaBalanced || hasMlClipsBlocked || hasWebViewBlocked ||
                     hasPerAppInternetBlocked || hasMercadoPagoVpnBlock || hasCustomDnsRules ||
                     isWhitelistEnabled || hasWhitelistBlockedApps || hasPlayStoreNoImages || hasSurgicalPlay
             } catch (e: Exception) {

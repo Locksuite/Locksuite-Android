@@ -54,6 +54,7 @@ class PolicyManager(private val context: Context) {
         const val KEY_PLAY_STORE_A11Y_BLOCKED = "play_store_accessibility_blocked"
         const val KEY_PLAY_STORE_OPEN_NO_IMAGES = PlayStoreOpenModePolicy.PREF_KEY
         const val KEY_MAPS_IMAGES_BLOCKED = MapsNoImagesPolicy.PREF_KEY
+        @Volatile private var lastChromePolicyFingerprint: String? = null
 
         /**
          * Restricciones de creación de perfiles/usuarios secundarios asociadas a
@@ -1943,7 +1944,10 @@ class PolicyManager(private val context: Context) {
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
+                com.ejemplo.locksuite.util.AdBlocker.reloadAsync(context)
+                com.ejemplo.locksuite.util.HageziUpdater.syncAsync(context)
             } else {
+                com.ejemplo.locksuite.util.AdBlocker.reloadAsync(context)
                 // Si ninguna política activa requiere la VPN, apagarla por completo para ahorrar batería
                 if (!com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(context)) {
                     try {
@@ -2035,6 +2039,289 @@ class PolicyManager(private val context: Context) {
                         context.stopService(Intent(context, com.ejemplo.locksuite.service.KosherVpnService::class.java))
                     } catch (_: Exception) {}
                 }
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    // POLÍTICAS DE CHROME POR DEVICE OWNER (B.161)
+    // ─────────────────────────────────────────────
+    fun isChromePolicyEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(ChromePolicy.PREF_ENABLED, ChromePolicy.DEFAULT_ENABLED)
+
+    fun setChromePolicyEnabled(enabled: Boolean): Boolean {
+        if (deferIfSuspended(ChromePolicy.PREF_ENABLED, enabled)) return true
+        return try {
+            PrefsHelper.getMdmPrefs(context).edit()
+                .putBoolean(ChromePolicy.PREF_ENABLED, enabled)
+                .apply()
+            syncChromeManagedRestrictions(force = true)
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    fun isChromeWhitelistOnlyEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(ChromePolicy.PREF_WHITELIST_ONLY, ChromePolicy.DEFAULT_WHITELIST_ONLY)
+
+    fun setChromeWhitelistOnlyEnabled(enabled: Boolean): Boolean {
+        if (deferIfSuspended(ChromePolicy.PREF_WHITELIST_ONLY, enabled)) return true
+        return try {
+            PrefsHelper.getMdmPrefs(context).edit()
+                .putBoolean(ChromePolicy.PREF_WHITELIST_ONLY, enabled)
+                .apply()
+            syncChromeManagedRestrictions(force = true)
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    fun syncChromeManagedRestrictions(force: Boolean = false) {
+        if (!dpm.isDeviceOwnerApp(context.packageName)) return
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) {
+            clearChromeManagedRestrictions()
+            return
+        }
+        val enabled = isChromePolicyEnabled()
+        val whitelistOnly = isChromeWhitelistOnlyEnabled()
+        val rules = try {
+            com.ejemplo.locksuite.dns.DomainRuleManager(context).getAllRules()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        val blocked = ArrayList<String>()
+        val forceBlocked = ArrayList<String>()
+        val allowed = ArrayList<String>()
+        val forceAllowed = ArrayList<String>()
+        for ((domain, type) in rules) {
+            when (type) {
+                com.ejemplo.locksuite.dns.RuleType.BLOCK -> blocked.add(domain)
+                com.ejemplo.locksuite.dns.RuleType.FORCE_BLOCK -> forceBlocked.add(domain)
+                com.ejemplo.locksuite.dns.RuleType.ALLOW -> allowed.add(domain)
+                com.ejemplo.locksuite.dns.RuleType.FORCE_ALLOW -> forceAllowed.add(domain)
+            }
+        }
+        val wlAllowed = if (whitelistOnly) {
+            try {
+                WhitelistManager(context).allowedDomainsForChrome()
+            } catch (_: Exception) {
+                emptySet()
+            }
+        } else {
+            emptySet()
+        }
+
+        val spec = ChromePolicy.buildPolicySpec(
+            enabled = enabled,
+            whitelistOnly = whitelistOnly,
+            blockMercadoLibreClips = isMercadoLibreClipsBlocked(),
+            blockedDomains = blocked,
+            forceBlockedDomains = forceBlocked,
+            allowedDomains = allowed,
+            forceAllowedDomains = forceAllowed,
+            whitelistAllowedDomains = wlAllowed
+        )
+        val fp = ChromePolicy.configFingerprint(spec)
+        if (force || lastChromePolicyFingerprint != fp) {
+            val bundle = Bundle()
+            if (spec.active) {
+                bundle.putBoolean(ChromePolicy.KEY_FORCE_SAFE_SEARCH, spec.forceGoogleSafeSearch)
+                bundle.putInt(ChromePolicy.KEY_FORCE_YOUTUBE_RESTRICT, spec.forceYouTubeRestrict)
+                bundle.putBoolean(ChromePolicy.KEY_DISABLE_SAFE_BROWSING_PROCEED, spec.disableSafeBrowsingProceedAnyway)
+                bundle.putInt(ChromePolicy.KEY_SAFE_BROWSING_LEVEL, spec.safeBrowsingProtectionLevel)
+                bundle.putInt(ChromePolicy.KEY_INCOGNITO_AVAILABILITY, spec.incognitoModeAvailability)
+                bundle.putString(ChromePolicy.KEY_DNS_OVER_HTTPS_MODE, spec.dnsOverHttpsMode)
+                if (spec.urlBlocklist.isNotEmpty()) {
+                    bundle.putString(ChromePolicy.KEY_URL_BLOCKLIST, spec.urlBlocklistJson)
+                }
+                if (spec.urlAllowlist.isNotEmpty()) {
+                    bundle.putString(ChromePolicy.KEY_URL_ALLOWLIST, spec.urlAllowlistJson)
+                }
+            }
+            val pm = context.packageManager
+            for (pkg in ChromePolicy.CHROME_PACKAGES) {
+                val installed = try {
+                    pm.getPackageInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!installed) continue
+                try {
+                    dpm.setApplicationRestrictions(adminComponent, pkg, bundle)
+                } catch (e: Exception) {
+                    android.util.Log.w("PolicyManager", "Chrome DO restrictions falló en $pkg: ${e.message}")
+                }
+            }
+            lastChromePolicyFingerprint = fp
+        }
+
+        // Mantener cerrado Samsung Internet (no soporta políticas gestionadas de Chrome).
+        val shouldSuspendSbrowser = ChromePolicy.shouldSuspendSamsungBrowser(
+            chromePolicyEnabled = enabled,
+            chromeWhitelistOnly = whitelistOnly,
+            lockSuiteSuspended = isLockSuiteSuspended()
+        )
+        val sbrowserPkg = ChromePolicy.SAMSUNG_BROWSER_PACKAGE
+        val sbrowserInstalled = try {
+            context.packageManager.getPackageInfo(sbrowserPkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (sbrowserInstalled) {
+            if (shouldSuspendSbrowser) {
+                try {
+                    val already = try {
+                        AppController(context).isAppSuspended(sbrowserPkg)
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!already) {
+                        dpm.setPackagesSuspended(adminComponent, arrayOf(sbrowserPkg), true)
+                    }
+                    prefs.edit().putBoolean(ChromePolicy.PREF_SUSPENDED_SBROWSER_BY_CHROME_POLICY, true).apply()
+                } catch (e: Exception) {
+                    android.util.Log.w("PolicyManager", "No se pudo suspender Samsung Internet: ${e.message}")
+                }
+            } else if (prefs.getBoolean(ChromePolicy.PREF_SUSPENDED_SBROWSER_BY_CHROME_POLICY, false)) {
+                prefs.edit().remove(ChromePolicy.PREF_SUSPENDED_SBROWSER_BY_CHROME_POLICY).apply()
+                val keepSuspended = areBrowsersSuspended() || prefs.getBoolean("suspend_$sbrowserPkg", false)
+                if (!keepSuspended) {
+                    try {
+                        dpm.setPackagesSuspended(adminComponent, arrayOf(sbrowserPkg), false)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun clearChromeManagedRestrictions() {
+        val empty = Bundle()
+        for (pkg in ChromePolicy.CHROME_PACKAGES) {
+            try {
+                dpm.setApplicationRestrictions(adminComponent, pkg, empty)
+            } catch (_: Exception) {}
+        }
+        lastChromePolicyFingerprint = null
+        try {
+            PrefsHelper.getMdmPrefs(context).edit()
+                .remove(ChromePolicy.PREF_SUSPENDED_SBROWSER_BY_CHROME_POLICY)
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    // ─────────────────────────────────────────────
+    // LISTAS HAGEZI AUTOACTUALIZABLES (B.162)
+    // ─────────────────────────────────────────────
+    fun isHageziDohBypassBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(HageziListsPolicy.PREF_DOH_BYPASS, HageziListsPolicy.DEFAULT_DOH_BYPASS)
+
+    fun setHageziDohBypassBlocked(enabled: Boolean): Boolean =
+        setHageziListPref(HageziListsPolicy.PREF_DOH_BYPASS, enabled)
+
+    fun isHageziNsfwBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(HageziListsPolicy.PREF_NSFW, HageziListsPolicy.DEFAULT_NSFW)
+
+    fun setHageziNsfwBlocked(enabled: Boolean): Boolean =
+        setHageziListPref(HageziListsPolicy.PREF_NSFW, enabled)
+
+    fun isHageziGamblingFakeBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(HageziListsPolicy.PREF_GAMBLING_FAKE, HageziListsPolicy.DEFAULT_GAMBLING_FAKE)
+
+    fun setHageziGamblingFakeBlocked(enabled: Boolean): Boolean =
+        setHageziListPref(HageziListsPolicy.PREF_GAMBLING_FAKE, enabled)
+
+    private fun setHageziListPref(prefKey: String, enabled: Boolean): Boolean {
+        if (deferIfSuspended(prefKey, enabled)) return true
+        return try {
+            PrefsHelper.getMdmPrefs(context).edit().putBoolean(prefKey, enabled).apply()
+            if (enabled) {
+                try {
+                    com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context)
+                } catch (_: Exception) {}
+                com.ejemplo.locksuite.util.AdBlocker.reloadAsync(context)
+                com.ejemplo.locksuite.util.HageziUpdater.syncAsync(context)
+            } else {
+                com.ejemplo.locksuite.util.AdBlocker.reloadAsync(context)
+                if (!com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(context)) {
+                    try {
+                        context.stopService(Intent(context, com.ejemplo.locksuite.service.KosherVpnService::class.java))
+                    } catch (_: Exception) {}
+                }
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    // ASISTENTE / GEMINI / CIRCLE TO SEARCH (B.163-A)
+    // ─────────────────────────────────────────────
+    fun isAssistantBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(AssistantBlockPolicy.PREF_KEY, AssistantBlockPolicy.DEFAULT_ENABLED)
+
+    fun setAssistantBlocked(enabled: Boolean): Boolean {
+        if (deferIfSuspended(AssistantBlockPolicy.PREF_KEY, enabled)) return true
+        return try {
+            PrefsHelper.getMdmPrefs(context).edit().putBoolean(AssistantBlockPolicy.PREF_KEY, enabled).apply()
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    // WHATSAPP MEDIA: 2 SWITCHES (B.163-B)
+    // ─────────────────────────────────────────────
+    fun isWhatsAppMediaStrictBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(WhatsAppMediaPolicy.PREF_STRICT, WhatsAppMediaPolicy.DEFAULT_STRICT)
+
+    fun setWhatsAppMediaStrictBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(WhatsAppMediaPolicy.PREF_STRICT, enabled)
+
+    fun isWhatsAppMediaBalancedBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(WhatsAppMediaPolicy.PREF_BALANCED, WhatsAppMediaPolicy.DEFAULT_BALANCED)
+
+    fun setWhatsAppMediaBalancedBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(WhatsAppMediaPolicy.PREF_BALANCED, enabled)
+
+    // ─────────────────────────────────────────────
+    // MERCADO LIBRE CLIPS / MERCADO PLAY (B.163-C)
+    // ─────────────────────────────────────────────
+    fun isMercadoLibreClipsBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(MercadoLibreClipsPolicy.PREF_KEY, MercadoLibreClipsPolicy.DEFAULT_ENABLED)
+
+    fun setMercadoLibreClipsBlocked(enabled: Boolean): Boolean {
+        val ok = setDnsTogglePref(MercadoLibreClipsPolicy.PREF_KEY, enabled)
+        if (ok) syncChromeManagedRestrictions()
+        return ok
+    }
+
+    private fun setDnsTogglePref(prefKey: String, enabled: Boolean): Boolean {
+        if (deferIfSuspended(prefKey, enabled)) return true
+        return try {
+            PrefsHelper.getMdmPrefs(context).edit().putBoolean(prefKey, enabled).apply()
+            if (enabled) {
+                try {
+                    com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context)
+                } catch (_: Exception) {}
+            } else if (!com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(context)) {
+                try {
+                    context.stopService(Intent(context, com.ejemplo.locksuite.service.KosherVpnService::class.java))
+                } catch (_: Exception) {}
             }
             true
         } catch (e: Exception) {
@@ -2686,8 +2973,17 @@ class PolicyManager(private val context: Context) {
         dataObj.put("keyguardDisabled", isKeyguardDisabled())
         dataObj.put("internetBlocked", isInternetBlocked())
         dataObj.put("adBlockingEnabled", isAdBlockingEnabled())
+        dataObj.put("hageziDohBypassBlocked", isHageziDohBypassBlocked())
+        dataObj.put("hageziNsfwBlocked", isHageziNsfwBlocked())
+        dataObj.put("hageziGamblingFakeBlocked", isHageziGamblingFakeBlocked())
+        dataObj.put("chromePolicyEnabled", isChromePolicyEnabled())
+        dataObj.put("chromeWhitelistOnly", isChromeWhitelistOnlyEnabled())
         dataObj.put("gifsBlocked", isGifsBlocked())
         dataObj.put("mapsImagesBlocked", isMapsImagesBlocked())
+        dataObj.put("assistantBlocked", isAssistantBlocked())
+        dataObj.put("whatsappMediaStrictBlocked", isWhatsAppMediaStrictBlocked())
+        dataObj.put("whatsappMediaBalancedBlocked", isWhatsAppMediaBalancedBlocked())
+        dataObj.put("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked())
         dataObj.put("whatsappBlockStatus", isWhatsAppBlockStatusEnabled())
         dataObj.put("whatsappBlockChannels", isWhatsAppBlockChannelsEnabled())
         dataObj.put("mercadoPagoBlockOffersAccessibility", isMercadoPagoBlockOffersAccessibilityEnabled())
@@ -2946,6 +3242,15 @@ class PolicyManager(private val context: Context) {
             // vienen encendidas por defecto. Un perfil solo cambia lo que dice.
             setHideSuspendedApps(dataObj.optBoolean("hideSuspendedApps", isHideSuspendedApps()))
             setMapsImagesBlocked(dataObj.optBoolean("mapsImagesBlocked", isMapsImagesBlocked()))
+            setHageziDohBypassBlocked(dataObj.optBoolean("hageziDohBypassBlocked", isHageziDohBypassBlocked()))
+            setHageziNsfwBlocked(dataObj.optBoolean("hageziNsfwBlocked", isHageziNsfwBlocked()))
+            setHageziGamblingFakeBlocked(dataObj.optBoolean("hageziGamblingFakeBlocked", isHageziGamblingFakeBlocked()))
+            setChromePolicyEnabled(dataObj.optBoolean("chromePolicyEnabled", isChromePolicyEnabled()))
+            setChromeWhitelistOnlyEnabled(dataObj.optBoolean("chromeWhitelistOnly", isChromeWhitelistOnlyEnabled()))
+            setAssistantBlocked(dataObj.optBoolean("assistantBlocked", isAssistantBlocked()))
+            setWhatsAppMediaStrictBlocked(dataObj.optBoolean("whatsappMediaStrictBlocked", isWhatsAppMediaStrictBlocked()))
+            setWhatsAppMediaBalancedBlocked(dataObj.optBoolean("whatsappMediaBalancedBlocked", isWhatsAppMediaBalancedBlocked()))
+            setMercadoLibreClipsBlocked(dataObj.optBoolean("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked()))
             setSettingsEvasionEnabled(dataObj.optBoolean("settingsEvasionEnabled", isSettingsEvasionEnabled()))
             if (dataObj.has("blockPopularNonKosher")) {
                 val targetPopular = dataObj.optBoolean("blockPopularNonKosher", isBlockPopularNonKosherEnabled())
@@ -4178,6 +4483,13 @@ class PolicyManager(private val context: Context) {
             setSystemWebViewSuspended(true)
         }
 
+        // Aplicar políticas gestionadas de Google Chrome por Device Owner (B.161)
+        try {
+            syncChromeManagedRestrictions()
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "syncChromeManagedRestrictions falló: ${e.message}")
+        }
+
         timer.mark("navegadores y WebView")
 
         // Re-aplicar suspensiones individuales de aplicaciones (solo si están suspendidas explícitamente).
@@ -4575,6 +4887,7 @@ class PolicyManager(private val context: Context) {
         safely { dpm.setPermissionPolicy(adminComponent, DevicePolicyManager.PERMISSION_POLICY_PROMPT) }
         safely { dpm.setPermittedAccessibilityServices(adminComponent, null) }
         safely { clearFrpPolicy() }
+        safely { clearChromeManagedRestrictions() }
         safely { KnoxHardening.setFactoryResetBlocked(context, false) }
 
         // Cortar el filtro de red
@@ -4717,6 +5030,7 @@ class PolicyManager(private val context: Context) {
         setInternetBlocked(false)
 
         clearFrpPolicy()
+        clearChromeManagedRestrictions()
 
         // Limpiar endurecimiento Knox (Samsung)
         KnoxHardening.setFactoryResetBlocked(context, false)

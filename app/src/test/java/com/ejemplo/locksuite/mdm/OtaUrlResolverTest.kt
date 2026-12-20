@@ -92,4 +92,25 @@ class OtaUrlResolverTest {
         assertTrue(OtaUrlResolver.shouldAppendCacheBuster("https://ota.locksuite.download/locksuite-latest.apk"))
         assertTrue(OtaUrlResolver.shouldAppendCacheBuster("https://locksuite-nueva.web.app/wallpapers.apk"))
     }
+
+    @Test
+    fun `manifestUrlsForChannel devuelve URLs beta separadas de stable`() {
+        val betaUrls = OtaUrlResolver.manifestUrlsForChannel(BetaUpdatePolicy.CHANNEL_BETA)
+        assertEquals("https://ota.locksuite.download/version-beta.json", betaUrls.first())
+        assertTrue(betaUrls.all { it.endsWith("/version-beta.json") })
+
+        val stableUrls = OtaUrlResolver.manifestUrlsForChannel(BetaUpdatePolicy.CHANNEL_STABLE)
+        assertEquals("https://ota.locksuite.download/version.json", stableUrls.first())
+        assertTrue(stableUrls.all { it.endsWith("/version.json") })
+
+        val betaApkUrls = OtaUrlResolver.expandDownloadUrls("https://ota.locksuite.download/locksuite-beta.apk")
+        assertEquals(
+            listOf(
+                "https://ota.locksuite.download/locksuite-beta.apk",
+                "https://locksuite-nueva.web.app/locksuite-beta.apk",
+                "https://locksuite-nueva.firebaseapp.com/locksuite-beta.apk"
+            ),
+            betaApkUrls
+        )
+    }
 }

@@ -1184,6 +1184,36 @@ fun PoliciesTabContent(context: Context) {
                         onCheckedChange = { policyManager.setAdBlockingEnabled(it).also { refreshKey++ } }
                     ),
                     PolicySwitchItem(
+                        key = "hageziDohBypassBlocked",
+                        label = "Bloquear DoH / VPN / Proxy bypass (HaGeZi DNS)",
+                        isChecked = policyManager.isHageziDohBypassBlocked(),
+                        onCheckedChange = { policyManager.setHageziDohBypassBlocked(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
+                        key = "hageziNsfwBlocked",
+                        label = "Bloquear contenido adulto NSFW (HaGeZi DNS)",
+                        isChecked = policyManager.isHageziNsfwBlocked(),
+                        onCheckedChange = { policyManager.setHageziNsfwBlocked(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
+                        key = "hageziGamblingFakeBlocked",
+                        label = "Bloquear apuestas y estafas (HaGeZi DNS)",
+                        isChecked = policyManager.isHageziGamblingFakeBlocked(),
+                        onCheckedChange = { policyManager.setHageziGamblingFakeBlocked(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
+                        key = "chromePolicyEnabled",
+                        label = "Políticas seguras en Chrome (SafeSearch / YouTube estricto / sin Incógnito)",
+                        isChecked = policyManager.isChromePolicyEnabled(),
+                        onCheckedChange = { policyManager.setChromePolicyEnabled(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
+                        key = "chromeWhitelistOnly",
+                        label = "Chrome solo Lista Blanca (URLBlocklist * + URLAllowlist)",
+                        isChecked = policyManager.isChromeWhitelistOnlyEnabled(),
+                        onCheckedChange = { policyManager.setChromeWhitelistOnlyEnabled(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
                         key = "gifsBlocked",
                         label = "Bloquear GIFs y Stickers en Gboard (Tenor)",
                         isChecked = policyManager.isGifsBlocked(),
@@ -1222,6 +1252,46 @@ fun PoliciesTabContent(context: Context) {
                         isChecked = policyManager.isWhatsAppBlockChannelsEnabled(),
                         onCheckedChange = {
                             policyManager.setWhatsAppBlockChannels(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "whatsappMediaStrictBlocked",
+                        label = "WhatsApp Media estricto (DNS: corta todo media, deja texto/llamadas)",
+                        isChecked = policyManager.isWhatsAppMediaStrictBlocked(),
+                        onCheckedChange = {
+                            policyManager.setWhatsAppMediaStrictBlocked(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "whatsappMediaBalancedBlocked",
+                        label = "WhatsApp Media equilibrado (bloquea videos/GIFs, deja fotos/PDF/audio)",
+                        isChecked = policyManager.isWhatsAppMediaBalancedBlocked(),
+                        onCheckedChange = {
+                            policyManager.setWhatsAppMediaBalancedBlocked(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "assistantBlocked",
+                        label = "Bloquear Asistente / Gemini / Circle to Search",
+                        isChecked = policyManager.isAssistantBlocked(),
+                        onCheckedChange = {
+                            policyManager.setAssistantBlocked(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "mercadoLibreClipsBlocked",
+                        label = "Bloquear Clips y Mercado Play (Mercado Libre)",
+                        isChecked = policyManager.isMercadoLibreClipsBlocked(),
+                        onCheckedChange = {
+                            policyManager.setMercadoLibreClipsBlocked(it)
                             refreshKey++
                             true
                         }

@@ -45,6 +45,7 @@ from backup_locksuite import make_r2_client, sha256_file  # noqa: E402
 PUBLIC_OTA_FILES: list[tuple[str, str, str, str]] = [
     ("instalar_locksuite.bat", "instalar_locksuite.bat", "application/octet-stream", "public, max-age=300"),
     ("locksuite-latest.apk", "locksuite-latest.apk", "application/vnd.android.package-archive", "public, max-age=300"),
+    ("locksuite-beta.apk", "locksuite-beta.apk", "application/vnd.android.package-archive", "public, max-age=300"),
     ("LockSuite_MDM.apk", "LockSuite_MDM.apk", "application/vnd.android.package-archive", "public, max-age=300"),
     ("LockSuite_Admin.apk", "LockSuite_Admin.apk", "application/vnd.android.package-archive", "public, max-age=300"),
     ("installer/apk/normal.apk", "installer/apk/normal.apk", "application/vnd.android.package-archive", "public, max-age=300"),
@@ -52,6 +53,7 @@ PUBLIC_OTA_FILES: list[tuple[str, str, str, str]] = [
     ("FoxMessages.apk", "FoxMessages.apk", "application/vnd.android.package-archive", "public, max-age=3600"),
     ("FoxSearch.apk", "FoxSearch.apk", "application/vnd.android.package-archive", "public, max-age=3600"),
     ("version.txt", "version.txt", "text/plain; charset=utf-8", "no-cache, max-age=30"),
+    ("version-beta.json", "version-beta.json", "application/json; charset=utf-8", "no-cache, max-age=30"),
     ("version.json", "version.json", "application/json; charset=utf-8", "no-cache, max-age=30"),
 ]
 
@@ -266,25 +268,31 @@ def sync_classic_github_apks(
 
 
 def verify_public_https(expected_version_file: Path) -> None:
-    expected = json.loads(expected_version_file.read_text(encoding="utf-8-sig"))
-    expected_code = int(expected.get("versionCode") or 0)
-    expected_sha = str(expected.get("sha256") or "").lower()
-    url = f"{PUBLIC_OTA_ORIGIN}/version.json?t=verify"
-    req = urllib.request.Request(url, headers={"User-Agent": "LockSuite-OTA-Verify/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        status = getattr(resp, "status", 200)
-        if status != 200:
-            raise RuntimeError(f"GET {url} devolvió HTTP {status}")
-        remote = json.loads(resp.read().decode("utf-8"))
+    def _verify_one(local_file: Path, remote_name: str) -> None:
+        if not local_file.exists():
+            return
+        expected = json.loads(local_file.read_text(encoding="utf-8-sig"))
+        expected_code = int(expected.get("versionCode") or 0)
+        expected_sha = str(expected.get("sha256") or "").lower()
+        url = f"{PUBLIC_OTA_ORIGIN}/{remote_name}?t=verify"
+        req = urllib.request.Request(url, headers={"User-Agent": "LockSuite-OTA-Verify/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            status = getattr(resp, "status", 200)
+            if status != 200:
+                raise RuntimeError(f"GET {url} devolvió HTTP {status}")
+            remote = json.loads(resp.read().decode("utf-8"))
 
-    remote_code = int(remote.get("versionCode") or 0)
-    remote_sha = str(remote.get("sha256") or "").lower()
-    if remote_code != expected_code or (expected_sha and remote_sha != expected_sha):
-        raise RuntimeError(
-            f"{url} desincronizado: remoto versionCode={remote_code} sha={remote_sha[:12]} "
-            f"!= local versionCode={expected_code} sha={expected_sha[:12]}"
-        )
-    print(f"\n[OK] HTTPS verificado: {PUBLIC_OTA_ORIGIN}/version.json versionCode={remote_code} sha256={remote_sha[:12]}...")
+        remote_code = int(remote.get("versionCode") or 0)
+        remote_sha = str(remote.get("sha256") or "").lower()
+        if remote_code != expected_code or (expected_sha and remote_sha != expected_sha):
+            raise RuntimeError(
+                f"{url} desincronizado: remoto versionCode={remote_code} sha={remote_sha[:12]} "
+                f"!= local versionCode={expected_code} sha={expected_sha[:12]}"
+            )
+        print(f"\n[OK] HTTPS verificado: {PUBLIC_OTA_ORIGIN}/{remote_name} versionCode={remote_code} sha256={remote_sha[:12]}...")
+
+    _verify_one(expected_version_file, "version.json")
+    _verify_one(expected_version_file.parent / "version-beta.json", "version-beta.json")
 
 
 def main() -> int:

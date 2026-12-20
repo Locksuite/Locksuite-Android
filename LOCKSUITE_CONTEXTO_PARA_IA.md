@@ -12,7 +12,7 @@ Tiene tres partes que se tratan distinto:
 
 **Regla para toda sesión nueva:** puede haber más de un agente de IA trabajando sobre este mismo repo en paralelo — Claude vía el puente al dispositivo (sin compilar), Antigravity con terminal real en la PC (sí compila/despliega/commitea) — sin commits de por medio la mayor parte del tiempo. Releé el archivo actual antes de editarlo. No confíes en una copia leída minutos antes, ni en que este documento siga exacto línea por línea.
 
-**Regla de cierre de sesión (despliegue automático y verificación de respaldos):** Al terminar cada sesión con cambios de código, panel o funciones, desplegar automáticamente todo ejecutando `.\deploy_all.ps1` (corre chequeos y pruebas unitarias, sube versión, compila el APK release, despliega Hosting, Database y Cloud Functions en Firebase, sincroniza `ota.locksuite.download` y `panel.locksuite.download` en Cloudflare R2, hace commit + push a `origin/main` y espejo a `gitlab/main`, y ejecuta `tools/backup_locksuite.py`), **excepto que el usuario indique lo contrario**. **Obligatorio en cada actualización:** verificar en la salida del script que Firebase, el espejo OTA R2 (`ota.locksuite.download`), el espejo del panel R2 (`panel.locksuite.download`), el push doble (GitHub + GitLab) y el respaldo automático a **Cloudflare R2** (RTDB, código y secretos cifrados) hayan terminado sin errores ni advertencias.
+**Regla de cierre de sesión (despliegue automático a BETA y verificación de respaldos):** Al terminar cada sesión con cambios de código, panel o funciones, desplegar automáticamente todo ejecutando `.\deploy_all.ps1` (por defecto **`-Channel beta`**: corre chequeos y pruebas unitarias, sube versión, compila el APK release, publica **solo** `locksuite-beta.apk` y `version-beta.json` **sin tocar estable**, despliega Hosting, Database y Cloud Functions en Firebase, sincroniza HaGeZi, `ota.locksuite.download` y `panel.locksuite.download` en Cloudflare R2, hace commit + push a `origin/main` y espejo a `gitlab/main`, y ejecuta `tools/backup_locksuite.py`), **excepto que el usuario indique lo contrario**. **NUNCA publicar a estable hasta que el dueño lo ordene explícitamente** (ej. *"la 0.7.24 a estable"* → `.\deploy_all.ps1 -PromoteBeta -ExpectedVersion "0.7.24"`). **Obligatorio en cada actualización:** verificar en la salida del script que Firebase, HaGeZi R2, OTA R2, Panel R2, push doble (GitHub + GitLab) y el respaldo automático a **Cloudflare R2** hayan terminado sin errores ni advertencias.
 
 ---
 
@@ -3707,17 +3707,48 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   2. Comprobar que Play Store, Tienda LockSuite, Google Drive (descarga de archivos), Gmail (envío, recepción y adjuntos), Docs/Sheets y portal cautivo Wi-Fi siguen operando con normalidad.
   3. Probar apagar y encender el switch `"Bloquear imágenes y Street View en Google Maps (DNS)"` desde el Dashboard local y el panel web (equipo individual y grupo).
 
+### B.160 — Canal Beta en todos los celulares (botón discreto + clave `1862`) y despliegue Beta-por-defecto (`20/12/2026`) — implementado; pendiente verificación en equipo físico
+
+- **Objetivo:** permitir probar nuevas versiones en equipos seleccionados sin exponer a toda la flota estable, y que `.\deploy_all.ps1` publique **siempre** al canal Beta hasta orden explícita de promoción.
+- **Implementación:**
+  - `mdm/BetaUpdatePolicy.kt`: verificación de clave de 4 dígitos (`1862`) en tiempo constante por SHA-256 (`169564455792f758d4dd0e6770c9dd5b9bd905d182e6cffa022e46d950e111f5`) y normalización de canal (`stable` / `beta`).
+  - `mdm/OtaUrlResolver.kt`, `util/SelfUpdater.kt`, `util/StoreInstallManager.kt`: `SELF_BETA_MANIFEST_URLS` (`version-beta.json`), parámetro `channel` antes de `onProgress`, `selfUpdateBeta()` y mensajes diferenciados.
+  - `ui/auth/LoginActivity.kt`: botón discreto «Actualización Beta» (`Beta Update` / `עדכון בטא`) debajo de «Actualizar Aplicación» con diálogo de clave numérica oculta.
+  - Backend / Panel: comando `UPDATE_LOCKSUITE_BETA` (exento de PIN igual que `UPDATE_LOCKSUITE`) en `CommandProcessor.kt`, `admin-backend/functions/index.js`, `index.html`, `app.js` y `celular.js` (el botón global «Actualizar LockSuite (Todos)» sigue usando estable).
+  - Infraestructura y pipeline: headers sin caché para `version-beta.json` en `firebase.json`, `tools/cloudflare/panel_worker.js` y `tools/sync_panel_r2.py`; `tools/sync_ota_r2.py` sube `locksuite-beta.apk` y `version-beta.json` verificando ambos por HTTPS; `deploy_all.ps1` publica por defecto `-Channel beta` (sin tocar `version.json` / `locksuite-latest.apk`) y agrega `-PromoteBeta -ExpectedVersion "<ver>"` para promover la Beta validada a estable sin recompilar.
+
+### B.161 — Políticas administradas de Google Chrome por Device Owner (`20/12/2026`) — implementado; pendiente verificación en equipo físico
+
+- `mdm/ChromePolicy.kt` + `PolicyManager.syncChromeManagedRestrictions()`: aplica `setApplicationRestrictions` en `com.android.chrome` / `com.chrome.beta` con `ForceGoogleSafeSearch = true`, `ForceYouTubeRestrict = 2`, `DisableSafeBrowsingProceedAnyway = true`, `SafeBrowsingProtectionLevel = 1`, `IncognitoModeAvailability = 1`, `DnsOverHttpsMode = "off"`, `URLBlocklist` / `URLAllowlist` como **JSON array strings** (incluye patrones `/clips*` y `/mercado-play*` de Mercado Libre sin tocar `mlstatic.com`).
+- Dos switches: `chromePolicyEnabled` (default `true` en perfiles operativos, `false` en `PolicyManager`/Base) y `chromeWhitelistOnly` (default `false`; pone `URLBlocklist: ["*"]` + `URLAllowlist` desde `DomainRuleManager` y `WhitelistManager`).
+- Suspende `com.sec.android.app.sbrowser` mientras alguna política de Chrome esté activa (sin pisar `browsersSuspended`), y limpia todo en `liftAllForSuspension()` y `clearAllRestrictions()`.
+
+### B.162 — Listas HaGeZi autoactualizables desde Cloudflare R2 (`ota.locksuite.download/hagezi/`) (`20/12/2026`) — implementado; pendiente verificación en equipo físico
+
+- `tools/sync_hagezi_r2.py`: descarga `light-onlydomains.txt`, `doh-vpn-proxy-bypass-onlydomains.txt`, `nsfw-onlydomains.txt`, `gambling.mini-onlydomains.txt` y `fake-onlydomains.txt`, normaliza, comprime con gzip, sube a `locksuite-ota/hagezi/` y publica `hagezi/manifest.json` con SHA-256 de `.txt` y `.txt.gz`.
+- `mdm/HageziListsPolicy.kt` + `util/HageziUpdater.kt` + `util/AdBlocker.kt`: descarga diaria automática (en `WatchdogWorker`, al activar switches y vía comando `SYNC_HAGEZI_LISTS`), verificación SHA-256 doble, tope de memoria `320_000` dominios, recarga en caliente y fallback al asset embebido `hagezi-light.txt`.
+- Nuevos switches: `hageziDohBypassBlocked` (default `true` en `PolicyManager` y perfiles operativos), `hageziNsfwBlocked` (`true` en perfiles operativos, `false` en `PolicyManager`), `hageziGamblingFakeBlocked` (`true` en perfiles operativos, `false` en `PolicyManager`).
+
+### B.163 — Cierre de 3 huecos puntuales: Asistente/Circle to Search, WhatsApp Media (2 switches) y Mercado Libre Clips (`20/12/2026`) — implementado; pendiente verificación en equipo físico
+
+- **Asistente / Gemini / Circle to Search:** `PolicySpec.RESTRICTION_ASSIST_CONTENT` (`no_assist_content`, Android 15+) + `DISALLOW_CONTENT_CAPTURE` en perfiles operativos + `mdm/AssistantBlockPolicy.kt` en Capa 3 (`assistantBlocked`, default `true` en perfiles operativos y `PolicyManager`; rebota Bard, Assistant, Bixby, Circle to Search `omnient`, `opa`, `robin`, `lens` sin tocar login/permisos).
+- **WhatsApp Media (2 switches independientes):** `mdm/WhatsAppMediaPolicy.kt` con `whatsappMediaStrictBlocked` (DNS: `mmg.whatsapp.net` / `media*.cdn.whatsapp.net`, deja texto y llamadas) y `whatsappMediaBalancedBlocked` (DNS: `tenor.com`/`giphy.com` + Capa 3 rebota visor de video y selector GIF sin tocar fotos estáticas, PDFs ni audios). Ambos `false` por defecto.
+- **Mercado Libre Clips / Mercado Play:** `mdm/MercadoLibreClipsPolicy.kt` (`mercadoLibreClipsBlocked`, default `true` en `PolicyManager` y perfiles operativos): DNS `play.mercadolibre.*` + Capa 3 por Activity/IDs/tab/frases (nunca bloquea `mlstatic.com`, `www`/`mobile`/`api.mercadolibre.*`, ficha `vip`, buscador editable, carrito ni checkout) + `URLBlocklist` en `ChromePolicy`.
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**20/12 — B.159 implementado: switch `mapsImagesBlocked` («Bloquear imágenes y Street View en Google Maps (DNS)»), encendido por defecto en los 6 perfiles automáticos, en app y panel web.**
+**20/12 — B.160 a B.163 implementados y desplegados en canal BETA (`0.7.24` / código `187`; estable intacto en `0.7.23` / `186`).**
 
-- **Qué se cambió y por qué:** se agregó `MapsNoImagesPolicy` (41 hosts exactos + subdominios de fotos, miniaturas y Street View de Google Maps) evaluado en `KosherVpnService.handleDnsQuery()` después de `FORCE_BLOCK`/`FORCE_ALLOW` personalizados y antes de `WhitelistCatalog.INFRASTRUCTURE`, sin bloquear `googleusercontent.com` ni `ggpht.com` completos ni los servidores de calles/rutas/GPS/Drive/Gmail/Play Store. Se cableó el switch `mapsImagesBlocked` (`BLOCK_MAPS_IMAGES` / `UNBLOCK_MAPS_IMAGES`) en `PolicyManager`, `EnrollmentProfiles` (`UNIFIED_SWITCHES` y `BASE_SWITCHES`), `BootReceiver`, `CommandProcessor`, `FirebaseDeviceSync`, `DashboardActivity`, `admin-backend/functions/index.js`, `index.html`, `app.js`, `celular.js`, `celular.html` y se regeneró `policies.js` (79 políticas).
-- **Verificación:** `MapsNoImagesPolicyTest` y `EnrollmentProfilesStoreModeTest` ampliados, chequeos Python de sincronía, `node --check`, `test_functions_index.js`, `:app:testDebugUnitTest`, commit y despliegue completo vía `.\deploy_all.ps1`.
-- **Pendiente en equipo físico:** validar en celular real `B.159` (Maps sin fotos/Street View tras limpiar solo la caché, sin romper navegación, Drive, Gmail, Docs ni Play Store) junto con los pendientes físicos previos (`B.147`, `B.149`–`B.158`).
+- **Qué se cambió y por qué:**
+  - **`B.160` Canal Beta:** botón discreto «Actualización Beta» con clave `1862` en `LoginActivity`, comando `UPDATE_LOCKSUITE_BETA` (sin PIN), `version-beta.json` / `locksuite-beta.apk` sin caché en Firebase y R2, y `deploy_all.ps1` cambiado a `-Channel beta` por defecto (con `-PromoteBeta -ExpectedVersion "<ver>"` para promover a estable cuando el dueño lo ordene).
+  - **`B.161` Chrome DO:** `ChromePolicy.kt` + `setApplicationRestrictions` en Chrome (SafeSearch, YouTube estricto, sin incógnito, DoH off, `URLBlocklist`/`URLAllowlist` como JSON array strings, y suspensión de Samsung Internet).
+  - **`B.162` HaGeZi R2:** `tools/sync_hagezi_r2.py`, `HageziListsPolicy.kt`, `HageziUpdater.kt` y `AdBlocker.kt` multi-lista (`light`, `doh_bypass`, `nsfw`, `gambling`, `fake`) desde `ota.locksuite.download/hagezi/`.
+  - **`B.163` 3 huecos:** `AssistantBlockPolicy.kt` + `no_assist_content` / `DISALLOW_CONTENT_CAPTURE`, `WhatsAppMediaPolicy.kt` (estricto DNS y equilibrado video/GIF) y `MercadoLibreClipsPolicy.kt` (Capa 3 + DNS `play.mercadolibre.*` + Chrome `URLBlocklist`).
+- **Pendiente en equipo físico:** probar la `0.7.24` (beta) en equipo real (incluyendo botón Beta con clave `1862`, políticas en Chrome, listas HaGeZi descargadas desde R2, bloqueo de Asistente/Circle to Search, WhatsApp Media estricto y equilibrado, y Mercado Libre Clips) junto con los pendientes previos (`B.147`, `B.149`–`B.159`). **Nota de bootstrap:** los equipos en `0.7.23` recién verán el botón Beta cuando tengan instalada la `0.7.24`.
 
 
 

@@ -740,35 +740,63 @@ class KosherVpnService : VpnService() {
     @Volatile private var perAppCacheEpoch = -1L
 
     @Volatile private var cachedAdBlocking = false
+    @Volatile private var cachedHageziDohBypass = com.ejemplo.locksuite.mdm.HageziListsPolicy.DEFAULT_DOH_BYPASS
+    @Volatile private var cachedHageziNsfw = com.ejemplo.locksuite.mdm.HageziListsPolicy.DEFAULT_NSFW
+    @Volatile private var cachedHageziGamblingFake = com.ejemplo.locksuite.mdm.HageziListsPolicy.DEFAULT_GAMBLING_FAKE
     @Volatile private var cachedGifsBlocked = false
     @Volatile private var cachedGoogleAccountWebBlocked = true
     @Volatile private var cachedGoogleAccountStrict = false
     @Volatile private var cachedMpOffersVpn = false
     @Volatile private var cachedPlayStoreNoImages = false
     @Volatile private var cachedMapsImagesBlocked = com.ejemplo.locksuite.mdm.MapsNoImagesPolicy.DEFAULT_ENABLED
+    @Volatile private var cachedWaMediaStrict = com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.DEFAULT_STRICT
+    @Volatile private var cachedWaMediaBalanced = com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.DEFAULT_BALANCED
+    @Volatile private var cachedMlClipsBlocked = com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.DEFAULT_ENABLED
     @Volatile private var cachedSurgicalPlayActive = false
     private val validatedByNetworkHandle = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
     private var hotPrefsListenerRegistered = false
     private val hotPrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val isHageziKey = key == "global_ad_blocking" ||
+            key == com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_DOH_BYPASS ||
+            key == com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_NSFW ||
+            key == com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_GAMBLING_FAKE
         if (key == null ||
-            key == "global_ad_blocking" ||
+            isHageziKey ||
             key == "block_gifs" ||
             key == "block_google_account_web" ||
             key == com.ejemplo.locksuite.mdm.GoogleAccountWebPolicy.KEY_MODE ||
             key == "mercadopago_block_offers_vpn" ||
             key == com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.PREF_KEY ||
             key == com.ejemplo.locksuite.mdm.MapsNoImagesPolicy.PREF_KEY ||
+            key == com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_STRICT ||
+            key == com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_BALANCED ||
+            key == com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.PREF_KEY ||
             key == "surgical_play_active" ||
             key == "play_store_mode" ||
             key == "locksuite_suspended"
         ) {
             refreshHotPolicyCache()
+            if (isHageziKey || key == null) {
+                AdBlocker.reloadAsync(applicationContext)
+            }
         }
     }
 
     private fun refreshHotPolicyCache() {
         try {
             cachedAdBlocking = mdmPrefs.getBoolean("global_ad_blocking", false)
+            cachedHageziDohBypass = mdmPrefs.getBoolean(
+                com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_DOH_BYPASS,
+                com.ejemplo.locksuite.mdm.HageziListsPolicy.DEFAULT_DOH_BYPASS
+            )
+            cachedHageziNsfw = mdmPrefs.getBoolean(
+                com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_NSFW,
+                com.ejemplo.locksuite.mdm.HageziListsPolicy.DEFAULT_NSFW
+            )
+            cachedHageziGamblingFake = mdmPrefs.getBoolean(
+                com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_GAMBLING_FAKE,
+                com.ejemplo.locksuite.mdm.HageziListsPolicy.DEFAULT_GAMBLING_FAKE
+            )
             cachedGifsBlocked = mdmPrefs.getBoolean("block_gifs", false)
             cachedGoogleAccountWebBlocked = mdmPrefs.getBoolean("block_google_account_web", true)
             cachedGoogleAccountStrict = com.ejemplo.locksuite.mdm.GoogleAccountWebPolicy.isStrict(
@@ -780,6 +808,9 @@ class KosherVpnService : VpnService() {
             cachedMpOffersVpn = policyManager.isMercadoPagoBlockOffersVpnEnabled()
             cachedPlayStoreNoImages = policyManager.isPlayStoreOpenNoImagesEffective()
             cachedMapsImagesBlocked = policyManager.isMapsImagesBlockedEffective()
+            cachedWaMediaStrict = policyManager.isWhatsAppMediaStrictBlocked()
+            cachedWaMediaBalanced = policyManager.isWhatsAppMediaBalancedBlocked()
+            cachedMlClipsBlocked = policyManager.isMercadoLibreClipsBlocked()
             cachedSurgicalPlayActive = com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isActive(this)
         } catch (_: Exception) { }
     }
@@ -1452,6 +1483,46 @@ class KosherVpnService : VpnService() {
             return
         }
 
+        // Bloqueo DNS de WhatsApp Media (B.163-B): antes de INFRASTRUCTURE y después de FORCE_ALLOW.
+        if (cachedWaMediaStrict &&
+            com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.isStrictBlockedDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO WHATSAPP MEDIA (ESTRICTO): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+        if (cachedWaMediaBalanced &&
+            com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.isBalancedBlockedGifDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO WHATSAPP GIF (EQUILIBRADO): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de Mercado Play (B.163-C): nunca toca mlstatic.com ni login/captcha.
+        if (cachedMlClipsBlocked &&
+            com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.isBlockedPlayDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO MERCADO PLAY (DNS): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
         // ─────────────────────────────────────────────────────────────────────
         // MODO LISTA BLANCA (8/9/2026). Ver mdm/WhitelistManager.kt.
         // ─────────────────────────────────────────────────────────────────────
@@ -1478,12 +1549,12 @@ class KosherVpnService : VpnService() {
             return
         }
 
-        // 1. Bloqueo global de anuncios (AdBlocker) si la opción está activa por el administrador
-        if (cachedAdBlocking) {
+        // 1. Listas HaGeZi autoactualizables (anuncios, DoH/VPN bypass, NSFW, apuestas/estafas)
+        if (cachedAdBlocking || cachedHageziDohBypass || cachedHageziNsfw || cachedHageziGamblingFake) {
             if (!AdBlocker.isReady) {
                 AdBlocker.loadAsync(applicationContext)
             } else if (AdBlocker.isBlocked(queriedDomain)) {
-                android.util.Log.i("KosherVPN", "BLOQUEADO ANUNCIO GLOBAL: $queriedDomain")
+                android.util.Log.i("KosherVPN", "BLOQUEADO HAGEZI DNS: $queriedDomain")
                 com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(queriedDomain, logPackage, com.ejemplo.locksuite.dns.DnsAction.BLOCKED)
                 NetworkForwarder.sendBlockedDnsResponse(packet, output)
                 return

@@ -49,6 +49,9 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -174,6 +177,9 @@ fun LoginScreen(
     var langUpdateKey by remember { mutableIntStateOf(0) } // Forzar recomposición al cambiar de idioma
     
     var showStoreDialog by remember { mutableStateOf(openOldStoreState?.value ?: false) }
+    var showBetaDialog by remember { mutableStateOf(false) }
+    var betaCodeInput by remember { mutableStateOf("") }
+    var betaCodeError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(openOldStoreState?.value) {
         if (openOldStoreState?.value == true) {
             showStoreDialog = true
@@ -510,6 +516,111 @@ fun LoginScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+
+                        // Botón discreto para Actualización Beta (protegido por clave)
+                        TextButton(
+                            onClick = {
+                                betaCodeInput = ""
+                                betaCodeError = null
+                                showBetaDialog = true
+                            },
+                            enabled = !installBusy,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                            modifier = Modifier.heightIn(min = 28.dp)
+                        ) {
+                            Text(
+                                text = if (LocaleManager.getLang() == "he") "עדכון בטא"
+                                    else if (LocaleManager.getLang() == "en") "Beta Update"
+                                    else "Actualización Beta",
+                                color = Color.White.copy(alpha = 0.50f),
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    if (showBetaDialog) {
+                        val lang = LocaleManager.getLang()
+                        AlertDialog(
+                            onDismissRequest = {
+                                showBetaDialog = false
+                                betaCodeInput = ""
+                                betaCodeError = null
+                            },
+                            title = {
+                                Text(
+                                    text = if (lang == "he") "עדכון בטא"
+                                        else if (lang == "en") "Beta Update"
+                                        else "Actualización Beta"
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (lang == "he") "הזן קוד כדי לעדכן לגרסת הבטא:"
+                                            else if (lang == "en") "Enter code to update to Beta:"
+                                            else "Ingresá la clave para actualizar a Beta:",
+                                        fontSize = 13.sp
+                                    )
+                                    OutlinedTextField(
+                                        value = betaCodeInput,
+                                        onValueChange = { raw ->
+                                            betaCodeInput = raw.filter { it.isDigit() }.take(8)
+                                            betaCodeError = null
+                                        },
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                        isError = betaCodeError != null,
+                                        placeholder = { Text("••••") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (betaCodeError != null) {
+                                        Text(
+                                            text = betaCodeError ?: "",
+                                            color = MaterialTheme.colorScheme.error,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        if (com.ejemplo.locksuite.mdm.BetaUpdatePolicy.verifyCode(betaCodeInput)) {
+                                            showBetaDialog = false
+                                            betaCodeInput = ""
+                                            betaCodeError = null
+                                            com.ejemplo.locksuite.util.StoreInstallManager.selfUpdateBeta(context, true)
+                                        } else {
+                                            betaCodeError = if (lang == "he") "קוד שגוי"
+                                                else if (lang == "en") "Incorrect code"
+                                                else "Clave incorrecta"
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (lang == "he") "עדכן"
+                                            else if (lang == "en") "Update"
+                                            else "Actualizar"
+                                    )
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        showBetaDialog = false
+                                        betaCodeInput = ""
+                                        betaCodeError = null
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (lang == "he") "ביטול"
+                                            else if (lang == "en") "Cancel"
+                                            else "Cancelar"
+                                    )
+                                }
+                            }
+                        )
                     }
 
                     if (!isDeviceOwner && !isOfflineRom) {

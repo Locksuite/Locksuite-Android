@@ -500,12 +500,17 @@ object StoreInstallManager {
     }
 
     /** Busca e instala la versión nueva de LockSuite. false si ya hay una instalación en curso. */
-    fun selfUpdate(context: Context, showToasts: Boolean = true): Boolean {
+    @JvmOverloads
+    fun selfUpdate(
+        context: Context,
+        showToasts: Boolean = true,
+        channel: String = com.ejemplo.locksuite.mdm.BetaUpdatePolicy.CHANNEL_STABLE
+    ): Boolean {
         val app = context.applicationContext ?: context
         return core.start(
             key = SELF_KEY,
             work = { report ->
-                SelfUpdater.checkAndPerformUpdate(app, showToasts) { progress ->
+                SelfUpdater.checkAndPerformUpdate(app, showToasts, channel) { progress ->
                     report(progress)
                     reportProgress(app, progress)
                 }
@@ -516,4 +521,8 @@ object StoreInstallManager {
             }
         )
     }
+
+    /** Busca e instala la última versión del canal Beta de LockSuite. */
+    fun selfUpdateBeta(context: Context, showToasts: Boolean = true): Boolean =
+        selfUpdate(context, showToasts, com.ejemplo.locksuite.mdm.BetaUpdatePolicy.CHANNEL_BETA)
 }

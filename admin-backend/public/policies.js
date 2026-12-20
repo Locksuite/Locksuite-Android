@@ -209,6 +209,13 @@ window.LOCKSUITE_POLICIES = {
       "off": "UNBLOCK_CONTENT_CAPTURE"
     },
     {
+      "field": "assistContentBlocked",
+      "label": "Bloquear contenido al Asistente / Circle to Search",
+      "group": "Restricciones Adicionales",
+      "on": "BLOCK_ASSIST_CONTENT",
+      "off": "UNBLOCK_ASSIST_CONTENT"
+    },
+    {
       "field": "airplaneModeBlocked",
       "label": "Bloquear modo avión",
       "group": "Restricciones Adicionales",
@@ -496,6 +503,41 @@ window.LOCKSUITE_POLICIES = {
       "off": "DISABLE_ADBLOCK"
     },
     {
+      "field": "hageziDohBypassBlocked",
+      "label": "Bloquear DoH / VPN / Proxy bypass (HaGeZi DNS)",
+      "group": "Conectividad y Filtros",
+      "on": "BLOCK_HAGEZI_DOH_BYPASS",
+      "off": "UNBLOCK_HAGEZI_DOH_BYPASS"
+    },
+    {
+      "field": "hageziNsfwBlocked",
+      "label": "Bloquear contenido adulto NSFW (HaGeZi DNS)",
+      "group": "Conectividad y Filtros",
+      "on": "BLOCK_HAGEZI_NSFW",
+      "off": "UNBLOCK_HAGEZI_NSFW"
+    },
+    {
+      "field": "hageziGamblingFakeBlocked",
+      "label": "Bloquear apuestas y estafas (HaGeZi DNS)",
+      "group": "Conectividad y Filtros",
+      "on": "BLOCK_HAGEZI_GAMBLING_FAKE",
+      "off": "UNBLOCK_HAGEZI_GAMBLING_FAKE"
+    },
+    {
+      "field": "chromePolicyEnabled",
+      "label": "Políticas seguras en Chrome (DO)",
+      "group": "Conectividad y Filtros",
+      "on": "ENABLE_CHROME_POLICY",
+      "off": "DISABLE_CHROME_POLICY"
+    },
+    {
+      "field": "chromeWhitelistOnly",
+      "label": "Chrome solo Lista Blanca (URLBlocklist *)",
+      "group": "Conectividad y Filtros",
+      "on": "ENABLE_CHROME_WHITELIST_ONLY",
+      "off": "DISABLE_CHROME_WHITELIST_ONLY"
+    },
+    {
       "field": "gifsBlocked",
       "label": "Bloquear GIFs y Stickers (Tenor)",
       "group": "Conectividad y Filtros",
@@ -529,6 +571,34 @@ window.LOCKSUITE_POLICIES = {
       "group": "Filtros de Servicios",
       "on": "BLOCK_WHATSAPP_CHANNELS",
       "off": "UNBLOCK_WHATSAPP_CHANNELS"
+    },
+    {
+      "field": "whatsappMediaStrictBlocked",
+      "label": "WhatsApp Media estricto (DNS: sin media)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_WHATSAPP_MEDIA_STRICT",
+      "off": "UNBLOCK_WHATSAPP_MEDIA_STRICT"
+    },
+    {
+      "field": "whatsappMediaBalancedBlocked",
+      "label": "WhatsApp Media equilibrado (sin videos/GIFs)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_WHATSAPP_MEDIA_BALANCED",
+      "off": "UNBLOCK_WHATSAPP_MEDIA_BALANCED"
+    },
+    {
+      "field": "assistantBlocked",
+      "label": "Bloquear Asistente / Gemini / Circle to Search",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_ASSISTANT",
+      "off": "UNBLOCK_ASSISTANT"
+    },
+    {
+      "field": "mercadoLibreClipsBlocked",
+      "label": "Bloquear Clips y Mercado Play (Mercado Libre)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_MERCADOLIBRE_CLIPS",
+      "off": "UNBLOCK_MERCADOLIBRE_CLIPS"
     },
     {
       "field": "mercadoPagoBlockOffersAccessibility",

@@ -58,6 +58,13 @@ SUITES=(
   "com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicyTest|mdm/PlayStoreSurgicalPolicy.kt|mdm/PlayStoreSurgicalPolicyTest.kt"
   # B.159 — Bloqueo DNS de imágenes y Street View en Google Maps
   "com.ejemplo.locksuite.mdm.MapsNoImagesPolicyTest|mdm/MapsNoImagesPolicy.kt|mdm/MapsNoImagesPolicyTest.kt"
+  # B.160–B.163 — Canal Beta, Chrome DO, HaGeZi, Asistente, WhatsApp Media, ML Clips
+  "com.ejemplo.locksuite.mdm.BetaUpdatePolicyTest|mdm/BetaUpdatePolicy.kt|mdm/BetaUpdatePolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.ChromePolicyTest|mdm/MercadoPagoOffersPolicy.kt mdm/MercadoLibreClipsPolicy.kt mdm/ChromePolicy.kt|mdm/ChromePolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.HageziListsPolicyTest|mdm/BetaUpdatePolicy.kt mdm/OtaUrlResolver.kt mdm/HageziListsPolicy.kt|mdm/HageziListsPolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.AssistantBlockPolicyTest|mdm/AssistantBlockPolicy.kt|mdm/AssistantBlockPolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.WhatsAppMediaPolicyTest|mdm/MercadoPagoOffersPolicy.kt mdm/WhatsAppPolicy.kt mdm/WhatsAppMediaPolicy.kt|mdm/WhatsAppMediaPolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicyTest|mdm/MercadoPagoOffersPolicy.kt mdm/MercadoLibreClipsPolicy.kt|mdm/MercadoLibreClipsPolicyTest.kt"
 )
 
 declare -A SEEN=()

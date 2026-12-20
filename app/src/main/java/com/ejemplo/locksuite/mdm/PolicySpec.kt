@@ -86,6 +86,13 @@ data class ExtraRestriction(
 object PolicySpec {
 
     /**
+     * Constante real de Android 15 (API 35) `UserManager.DISALLOW_ASSIST_CONTENT`.
+     * Como string literal funciona sin fallar en API < 35; Android la ignora en versiones previas
+     * y la interfaz se guía por `minSdk = 35`.
+     */
+    const val RESTRICTION_ASSIST_CONTENT = "no_assist_content"
+
+    /**
      * Restricciones que A Bloq maneja y LockSuite no tenía. A Bloq cubre 39 constantes
      * `DISALLOW_*`; LockSuite cubría 20. Estas son las 20 que faltaban y que tienen
      * sentido en un equipo kosher.
@@ -166,6 +173,16 @@ object PolicySpec {
             blockCommand = "BLOCK_CONTENT_CAPTURE",
             unblockCommand = "UNBLOCK_CONTENT_CAPTURE",
             reportField = "contentCaptureBlocked"
+        ),
+        ExtraRestriction(
+            id = "assistContent",
+            restriction = RESTRICTION_ASSIST_CONTENT,
+            label = "Bloquear contenido al Asistente / Circle to Search",
+            description = "Impide que Android 15+ envíe capturas o contenido de pantalla al Asistente, Gemini o Circle to Search.",
+            minSdk = 35,
+            blockCommand = "BLOCK_ASSIST_CONTENT",
+            unblockCommand = "UNBLOCK_ASSIST_CONTENT",
+            reportField = "assistContentBlocked"
         ),
         ExtraRestriction(
             id = "printing",

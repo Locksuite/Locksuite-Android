@@ -576,7 +576,8 @@
     }
     const defVal = (f === "googleAccountWebBlocked" || f === "contactPhotoPickerBlocked" ||
       f === "geminiMessagesBlocked" || f === "santanderBlocked" || f === "whitelistSharedCdn" ||
-      f === "captivePortalGuard" || f === "captivePortalCoverImages" || f === "mapsImagesBlocked");
+      f === "captivePortalGuard" || f === "captivePortalCoverImages" || f === "mapsImagesBlocked" ||
+      f === "hageziDohBypassBlocked" || f === "assistantBlocked" || f === "mercadoLibreClipsBlocked");
     return campo(f, defVal) === true;
   }
 
@@ -2629,6 +2630,8 @@
     ["SYNC_APP_REQUESTS", "Sincronizar pedidos de apps", false],
     ["SYNC_PLAY_STORE", "Sincronizar la Tienda Play", false],
     ["UPDATE_LOCKSUITE", "Actualizar LockSuite (OTA)", false],
+    ["UPDATE_LOCKSUITE_BETA", "Actualizar a Beta (OTA)", true],
+    ["SYNC_HAGEZI_LISTS", "Actualizar listas HaGeZi", false],
     ["LOCK_DEVICE", "Bloquear la pantalla ahora", false],
     ["UNSUSPEND_ALL_APPS", "Desbloquear todas las apps", true],
     ["CLEAR_WHITELIST_AUDIT", "Borrar el registro de dominios afuera", true]
@@ -2696,7 +2699,7 @@
     if (def && def[2] && !confirm("¿" + def[1] + "?")) return;
     b.disabled = true;
     const r = await LS.sendCommand(deviceId, b.dataset.cmd, null, null,
-      { nombre: nombreDispositivo(), timeoutMs: b.dataset.cmd === "UPDATE_LOCKSUITE" ? 120000 : 15000 });
+      { nombre: nombreDispositivo(), timeoutMs: (b.dataset.cmd === "UPDATE_LOCKSUITE" || b.dataset.cmd === "UPDATE_LOCKSUITE_BETA") ? 120000 : 15000 });
     b.disabled = false;
     LS.toast(...LS.resultado(r, "Listo."));
   });

@@ -413,15 +413,27 @@ test("CHANGE_PIN rechaza PIN trivial o mal formado", async () => {
 });
 
 // ── excepción de PIN (igual que siempre) ───────────────────
-test("UPDATE_LOCKSUITE, CANCEL_UPDATE_APP y COLLECT_DIAGNOSTICS siguen sin pedir PIN; LOCK_DEVICE sí", async () => {
+test("UPDATE_LOCKSUITE, UPDATE_LOCKSUITE_BETA, CANCEL_UPDATE_APP y COLLECT_DIAGNOSTICS siguen sin pedir PIN; LOCK_DEVICE sí", async () => {
   seedWorld();
-  for (const command of ["UPDATE_LOCKSUITE", "CANCEL_UPDATE_APP", "COLLECT_DIAGNOSTICS"]) {
+  for (const command of ["UPDATE_LOCKSUITE", "UPDATE_LOCKSUITE_BETA", "CANCEL_UPDATE_APP", "COLLECT_DIAGNOSTICS"]) {
     const r = await send({ deviceId: DEV, command });
     assert.strictEqual(r.statusCode, 200, command + " " + JSON.stringify(r.body));
   }
   const sinPin = await send({ deviceId: DEV, command: "LOCK_DEVICE" });
   assert.strictEqual(sinPin.statusCode, 412);
   assert.strictEqual(sinPin.body.error, "PIN_REQUIRED");
+
+  // Nuevos comandos B.161-B.163 están permitidos y exigen PIN
+  for (const command of [
+    "ENABLE_CHROME_POLICY", "BLOCK_ASSIST_CONTENT", "BLOCK_ASSISTANT",
+    "BLOCK_WHATSAPP_MEDIA_STRICT", "BLOCK_WHATSAPP_MEDIA_BALANCED",
+    "BLOCK_MERCADOLIBRE_CLIPS", "SYNC_HAGEZI_LISTS"
+  ]) {
+    const noPin = await send({ deviceId: DEV, command });
+    assert.strictEqual(noPin.statusCode, 412, command + " debe exigir PIN");
+    const ok = await send({ deviceId: DEV, command, devicePin: PIN });
+    assert.strictEqual(ok.statusCode, 200, command + " " + JSON.stringify(ok.body));
+  }
 });
 test("los comandos firmados llevan HMAC con el secreto del equipo (incluyendo expiresAt)", async () => {
   seedWorld();

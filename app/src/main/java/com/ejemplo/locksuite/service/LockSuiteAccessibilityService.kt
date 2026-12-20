@@ -353,8 +353,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
         com.ejemplo.locksuite.util.Safe.guard("a11y.whatsappScan") {
             val f = flags()
-            if (f.waStatus || f.waChannels) {
-                scanWhatsAppTree(f.waStatus, f.waChannels, lastWaPkgName, lastWaWindowClassName)
+            if (f.waStatus || f.waChannels || f.waMediaBalanced) {
+                scanWhatsAppTree(f.waStatus, f.waChannels, lastWaPkgName, lastWaWindowClassName, f.waMediaBalanced)
             }
         }
     }
@@ -412,6 +412,9 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val suspended: Boolean,
         val waStatus: Boolean,
         val waChannels: Boolean,
+        val waMediaBalanced: Boolean,
+        val assistantBlocked: Boolean,
+        val mlClipsBlocked: Boolean,
         val mpOffers: Boolean,
         val settingsEvasion: Boolean,
         val playStoreAccessibilityBlocked: Boolean,
@@ -503,6 +506,9 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             suspended = policyManager.isLockSuiteSuspended(),
             waStatus = policyManager.isWhatsAppBlockStatusEnabled(),
             waChannels = policyManager.isWhatsAppBlockChannelsEnabled(),
+            waMediaBalanced = policyManager.isWhatsAppMediaBalancedBlocked(),
+            assistantBlocked = policyManager.isAssistantBlocked(),
+            mlClipsBlocked = policyManager.isMercadoLibreClipsBlocked(),
             mpOffers = policyManager.isMercadoPagoBlockOffersAccessibilityEnabled(),
             settingsEvasion = p.getBoolean("settings_evasion_enabled", false),
             playStoreAccessibilityBlocked = policyManager.isPlayStoreAccessibilityBlocked(),
@@ -1247,10 +1253,28 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             lastLegalEventCls = evCls
         }
 
-        // ── Bloqueo de Estados y Canales en WhatsApp ──
-        if ((f.waStatus || f.waChannels) &&
+        // ── Bloqueo de Estados, Canales y Videos/GIFs en WhatsApp ──
+        if ((f.waStatus || f.waChannels || f.waMediaBalanced) &&
             (packageName == PKG_WHATSAPP || packageName == PKG_WHATSAPP_BUSINESS)) {
-            handleWhatsAppBlocking(eventType, ev, packageName, f.waStatus, f.waChannels)
+            handleWhatsAppBlocking(eventType, ev, packageName, f.waStatus, f.waChannels, f.waMediaBalanced)
+        }
+
+        // ── Bloqueo de Asistente / Gemini / Circle to Search / Lens / Bixby (B.163-A) ──
+        if (f.assistantBlocked &&
+            eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            com.ejemplo.locksuite.mdm.AssistantBlockPolicy.shouldBlock(packageName, ev.className?.toString())
+        ) {
+            if (triggerAssistantBounce(packageName, ev.className?.toString())) return
+        }
+
+        // ── Bloqueo de Clips / Mercado Play en Mercado Libre (B.163-C) ──
+        if (f.mlClipsBlocked && packageName == com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.PKG_MERCADOLIBRE) {
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                ev.className?.toString()?.takeIf { it.isNotBlank() }?.let {
+                    lastMlWindowClass = it
+                }
+            }
+            handleMercadoLibreBlocking(eventType)
         }
 
         // ── Bloqueo de Ofertas en Mercado Pago ──
@@ -4039,7 +4063,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         event: AccessibilityEvent,
         pkg: String,
         blockStatus: Boolean,
-        blockChannels: Boolean
+        blockChannels: Boolean,
+        blockMediaBalanced: Boolean = false
     ) {
         lastWaPkgName = pkg
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -4053,7 +4078,12 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             // Paso 1 (costo cero): decisión rápida por nombre de Activity sin recorrer el árbol.
             val actCat = com.ejemplo.locksuite.mdm.WhatsAppPolicy.classifyActivity(effectiveCls)
             when (actCat) {
-                com.ejemplo.locksuite.mdm.WhatsAppPolicy.ActivityCategory.SAFE -> return
+                com.ejemplo.locksuite.mdm.WhatsAppPolicy.ActivityCategory.SAFE -> {
+                    if (blockMediaBalanced) {
+                        scanWhatsAppTree(blockStatus, blockChannels, pkg, effectiveCls, blockMediaBalanced = true)
+                    }
+                    return
+                }
                 com.ejemplo.locksuite.mdm.WhatsAppPolicy.ActivityCategory.STATUS -> {
                     if (blockStatus) {
                         triggerWhatsAppBlock(
@@ -4098,13 +4128,13 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 else -> Unit
             }
 
-            // Paso 2: evaluación estructural acotada (Novedades, Canales en Conversation, visores embebidos).
-            scanWhatsAppTree(blockStatus, blockChannels, pkg, effectiveCls)
+            // Paso 2: evaluación estructural acotada (Novedades, Canales en Conversation, visores de video/GIF).
+            scanWhatsAppTree(blockStatus, blockChannels, pkg, effectiveCls, blockMediaBalanced)
             return
         }
 
         if (eventType == AccessibilityEvent.TYPE_VIEW_SELECTED) {
-            scanWhatsAppTree(blockStatus, blockChannels, pkg, lastWaWindowClassName)
+            scanWhatsAppTree(blockStatus, blockChannels, pkg, lastWaWindowClassName, blockMediaBalanced)
             return
         }
 
@@ -4118,11 +4148,12 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         blockStatus: Boolean,
         blockChannels: Boolean,
         pkg: String,
-        activityClass: String?
+        activityClass: String?,
+        blockMediaBalanced: Boolean = false
     ) {
-        if (com.ejemplo.locksuite.mdm.WhatsAppPolicy.classifyActivity(activityClass) ==
+        val isSafeForStatusOrChannel = com.ejemplo.locksuite.mdm.WhatsAppPolicy.classifyActivity(activityClass) ==
             com.ejemplo.locksuite.mdm.WhatsAppPolicy.ActivityCategory.SAFE
-        ) {
+        if (isSafeForStatusOrChannel && !blockMediaBalanced) {
             return
         }
 
@@ -4134,6 +4165,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             if (rootPkg != PKG_WHATSAPP && rootPkg != PKG_WHATSAPP_BUSINESS) return
 
             val snapshot = buildWhatsAppSnapshot(root, activityClass)
+            if (blockMediaBalanced &&
+                com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.isBlockedVideoOrGifScreen(activityClass, snapshot.viewIds)
+            ) {
+                triggerWhatsAppMediaBounce(rootPkg, activityClass, isFocused)
+                return
+            }
+            if (isSafeForStatusOrChannel) return
+
             val decision = com.ejemplo.locksuite.mdm.WhatsAppPolicy.evaluate(
                 snapshot, blockStatus, blockChannels
             )
@@ -4430,6 +4469,159 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 waBlockInProgress = false
             }
         }, 500)
+    }
+
+    // ──────────────────────────────────────────────
+    // Bloqueo de Asistente / Gemini / Circle to Search (B.163-A)
+    // ──────────────────────────────────────────────
+    private var lastAssistantBounceAt = 0L
+
+    private fun triggerAssistantBounce(pkg: String, cls: String?): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAssistantBounceAt < 700L) return true
+        lastAssistantBounceAt = now
+        val detail = cls?.substringAfterLast('.')?.takeIf { it.isNotEmpty() } ?: "overlay"
+        Layer3Audit.anotar(
+            applicationContext, "assistant", pkg, detail,
+            "Asistente / Gemini / Circle to Search bloqueado por políticas del MDM", true
+        )
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        mainHandler.post {
+            com.ejemplo.locksuite.util.Safe.guard("a11y.assistantToast") {
+                Toast.makeText(applicationContext, "Asistente bloqueado por políticas del MDM", Toast.LENGTH_SHORT).show()
+            }
+        }
+        return true
+    }
+
+    // ──────────────────────────────────────────────
+    // Bloqueo de video/GIF en WhatsApp Media equilibrado (B.163-B)
+    // ──────────────────────────────────────────────
+    private var lastWaMediaBounceAt = 0L
+
+    private fun triggerWhatsAppMediaBounce(pkg: String, activityClass: String?, isFocused: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastWaMediaBounceAt < 700L) return
+        lastWaMediaBounceAt = now
+        val detail = activityClass?.substringAfterLast('.')?.takeIf { it.isNotEmpty() } ?: "MediaView"
+        Layer3Audit.anotar(
+            applicationContext, "whatsapp_media", pkg, detail,
+            "visor de video/GIF bloqueado (WhatsApp Media equilibrado)", true
+        )
+        performGlobalAction(if (isFocused) GLOBAL_ACTION_BACK else GLOBAL_ACTION_HOME)
+        mainHandler.post {
+            com.ejemplo.locksuite.util.Safe.guard("a11y.waMediaToast") {
+                Toast.makeText(applicationContext, "Video/GIF de WhatsApp bloqueado por políticas del MDM", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // Bloqueo de Clips / Mercado Play en Mercado Libre (B.163-C)
+    // ──────────────────────────────────────────────
+    private var mlClipsBackoffUntil = 0L
+    private var lastMlWindowClass: String? = null
+
+    private val mlClipsScanRunnable = Runnable {
+        com.ejemplo.locksuite.util.Safe.guard("a11y.mlClipsScan") {
+            if (flags().mlClipsBlocked) {
+                scanForMercadoLibreClips()
+            }
+        }
+    }
+
+    private fun handleMercadoLibreBlocking(eventType: Int) {
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_SELECTED
+        ) {
+            mainHandler.removeCallbacks(mlClipsScanRunnable)
+            scanForMercadoLibreClips()
+        }
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            mainHandler.removeCallbacks(mlClipsScanRunnable)
+            mainHandler.postDelayed(mlClipsScanRunnable, 300)
+        }
+    }
+
+    private fun scanForMercadoLibreClips() {
+        val now = SystemClock.elapsedRealtime()
+        if (now < mlClipsBackoffUntil) return
+        val pkg = com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.PKG_MERCADOLIBRE
+        val match = findWindowRootForPackages(setOf(pkg)) ?: return
+        val root = match.first
+        val isFocused = match.second
+        val retrato = try {
+            val rootPkg = root.packageName?.toString() ?: ""
+            if (rootPkg == pkg) buildMercadoLibreRetrato(root) else null
+        } finally {
+            root.recycle()
+        } ?: return
+
+        if (com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.evaluar(retrato) ==
+            com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.Veredicto.CLIPS_O_PLAY
+        ) {
+            mlClipsBackoffUntil = now + 900L
+            val motivo = com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.motivo(retrato)
+            Layer3Audit.anotar(
+                applicationContext, "mercadolibre", pkg,
+                lastMlWindowClass?.substringAfterLast('.') ?: "MercadoLibre",
+                "Clips / Mercado Play bloqueado ($motivo)", true
+            )
+            performGlobalAction(if (isFocused) GLOBAL_ACTION_BACK else GLOBAL_ACTION_HOME)
+            mainHandler.post {
+                com.ejemplo.locksuite.util.Safe.guard("a11y.mlClipsToast") {
+                    Toast.makeText(applicationContext, "Clips / Mercado Play bloqueado por políticas del MDM", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun buildMercadoLibreRetrato(root: AccessibilityNodeInfo): com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.Retrato {
+        val ids = ArrayList<String>(24)
+        val textos = ArrayList<String>(24)
+        val tabs = ArrayList<com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.TabCandidate>(6)
+        var hayEditable = false
+        var budget = 160
+        val rootRect = Rect()
+        root.getBoundsInScreen(rootRect)
+        val rootHeight = if (rootRect.height() > 0) rootRect.height() else resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val tmpRect = Rect()
+
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 14 || budget-- <= 0) return
+            if (depth > 0 && !node.isVisibleToUser) return
+            if (node.isEditable) hayEditable = true
+            node.viewIdResourceName?.takeIf { it.isNotBlank() }?.let { if (ids.size < 48) ids.add(it) }
+            val txt = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val label = txt.ifEmpty { desc }
+            if (label.isNotEmpty() && label.length <= com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.MAX_CARACTERES_TITULO && textos.size < 48) {
+                textos.add(label)
+            }
+            if (node.isSelected && label.isNotEmpty() && tabs.size < 12) {
+                node.getBoundsInScreen(tmpRect)
+                val inBottomNav = !tmpRect.isEmpty && tmpRect.bottom >= (rootHeight * 0.84f).toInt()
+                tabs.add(com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.TabCandidate(label, true, inBottomNav))
+            }
+            val count = node.childCount
+            for (i in 0 until count) {
+                if (budget <= 0) return
+                val child = node.getChild(i) ?: continue
+                try {
+                    walk(child, depth + 1)
+                } finally {
+                    child.recycle()
+                }
+            }
+        }
+        walk(root, 0)
+        return com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.Retrato(
+            activityClass = lastMlWindowClass,
+            idsDeVista = ids,
+            textosCortos = textos,
+            tabs = tabs,
+            hayCampoEditable = hayEditable
+        )
     }
 
     // ──────────────────────────────────────────────
@@ -5115,10 +5307,12 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_VIEW_SELECTED) {
             mainHandler.removeCallbacks(santanderScanRunnable)
+        mainHandler.removeCallbacks(mlClipsScanRunnable)
             scanForSantanderExternal()
         }
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             mainHandler.removeCallbacks(santanderScanRunnable)
+        mainHandler.removeCallbacks(mlClipsScanRunnable)
             mainHandler.postDelayed(santanderScanRunnable, 300)
         }
     }
@@ -6709,6 +6903,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(mercadoPagoScanRunnable)
         mainHandler.removeCallbacks(geminiMessagesScanRunnable)
         mainHandler.removeCallbacks(santanderScanRunnable)
+        mainHandler.removeCallbacks(mlClipsScanRunnable)
         cancelIabRetries()
         clearActiveCustomTabWatch()
         mainHandler.removeCallbacks(playUpdateScanRunnable)

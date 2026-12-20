@@ -207,4 +207,37 @@ class EnrollmentProfilesStoreModeTest {
         assertEquals(true, base.switches["iabFinderSimulation"])
         assertNull(base.iabMode)
     }
+
+    @Test
+    fun perfilesOperativos_activanNuevasPoliticasB161B163() {
+        val operativos = listOf(
+            EnrollmentProfiles.LEVEL_CALLS_ONLY,
+            EnrollmentProfiles.LEVEL_STRICT,
+            EnrollmentProfiles.LEVEL_WORK,
+            EnrollmentProfiles.LEVEL_LITE,
+            EnrollmentProfiles.LEVEL_GRACE
+        ).map { EnrollmentProfiles.byId(it)!! }
+
+        for (p in operativos) {
+            assertEquals(true, p.switches["chromePolicyEnabled"])
+            assertEquals(false, p.switches["chromeWhitelistOnly"])
+            assertEquals(true, p.switches["hageziDohBypassBlocked"])
+            assertEquals(true, p.switches["hageziNsfwBlocked"])
+            assertEquals(true, p.switches["hageziGamblingFakeBlocked"])
+            assertEquals(true, p.switches["assistantBlocked"])
+            assertEquals(false, p.switches["whatsappMediaStrictBlocked"])
+            assertEquals(false, p.switches["whatsappMediaBalancedBlocked"])
+            assertEquals(true, p.switches["mercadoLibreClipsBlocked"])
+            assertEquals(true, p.restrictions[android.os.UserManager.DISALLOW_CONTENT_CAPTURE])
+            assertEquals(true, p.restrictions[PolicySpec.RESTRICTION_ASSIST_CONTENT])
+        }
+
+        val base = EnrollmentProfiles.byId(EnrollmentProfiles.LEVEL_BASE)!!
+        assertEquals(false, base.switches["chromePolicyEnabled"])
+        assertEquals(false, base.switches["hageziDohBypassBlocked"])
+        assertEquals(false, base.switches["hageziNsfwBlocked"])
+        assertEquals(false, base.switches["hageziGamblingFakeBlocked"])
+        assertEquals(false, base.switches["assistantBlocked"])
+        assertEquals(false, base.switches["mercadoLibreClipsBlocked"])
+    }
 }

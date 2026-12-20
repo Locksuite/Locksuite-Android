@@ -124,6 +124,7 @@ class DomainRuleManager(
         editor.apply()
         loadRules() // Recarga atomica del Trie
         refreshVpnState()
+        syncChromePolicy()
     }
 
     fun clearRule(domain: String) {
@@ -137,6 +138,14 @@ class DomainRuleManager(
         editor.apply()
         loadRules()
         refreshVpnState()
+        syncChromePolicy()
+    }
+
+    private fun syncChromePolicy() {
+        try {
+            com.ejemplo.locksuite.mdm.PolicyManager(context).syncChromeManagedRestrictions()
+        } catch (_: Exception) {
+        }
     }
 
     private fun refreshVpnState() {

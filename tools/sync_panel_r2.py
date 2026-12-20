@@ -62,7 +62,7 @@ def content_type_for(path: Path) -> str:
 
 def cache_control_for(rel_posix: str) -> str:
     lower = rel_posix.lower()
-    if lower == "version.json" or lower.endswith(".apk") or lower.endswith(".apks"):
+    if lower == "version.json" or lower == "version-beta.json" or lower.endswith(".apk") or lower.endswith(".apks"):
         return "no-cache, no-store, must-revalidate"
     if (
         lower.endswith(".html")

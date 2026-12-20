@@ -16,6 +16,15 @@ object OtaUrlResolver {
         "https://locksuite-nueva.firebaseapp.com/version.json"
     )
 
+    val SELF_BETA_MANIFEST_URLS: List<String> = listOf(
+        "https://ota.locksuite.download/version-beta.json",
+        "https://locksuite-nueva.web.app/version-beta.json",
+        "https://locksuite-nueva.firebaseapp.com/version-beta.json"
+    )
+
+    fun manifestUrlsForChannel(channel: String): List<String> =
+        if (BetaUpdatePolicy.isBetaChannel(channel)) SELF_BETA_MANIFEST_URLS else SELF_MANIFEST_URLS
+
     private val OTA_HOSTING_PREFIXES: List<String> = listOf(
         "https://ota.locksuite.download/",
         "https://locksuite-nueva.web.app/",
@@ -53,15 +62,19 @@ object OtaUrlResolver {
 
     /**
      * Elige el manifiesto OTA con el `versionCode` más alto entre los servidores accesibles.
-     * Ante empate de versión, prioriza el orden de [SELF_MANIFEST_URLS].
+     * Ante empate de versión, prioriza el orden de [preferredOrder].
      */
-    fun pickHighestManifest(candidates: List<ManifestCandidate>): ManifestCandidate? {
+    @JvmOverloads
+    fun pickHighestManifest(
+        candidates: List<ManifestCandidate>,
+        preferredOrder: List<String> = SELF_MANIFEST_URLS
+    ): ManifestCandidate? {
         val valid = candidates.filter { it.versionCode > 0 && it.rawJson.isNotBlank() }
         if (valid.isEmpty()) return null
         return valid.maxWithOrNull(
             compareBy<ManifestCandidate> { it.versionCode }
                 .thenByDescending { c ->
-                    val idx = SELF_MANIFEST_URLS.indexOf(c.sourceUrl)
+                    val idx = preferredOrder.indexOf(c.sourceUrl)
                     if (idx >= 0) idx else Int.MAX_VALUE
                 }
         )

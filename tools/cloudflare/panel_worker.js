@@ -57,7 +57,7 @@ function guessContentType(key, metaType) {
 
 function defaultCacheControl(key) {
   const lower = key.toLowerCase();
-  if (lower === "version.json" || lower.endsWith(".apk") || lower.endsWith(".apks")) {
+  if (lower === "version.json" || lower === "version-beta.json" || lower.endsWith(".apk") || lower.endsWith(".apks")) {
     return "no-cache, no-store, must-revalidate";
   }
   if (

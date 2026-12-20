@@ -45,6 +45,7 @@ const auth = firebase.auth(),
     sidebarNewPinInput = document.getElementById("sidebar-new-pin-input"),
     sidebarChangePinBtn = document.getElementById("sidebar-change-pin-btn"),
     sidebarUpdateLocksuiteBtn = document.getElementById("sidebar-update-locksuite-btn"),
+    sidebarUpdateLocksuiteBetaBtn = document.getElementById("sidebar-update-locksuite-beta-btn"),
     globalUpdateLocksuiteBtn = document.getElementById("global-update-locksuite-btn");
 let selectedDeviceId = null,
     currentDevicesData = {},
@@ -632,7 +633,8 @@ function updateSidebarUI(e, t) {
         }
         const defVal = (n === "googleAccountWebBlocked" || n === "contactPhotoPickerBlocked" || n === "geminiMessagesBlocked"
                         || n === "santanderBlocked" || n === "whitelistSharedCdn" || n === "nokiaTouchEnabled"
-                        || n === "captivePortalGuard" || n === "captivePortalCoverImages" || n === "mapsImagesBlocked");
+                        || n === "captivePortalGuard" || n === "captivePortalCoverImages" || n === "mapsImagesBlocked"
+                        || n === "hageziDohBypassBlocked" || n === "assistantBlocked" || n === "mercadoLibreClipsBlocked");
         e.checked = field(t, n, defVal) === true;
     });
     const diagUploadToggle = document.getElementById("sidebar-diag-upload-toggle");
@@ -1559,7 +1561,7 @@ async function runCommandOnDevice(e, t, n = null, a = null, i = null, extraParam
             // `failed`/`rejected` real llama a `i` (deshacer).
             // ─────────────────────────────────────────────────────────────────────
             const salioPorFcm = commandWentByFcm(resData);
-            const isSelfUpdateCmd = (t === "UPDATE_LOCKSUITE");
+            const isSelfUpdateCmd = (t === "UPDATE_LOCKSUITE" || t === "UPDATE_LOCKSUITE_BETA");
             // 3/9/2026: UPDATE_APP quedaba fuera de esta bandera, asi que se le
             // aplicaba el timeout corto y el mensaje generico. Ahora tiene su
             // propio camino: sigue en vivo el nodo updateFlow que el celular
@@ -1963,8 +1965,17 @@ saveNameBtn.addEventListener("click", async () => {
             externalMediaBlocked: ["BLOCK_EXTERNAL_MEDIA", "UNBLOCK_EXTERNAL_MEDIA"],
             tetheringBlocked: ["BLOCK_TETHERING", "UNBLOCK_TETHERING"],
             adBlockingEnabled: ["ENABLE_ADBLOCK", "DISABLE_ADBLOCK"],
+            hageziDohBypassBlocked: ["BLOCK_HAGEZI_DOH_BYPASS", "UNBLOCK_HAGEZI_DOH_BYPASS"],
+            hageziNsfwBlocked: ["BLOCK_HAGEZI_NSFW", "UNBLOCK_HAGEZI_NSFW"],
+            hageziGamblingFakeBlocked: ["BLOCK_HAGEZI_GAMBLING_FAKE", "UNBLOCK_HAGEZI_GAMBLING_FAKE"],
+            chromePolicyEnabled: ["ENABLE_CHROME_POLICY", "DISABLE_CHROME_POLICY"],
+            chromeWhitelistOnly: ["ENABLE_CHROME_WHITELIST_ONLY", "DISABLE_CHROME_WHITELIST_ONLY"],
             gifsBlocked: ["BLOCK_GIFS", "UNBLOCK_GIFS"],
             mapsImagesBlocked: ["BLOCK_MAPS_IMAGES", "UNBLOCK_MAPS_IMAGES"],
+            assistantBlocked: ["BLOCK_ASSISTANT", "UNBLOCK_ASSISTANT"],
+            whatsappMediaStrictBlocked: ["BLOCK_WHATSAPP_MEDIA_STRICT", "UNBLOCK_WHATSAPP_MEDIA_STRICT"],
+            whatsappMediaBalancedBlocked: ["BLOCK_WHATSAPP_MEDIA_BALANCED", "UNBLOCK_WHATSAPP_MEDIA_BALANCED"],
+            mercadoLibreClipsBlocked: ["BLOCK_MERCADOLIBRE_CLIPS", "UNBLOCK_MERCADOLIBRE_CLIPS"],
             whatsappBlockStatus: ["BLOCK_WHATSAPP_STATUS", "UNBLOCK_WHATSAPP_STATUS"],
             whatsappBlockChannels: ["BLOCK_WHATSAPP_CHANNELS", "UNBLOCK_WHATSAPP_CHANNELS"],
             mercadoPagoBlockOffers: ["BLOCK_MERCADOPAGO_OFFERS", "UNBLOCK_MERCADOPAGO_OFFERS"],
@@ -2025,6 +2036,7 @@ saveNameBtn.addEventListener("click", async () => {
             shareLocationBlocked: ["BLOCK_SHARE_LOCATION", "UNBLOCK_SHARE_LOCATION"],
             autofillBlocked: ["BLOCK_AUTOFILL", "UNBLOCK_AUTOFILL"],
             contentCaptureBlocked: ["BLOCK_CONTENT_CAPTURE", "UNBLOCK_CONTENT_CAPTURE"],
+            assistContentBlocked: ["BLOCK_ASSIST_CONTENT", "UNBLOCK_ASSIST_CONTENT"],
             printingBlocked: ["BLOCK_PRINTING", "UNBLOCK_PRINTING"],
             usbFileTransferBlocked: ["BLOCK_USB_FILE_TRANSFER", "UNBLOCK_USB_FILE_TRANSFER"],
             dataRoamingBlocked: ["BLOCK_DATA_ROAMING", "UNBLOCK_DATA_ROAMING"],
@@ -2233,6 +2245,11 @@ sidebarLockBtn.addEventListener("click", () => {
 }), sidebarUpdateLocksuiteBtn.addEventListener("click", () => {
     if (selectedDeviceId && currentDevicesData[selectedDeviceId]) {
         openAppsUpdateModal(selectedDeviceId, currentDevicesData[selectedDeviceId]);
+    }
+}), sidebarUpdateLocksuiteBetaBtn && sidebarUpdateLocksuiteBetaBtn.addEventListener("click", () => {
+    if (!selectedDeviceId) return;
+    if (confirm("¿Enviar actualización del canal BETA de LockSuite a este celular?")) {
+        runCommandOnDevice(selectedDeviceId, "UPDATE_LOCKSUITE_BETA", null, sidebarUpdateLocksuiteBetaBtn);
     }
 }), sidebarChangePinBtn.addEventListener("click", () => {
     const pin = sidebarNewPinInput.value.trim();
@@ -2573,6 +2590,7 @@ const groupActionUnsuspendAll = document.getElementById("group-action-unsuspend-
 const groupUpdatePackageInput = document.getElementById("group-update-package-input");
 const groupActionUpdateApp = document.getElementById("group-action-update-app");
 const groupActionUpdateLocksuite = document.getElementById("group-action-update-locksuite");
+const groupActionUpdateLocksuiteBeta = document.getElementById("group-action-update-locksuite-beta");
 const groupDeleteBtn = document.getElementById("group-delete-btn");
 
 let selectedGroupId = null;
@@ -3211,6 +3229,7 @@ if (savePresetBtn) {
                 no_share_location: !!dev.shareLocationBlocked,
                 no_autofill: !!dev.autofillBlocked,
                 no_content_capture: !!dev.contentCaptureBlocked,
+                no_assist_content: !!dev.assistContentBlocked,
                 no_printing: !!dev.printingBlocked,
                 no_usb_file_transfer: !!dev.usbFileTransferBlocked,
                 no_data_roaming: !!dev.dataRoamingBlocked,
@@ -3259,6 +3278,15 @@ if (savePresetBtn) {
             geminiMessagesBlocked: dev.geminiMessagesBlocked !== false,
             santanderBlocked: dev.santanderBlocked !== false,
             mapsImagesBlocked: dev.mapsImagesBlocked !== false,
+            hageziDohBypassBlocked: dev.hageziDohBypassBlocked !== false,
+            hageziNsfwBlocked: !!dev.hageziNsfwBlocked,
+            hageziGamblingFakeBlocked: !!dev.hageziGamblingFakeBlocked,
+            chromePolicyEnabled: !!dev.chromePolicyEnabled,
+            chromeWhitelistOnly: !!dev.chromeWhitelistOnly,
+            assistantBlocked: dev.assistantBlocked !== false,
+            whatsappMediaStrictBlocked: !!dev.whatsappMediaStrictBlocked,
+            whatsappMediaBalancedBlocked: !!dev.whatsappMediaBalancedBlocked,
+            mercadoLibreClipsBlocked: dev.mercadoLibreClipsBlocked !== false,
             playStoreAppBlocked: dev.playStoreAppBlocked !== undefined ? !!dev.playStoreAppBlocked : !!dev.installAppsBlocked,
             playStoreAccessibilityBlocked: dev.playStoreAccessibilityBlocked !== undefined ? !!dev.playStoreAccessibilityBlocked : !!dev.installAppsBlocked,
             playStoreOpenNoImages: !!dev.playStoreOpenNoImages,
@@ -3823,8 +3851,17 @@ async function applyGroupPoliciesToSingleDevice(groupId, deviceId) {
             externalMediaBlocked: ["BLOCK_EXTERNAL_MEDIA", "UNBLOCK_EXTERNAL_MEDIA"],
             tetheringBlocked: ["BLOCK_TETHERING", "UNBLOCK_TETHERING"],
             adBlockingEnabled: ["ENABLE_ADBLOCK", "DISABLE_ADBLOCK"],
+            hageziDohBypassBlocked: ["BLOCK_HAGEZI_DOH_BYPASS", "UNBLOCK_HAGEZI_DOH_BYPASS"],
+            hageziNsfwBlocked: ["BLOCK_HAGEZI_NSFW", "UNBLOCK_HAGEZI_NSFW"],
+            hageziGamblingFakeBlocked: ["BLOCK_HAGEZI_GAMBLING_FAKE", "UNBLOCK_HAGEZI_GAMBLING_FAKE"],
+            chromePolicyEnabled: ["ENABLE_CHROME_POLICY", "DISABLE_CHROME_POLICY"],
+            chromeWhitelistOnly: ["ENABLE_CHROME_WHITELIST_ONLY", "DISABLE_CHROME_WHITELIST_ONLY"],
             gifsBlocked: ["BLOCK_GIFS", "UNBLOCK_GIFS"],
             mapsImagesBlocked: ["BLOCK_MAPS_IMAGES", "UNBLOCK_MAPS_IMAGES"],
+            assistantBlocked: ["BLOCK_ASSISTANT", "UNBLOCK_ASSISTANT"],
+            whatsappMediaStrictBlocked: ["BLOCK_WHATSAPP_MEDIA_STRICT", "UNBLOCK_WHATSAPP_MEDIA_STRICT"],
+            whatsappMediaBalancedBlocked: ["BLOCK_WHATSAPP_MEDIA_BALANCED", "UNBLOCK_WHATSAPP_MEDIA_BALANCED"],
+            mercadoLibreClipsBlocked: ["BLOCK_MERCADOLIBRE_CLIPS", "UNBLOCK_MERCADOLIBRE_CLIPS"],
             whatsappBlockStatus: ["BLOCK_WHATSAPP_STATUS", "UNBLOCK_WHATSAPP_STATUS"],
             whatsappBlockChannels: ["BLOCK_WHATSAPP_CHANNELS", "UNBLOCK_WHATSAPP_CHANNELS"],
             mercadoPagoBlockOffers: ["BLOCK_MERCADOPAGO_OFFERS", "UNBLOCK_MERCADOPAGO_OFFERS"],
@@ -3910,8 +3947,17 @@ if (groupSidebar) {
             externalMediaBlocked: ["BLOCK_EXTERNAL_MEDIA", "UNBLOCK_EXTERNAL_MEDIA"],
             tetheringBlocked: ["BLOCK_TETHERING", "UNBLOCK_TETHERING"],
             adBlockingEnabled: ["ENABLE_ADBLOCK", "DISABLE_ADBLOCK"],
+            hageziDohBypassBlocked: ["BLOCK_HAGEZI_DOH_BYPASS", "UNBLOCK_HAGEZI_DOH_BYPASS"],
+            hageziNsfwBlocked: ["BLOCK_HAGEZI_NSFW", "UNBLOCK_HAGEZI_NSFW"],
+            hageziGamblingFakeBlocked: ["BLOCK_HAGEZI_GAMBLING_FAKE", "UNBLOCK_HAGEZI_GAMBLING_FAKE"],
+            chromePolicyEnabled: ["ENABLE_CHROME_POLICY", "DISABLE_CHROME_POLICY"],
+            chromeWhitelistOnly: ["ENABLE_CHROME_WHITELIST_ONLY", "DISABLE_CHROME_WHITELIST_ONLY"],
             gifsBlocked: ["BLOCK_GIFS", "UNBLOCK_GIFS"],
             mapsImagesBlocked: ["BLOCK_MAPS_IMAGES", "UNBLOCK_MAPS_IMAGES"],
+            assistantBlocked: ["BLOCK_ASSISTANT", "UNBLOCK_ASSISTANT"],
+            whatsappMediaStrictBlocked: ["BLOCK_WHATSAPP_MEDIA_STRICT", "UNBLOCK_WHATSAPP_MEDIA_STRICT"],
+            whatsappMediaBalancedBlocked: ["BLOCK_WHATSAPP_MEDIA_BALANCED", "UNBLOCK_WHATSAPP_MEDIA_BALANCED"],
+            mercadoLibreClipsBlocked: ["BLOCK_MERCADOLIBRE_CLIPS", "UNBLOCK_MERCADOLIBRE_CLIPS"],
             whatsappBlockStatus: ["BLOCK_WHATSAPP_STATUS", "UNBLOCK_WHATSAPP_STATUS"],
             whatsappBlockChannels: ["BLOCK_WHATSAPP_CHANNELS", "UNBLOCK_WHATSAPP_CHANNELS"],
             mercadoPagoBlockOffers: ["BLOCK_MERCADOPAGO_OFFERS", "UNBLOCK_MERCADOPAGO_OFFERS"],
@@ -3997,6 +4043,15 @@ if (groupActionUpdateLocksuite) {
         if (!selectedGroupId) return;
         if (confirm("¿Actualizar la aplicación LockSuite (sistema) en todos los celulares de este grupo?")) {
             runCommandOnGroup(selectedGroupId, "UPDATE_LOCKSUITE", null, groupActionUpdateLocksuite);
+        }
+    });
+}
+
+if (groupActionUpdateLocksuiteBeta) {
+    groupActionUpdateLocksuiteBeta.addEventListener("click", () => {
+        if (!selectedGroupId) return;
+        if (confirm("¿Actualizar al canal BETA de LockSuite a todos los celulares de este grupo?")) {
+            runCommandOnGroup(selectedGroupId, "UPDATE_LOCKSUITE_BETA", null, groupActionUpdateLocksuiteBeta);
         }
     });
 }

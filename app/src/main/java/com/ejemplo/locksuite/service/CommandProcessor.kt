@@ -268,7 +268,7 @@ class CommandProcessor(private val context: Context) {
         // justamente para salir de este estado o para no perder el control
         // remoto del equipo.
         val allowedWhileSuspended = setOf(
-            "RESUME_LOCKSUITE", "SUSPEND_LOCKSUITE", "UPDATE_LOCKSUITE",
+            "RESUME_LOCKSUITE", "SUSPEND_LOCKSUITE", "UPDATE_LOCKSUITE", "UPDATE_LOCKSUITE_BETA",
             "VERIFY_PIN", "CHANGE_PIN", "CANCEL_UPDATE_APP",
             // Borrar LockSuite tiene que poder pedirse esté o no suspendido: un equipo
             // ya suspendido ("sin restricciones") igual hay que poder sacárselo de encima.
@@ -377,6 +377,39 @@ class CommandProcessor(private val context: Context) {
                 "UNSUSPEND_SYSTEM_WEBVIEW" -> policyManager.setSystemWebViewSuspended(false)
                 "ENABLE_ADBLOCK" -> policyManager.setAdBlockingEnabled(true)
                 "DISABLE_ADBLOCK" -> policyManager.setAdBlockingEnabled(false)
+                "BLOCK_HAGEZI_DOH_BYPASS" -> policyManager.setHageziDohBypassBlocked(true)
+                "UNBLOCK_HAGEZI_DOH_BYPASS" -> policyManager.setHageziDohBypassBlocked(false)
+                "BLOCK_HAGEZI_NSFW" -> policyManager.setHageziNsfwBlocked(true)
+                "UNBLOCK_HAGEZI_NSFW" -> policyManager.setHageziNsfwBlocked(false)
+                "BLOCK_HAGEZI_GAMBLING_FAKE" -> policyManager.setHageziGamblingFakeBlocked(true)
+                "UNBLOCK_HAGEZI_GAMBLING_FAKE" -> policyManager.setHageziGamblingFakeBlocked(false)
+                "SYNC_HAGEZI_LISTS" -> {
+                    val idToAck = commandId
+                    commandId = null
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        val res = com.ejemplo.locksuite.util.HageziUpdater.syncIfDue(applicationContext, force = true)
+                        com.ejemplo.locksuite.util.FirebaseDeviceSync.writeCommandAck(
+                            applicationContext,
+                            idToAck,
+                            "SYNC_HAGEZI_LISTS",
+                            if (res.ok) "applied" else "failed",
+                            res.error
+                        )
+                    }
+                    true
+                }
+                "ENABLE_CHROME_POLICY" -> policyManager.setChromePolicyEnabled(true)
+                "DISABLE_CHROME_POLICY" -> policyManager.setChromePolicyEnabled(false)
+                "ENABLE_CHROME_WHITELIST_ONLY" -> policyManager.setChromeWhitelistOnlyEnabled(true)
+                "DISABLE_CHROME_WHITELIST_ONLY" -> policyManager.setChromeWhitelistOnlyEnabled(false)
+                "BLOCK_ASSISTANT" -> policyManager.setAssistantBlocked(true)
+                "UNBLOCK_ASSISTANT" -> policyManager.setAssistantBlocked(false)
+                "BLOCK_WHATSAPP_MEDIA_STRICT" -> policyManager.setWhatsAppMediaStrictBlocked(true)
+                "UNBLOCK_WHATSAPP_MEDIA_STRICT" -> policyManager.setWhatsAppMediaStrictBlocked(false)
+                "BLOCK_WHATSAPP_MEDIA_BALANCED" -> policyManager.setWhatsAppMediaBalancedBlocked(true)
+                "UNBLOCK_WHATSAPP_MEDIA_BALANCED" -> policyManager.setWhatsAppMediaBalancedBlocked(false)
+                "BLOCK_MERCADOLIBRE_CLIPS" -> policyManager.setMercadoLibreClipsBlocked(true)
+                "UNBLOCK_MERCADOLIBRE_CLIPS" -> policyManager.setMercadoLibreClipsBlocked(false)
                 "BLOCK_GIFS" -> policyManager.setGifsBlocked(true)
                 "UNBLOCK_GIFS" -> policyManager.setGifsBlocked(false)
                 "BLOCK_MAPS_IMAGES" -> policyManager.setMapsImagesBlocked(true)
@@ -1014,7 +1047,14 @@ class CommandProcessor(private val context: Context) {
                 "ENABLE_BOOT_GATE" -> policyManager.setBootGateEnabled(true)
                 "DISABLE_BOOT_GATE" -> policyManager.setBootGateEnabled(false)
 
-                "UPDATE_LOCKSUITE" -> {
+                "UPDATE_LOCKSUITE", "UPDATE_LOCKSUITE_BETA" -> {
+                    val isBeta = command == "UPDATE_LOCKSUITE_BETA"
+                    val channel = if (isBeta) {
+                        com.ejemplo.locksuite.mdm.BetaUpdatePolicy.CHANNEL_BETA
+                    } else {
+                        com.ejemplo.locksuite.mdm.BetaUpdatePolicy.CHANNEL_STABLE
+                    }
+                    val ackCmd = command
                     val idToAck = commandId
                     commandId = null
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
@@ -1022,7 +1062,11 @@ class CommandProcessor(private val context: Context) {
                         val baseRef = FirebaseDatabase.getInstance().reference
                         val progressRef = baseRef.child("devices/$deviceId/updateProgress")
                         
-                        val error = com.ejemplo.locksuite.util.SelfUpdater.checkAndPerformUpdate(applicationContext, false) { progress ->
+                        val error = com.ejemplo.locksuite.util.SelfUpdater.checkAndPerformUpdate(
+                            applicationContext,
+                            false,
+                            channel
+                        ) { progress ->
                             com.ejemplo.locksuite.util.FirebaseDeviceSync.runAuthenticated {
                                 progressRef.setValue(progress)
                             }
@@ -1036,7 +1080,7 @@ class CommandProcessor(private val context: Context) {
                         // corre en un hilo de IO y puede llegar con la sesión
                         // anónima todavía sin abrir. Ver FirebaseDeviceSync.writeCommandAck.
                         com.ejemplo.locksuite.util.FirebaseDeviceSync.writeCommandAck(
-                            applicationContext, idToAck, "UPDATE_LOCKSUITE",
+                            applicationContext, idToAck, ackCmd,
                             if (error == null) "applied" else "failed",
                             error
                         )

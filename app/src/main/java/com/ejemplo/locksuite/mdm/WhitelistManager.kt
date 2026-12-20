@@ -1085,6 +1085,20 @@ class WhitelistManager(private val context: Context) {
     }
 
     /**
+     * Dominios permitidos (`ALLOW` / `FORCE_ALLOW`) activos según la lista blanca,
+     * para alimentar `URLAllowlist` de Chrome DO cuando `chromeWhitelistOnly` está activo.
+     */
+    fun allowedDomainsForChrome(): Set<String> {
+        val out = LinkedHashSet<String>()
+        for ((domain, type) in currentRules()) {
+            if (type == RuleType.ALLOW || type == RuleType.FORCE_ALLOW) {
+                out.add(domain)
+            }
+        }
+        return out
+    }
+
+    /**
      * Las reglas que rigen AHORA:
      * - Si el modo lista blanca está ENCENDIDO: usa el catálogo propio de ESTE dispositivo
      *   (precargado con `default_whitelist_catalog.txt` si aún no se editó) + aportes de Tienda Play.

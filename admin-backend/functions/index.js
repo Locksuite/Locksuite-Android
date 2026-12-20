@@ -106,7 +106,14 @@ const ALLOWED_COMMANDS = new Set([
   "UPDATE_ALLOWLIST",
   "BLOCK_WHATSAPP_STATUS", "UNBLOCK_WHATSAPP_STATUS", "BLOCK_WHATSAPP_CHANNELS",
   "UNBLOCK_WHATSAPP_CHANNELS", "CHANGE_PIN", "ENABLE_STEALTH", "DISABLE_STEALTH",
-  "BLOCK_GIFS", "UNBLOCK_GIFS", "BLOCK_MAPS_IMAGES", "UNBLOCK_MAPS_IMAGES", "INSTALL_APP", "UPDATE_APP", "UPDATE_LOCKSUITE", "VERIFY_PIN",
+  "BLOCK_GIFS", "UNBLOCK_GIFS", "BLOCK_MAPS_IMAGES", "UNBLOCK_MAPS_IMAGES", "INSTALL_APP", "UPDATE_APP", "UPDATE_LOCKSUITE", "UPDATE_LOCKSUITE_BETA", "VERIFY_PIN",
+  "ENABLE_CHROME_POLICY", "DISABLE_CHROME_POLICY", "ENABLE_CHROME_WHITELIST_ONLY", "DISABLE_CHROME_WHITELIST_ONLY",
+  "BLOCK_HAGEZI_DOH_BYPASS", "UNBLOCK_HAGEZI_DOH_BYPASS", "BLOCK_HAGEZI_NSFW", "UNBLOCK_HAGEZI_NSFW",
+  "BLOCK_HAGEZI_GAMBLING_FAKE", "UNBLOCK_HAGEZI_GAMBLING_FAKE", "SYNC_HAGEZI_LISTS",
+  "BLOCK_ASSIST_CONTENT", "UNBLOCK_ASSIST_CONTENT", "BLOCK_ASSISTANT", "UNBLOCK_ASSISTANT",
+  "BLOCK_WHATSAPP_MEDIA_STRICT", "UNBLOCK_WHATSAPP_MEDIA_STRICT",
+  "BLOCK_WHATSAPP_MEDIA_BALANCED", "UNBLOCK_WHATSAPP_MEDIA_BALANCED",
+  "BLOCK_MERCADOLIBRE_CLIPS", "UNBLOCK_MERCADOLIBRE_CLIPS",
   "BLOCK_APP_INTERNET", "UNBLOCK_APP_INTERNET", "UNSUSPEND_ALL_APPS",
   "SET_HIDE_SUSPENDED_APPS", "APPLY_PRESET_PROFILE",
   // ── PERFILES MAESTROS DE ALTA (9/9/2026) — ver app/mdm/EnrollmentProfiles.kt ──
@@ -336,7 +343,7 @@ function commandFamily(command, packages) {
 // Comandos de ACCIÓN (no de estado): tarde no sirven, vencen en un día. El resto son
 // estado deseado y se aplican aunque el equipo vuelva a las semanas.
 const ACTION_COMMANDS = new Set([
-  "LOCK_DEVICE", "INSTALL_APP", "UPDATE_APP", "CANCEL_UPDATE_APP", "UPDATE_LOCKSUITE",
+  "LOCK_DEVICE", "INSTALL_APP", "UPDATE_APP", "CANCEL_UPDATE_APP", "UPDATE_LOCKSUITE", "UPDATE_LOCKSUITE_BETA", "SYNC_HAGEZI_LISTS",
   // Liberar/desinstalar es una ACCIÓN puntual: si llega tarde (equipo que estuvo una
   // semana apagado) ya no tiene sentido ejecutarla sola. Vence en un día como el resto.
   "UNINSTALL_LOCKSUITE",
@@ -536,7 +543,7 @@ exports.sendCommandV8 = onRequest(FUNCTION_OPTIONS, async (req, res) => {
     // (el celular sube su registro y su estado; no cambia ninguna política) y se pide justo
     // cuando un usuario tiene un problema —a veces con el PIN todavía sin publicar (B.104)—.
     // SET_DIAGNOSTICS_UPLOAD (el interruptor) NO está acá: sí exige PIN.
-    if (command !== "UPDATE_LOCKSUITE" && command !== "UPDATE_APP" &&
+    if (command !== "UPDATE_LOCKSUITE" && command !== "UPDATE_LOCKSUITE_BETA" && command !== "UPDATE_APP" &&
         command !== "CANCEL_UPDATE_APP" && command !== "COLLECT_DIAGNOSTICS") {
       await verifyDevicePin(deviceId, deviceRef, deviceData, adminUid, devicePin, rememberDevice);
     }
@@ -557,7 +564,7 @@ exports.sendCommandV8 = onRequest(FUNCTION_OPTIONS, async (req, res) => {
     // Migración controlada: un cliente anterior a 0.5.0 no puede verificar la
     // firma por dispositivo. Solo se le permite recibir la actualización; no
     // puede ejecutar ninguna política hasta volver a sincronizar ya actualizado.
-    if (!hasCommandSecret && command !== "UPDATE_LOCKSUITE") {
+    if (!hasCommandSecret && command !== "UPDATE_LOCKSUITE" && command !== "UPDATE_LOCKSUITE_BETA") {
       res.status(412).json({ error: "El dispositivo no tiene credencial de comandos. Actualiza y sincroniza LockSuite antes de administrarlo." });
       return;
     }
