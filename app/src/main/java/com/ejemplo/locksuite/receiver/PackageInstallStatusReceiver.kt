@@ -37,6 +37,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
             // Restaurar restricciones de instalación del MDM tras completar o fallar el proceso
             // (solo si no hay un flujo de Play Store en curso, para no cortarle permisos a mitad)
             try {
+                com.ejemplo.locksuite.util.SelfUpdater.onSystemInstallCommitFinished()
                 if (!com.ejemplo.locksuite.util.UpdateFlowManager.isRunning(context)) {
                     val policyManager = com.ejemplo.locksuite.mdm.PolicyManager(context)
                     policyManager.restoreInstallRestrictions()

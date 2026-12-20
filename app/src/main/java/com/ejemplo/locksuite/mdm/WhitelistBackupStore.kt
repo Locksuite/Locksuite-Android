@@ -17,6 +17,8 @@ class WhitelistBackupStore(context: Context) {
         const val BACKUP_TTL_MS = 30L * 24 * 60 * 60 * 1000L
         private const val DIR_NAME = "whitelist_backups"
         private const val INDEX_FILE = "index.json"
+        private val storeLock = Any()
+        private val SAFE_ID_RE = Regex("^[A-Za-z0-9_-]{1,80}$")
     }
 
     data class BackupMeta(
@@ -35,24 +37,42 @@ class WhitelistBackupStore(context: Context) {
     private val dir = File(context.applicationContext.filesDir, DIR_NAME).apply { mkdirs() }
     private val indexFile = File(dir, INDEX_FILE)
 
-    @Synchronized
-    fun pruneExpired(nowMs: Long = System.currentTimeMillis()): Int {
+    private fun safeBackupFile(id: String): File? {
+        if (!SAFE_ID_RE.matches(id)) return null
+        return try {
+            val dirCanon = dir.canonicalPath + File.separator
+            val f = File(dir, "$id.txt")
+            if (f.canonicalPath.startsWith(dirCanon)) f else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeFileAtomic(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(content, Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    fun pruneExpired(nowMs: Long = System.currentTimeMillis()): Int = synchronized(storeLock) {
         val all = readIndex()
         val kept = mutableListOf<BackupMeta>()
         var removed = 0
         for (m in all) {
             if (!m.favorite && m.createdAt > 0L && (nowMs - m.createdAt) >= BACKUP_TTL_MS) {
-                File(dir, "${m.id}.txt").delete()
+                safeBackupFile(m.id)?.delete()
                 removed++
             } else {
                 kept.add(m)
             }
         }
         if (removed > 0) writeIndex(kept)
-        return removed
+        removed
     }
 
-    @Synchronized
     fun saveSnapshot(
         catalog: WhitelistCatalogIo.DeviceWhitelistCatalog,
         reason: String,
@@ -60,7 +80,7 @@ class WhitelistBackupStore(context: Context) {
         favorite: Boolean = false,
         deviceLabel: String = "",
         nowMs: Long = System.currentTimeMillis()
-    ): BackupMeta {
+    ): BackupMeta = synchronized(storeLock) {
         pruneExpired(nowMs)
         val id = "${nowMs}_${UUID.randomUUID().toString().take(8)}"
         val st = WhitelistCatalogIo.stats(catalog)
@@ -71,7 +91,8 @@ class WhitelistBackupStore(context: Context) {
             note = note,
             nowMs = nowMs
         )
-        File(dir, "$id.txt").writeText(text, Charsets.UTF_8)
+        val target = safeBackupFile(id) ?: throw IllegalArgumentException("Invalid backup id")
+        writeFileAtomic(target, text)
         val meta = BackupMeta(
             id = id,
             createdAt = nowMs,
@@ -87,48 +108,46 @@ class WhitelistBackupStore(context: Context) {
         val list = readIndex().toMutableList()
         list.add(0, meta)
         writeIndex(list)
-        return meta
+        meta
     }
 
-    @Synchronized
-    fun list(nowMs: Long = System.currentTimeMillis()): List<BackupMeta> {
+    fun list(nowMs: Long = System.currentTimeMillis()): List<BackupMeta> = synchronized(storeLock) {
         pruneExpired(nowMs)
-        return readIndex().sortedByDescending { it.createdAt }
+        readIndex().sortedByDescending { it.createdAt }
     }
 
-    @Synchronized
-    fun readText(id: String): String? {
-        val f = File(dir, "$id.txt")
-        return if (f.exists()) f.readText(Charsets.UTF_8) else null
+    fun readText(id: String): String? = synchronized(storeLock) {
+        val f = safeBackupFile(id) ?: return@synchronized null
+        if (f.exists()) f.readText(Charsets.UTF_8) else null
     }
 
-    @Synchronized
-    fun setFavorite(id: String, favorite: Boolean): Boolean {
+    fun setFavorite(id: String, favorite: Boolean): Boolean = synchronized(storeLock) {
+        if (safeBackupFile(id) == null) return@synchronized false
         val list = readIndex().toMutableList()
         val idx = list.indexOfFirst { it.id == id }
-        if (idx < 0) return false
+        if (idx < 0) return@synchronized false
         list[idx] = list[idx].copy(favorite = favorite)
         writeIndex(list)
-        return true
+        true
     }
 
-    @Synchronized
-    fun setNote(id: String, note: String): Boolean {
+    fun setNote(id: String, note: String): Boolean = synchronized(storeLock) {
+        if (safeBackupFile(id) == null) return@synchronized false
         val list = readIndex().toMutableList()
         val idx = list.indexOfFirst { it.id == id }
-        if (idx < 0) return false
+        if (idx < 0) return@synchronized false
         list[idx] = list[idx].copy(note = note.trim())
         writeIndex(list)
-        return true
+        true
     }
 
-    @Synchronized
-    fun delete(id: String): Boolean {
+    fun delete(id: String): Boolean = synchronized(storeLock) {
+        val f = safeBackupFile(id) ?: return@synchronized false
         val list = readIndex().toMutableList()
         val removed = list.removeAll { it.id == id }
-        File(dir, "$id.txt").delete()
+        f.delete()
         if (removed) writeIndex(list)
-        return removed
+        removed
     }
 
     private fun readIndex(): List<BackupMeta> {
@@ -177,6 +196,6 @@ class WhitelistBackupStore(context: Context) {
             o.put("globalBlock", m.globalBlock)
             arr.put(o)
         }
-        indexFile.writeText(arr.toString(), Charsets.UTF_8)
+        writeFileAtomic(indexFile, arr.toString())
     }
 }

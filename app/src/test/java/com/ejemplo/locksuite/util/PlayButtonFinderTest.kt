@@ -127,4 +127,20 @@ class PlayButtonFinderTest {
         assertFalse(ApkSignatureVerifier.signersCompatible(setOf(keyB, keyA), setOf(keyC)))
         assertFalse(ApkSignatureVerifier.signersCompatible(emptySet(), setOf(keyA)))
     }
+
+    @Test
+    fun candidateComparator_prefersRightInLtrAndLeftInRtl() {
+        // LTR: right button (left=240) sorts BEFORE left button (left=20)
+        assertTrue(PlayButtonFinder.compareCandidateFields(80, 300, 240, 80, 300, 20, isRtl = false) < 0)
+        assertTrue(PlayButtonFinder.compareCandidateFields(80, 300, 20, 80, 300, 240, isRtl = false) > 0)
+        // RTL: left button (left=20) sorts BEFORE right button (left=240)
+        assertTrue(PlayButtonFinder.compareCandidateFields(80, 300, 20, 80, 300, 240, isRtl = true) < 0)
+        assertTrue(PlayButtonFinder.compareCandidateFields(80, 300, 240, 80, 300, 20, isRtl = true) > 0)
+        // Score and top still take priority
+        assertTrue(PlayButtonFinder.compareCandidateFields(100, 400, 20, 80, 300, 240, isRtl = false) < 0)
+        assertTrue(PlayButtonFinder.compareCandidateFields(80, 250, 20, 80, 300, 240, isRtl = false) < 0)
+        assertTrue(PlayButtonFinder.isLocaleRtl(java.util.Locale("he")))
+        assertTrue(PlayButtonFinder.isLocaleRtl(java.util.Locale("iw")))
+        assertFalse(PlayButtonFinder.isLocaleRtl(java.util.Locale("es")))
+    }
 }

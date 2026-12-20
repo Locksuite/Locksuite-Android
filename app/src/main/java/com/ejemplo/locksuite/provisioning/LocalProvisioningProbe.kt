@@ -61,19 +61,51 @@ object LocalProvisioningProbe {
         )
     }
 
+    internal fun readProcessOutputBounded(
+        proc: Process,
+        timeoutMs: Long,
+        maxBytes: Int = 262_144
+    ): String? {
+        val output = java.io.ByteArrayOutputStream()
+        val reader = Thread({
+            try {
+                val buf = ByteArray(4096)
+                var total = 0
+                proc.inputStream.use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        val remaining = maxBytes - total
+                        if (remaining > 0) {
+                            val toWrite = minOf(n, remaining)
+                            output.write(buf, 0, toWrite)
+                            total += toWrite
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }, "LockSuite-ProcDrain").apply {
+            isDaemon = true
+            start()
+        }
+        val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            reader.join(2_000L)
+            return null
+        }
+        reader.join(2_000L)
+        return output.toString(Charsets.UTF_8.name())
+    }
+
     private fun testRootId(): Boolean {
         return try {
             val proc = ProcessBuilder("su", "-c", "id")
                 .redirectErrorStream(true)
                 .start()
-            val finished = proc.waitFor(3_000L, TimeUnit.MILLISECONDS)
-            if (!finished) {
-                proc.destroyForcibly()
-                false
-            } else {
-                val out = proc.inputStream.bufferedReader().readText()
-                out.contains("uid=0")
-            }
+            val out = readProcessOutputBounded(proc, 3_000L) ?: return false
+            out.contains("uid=0")
         } catch (_: Exception) {
             false
         }

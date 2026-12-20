@@ -50,7 +50,7 @@ object DomainSafety {
     )
 
     private fun cleanInput(raw: String?): String {
-        var d = (raw ?: "").trim().lowercase()
+        var d = (raw ?: "").trim().lowercase(java.util.Locale.ROOT)
         val schemeIdx = d.indexOf("://")
         if (schemeIdx >= 0) d = d.substring(schemeIdx + 3)
         d = d.substringBefore('/').substringBefore('?').substringBefore('#')
@@ -64,7 +64,7 @@ object DomainSafety {
 
     /** Motivo del rechazo, o `null` si el dominio se puede permitir. */
     fun rejectReason(raw: String?): String? {
-        val input = (raw ?: "").trim().lowercase()
+        val input = (raw ?: "").trim().lowercase(java.util.Locale.ROOT)
         if (input.isEmpty()) return "vacío"
         if (input.contains("*")) return "no se admiten wildcards (*)"
         val d = normalizeDomain(input).trimEnd('.')

@@ -147,14 +147,21 @@ fun WhitelistTabContent(
         audit = WhitelistManager.auditSnapshot()
     }
 
+    val persistMutex = remember { kotlinx.coroutines.sync.Mutex() }
+
     fun persistCatalog(next: DeviceWhitelistCatalog, reason: String, toastMsg: String) {
         scope.launch {
-            withContext(Dispatchers.IO) {
-                wl.saveDeviceCatalog(next, reason = reason, createBackup = true, pushToCloud = true)
-                FirebaseDeviceSync.syncWhitelistState(context, force = true)
+            persistMutex.lock()
+            try {
+                withContext(Dispatchers.IO) {
+                    wl.saveDeviceCatalog(next, reason = reason, createBackup = true, pushToCloud = true)
+                    FirebaseDeviceSync.syncWhitelistState(context, force = true)
+                }
+                refreshLocalState()
+                Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+            } finally {
+                persistMutex.unlock()
             }
-            refreshLocalState()
-            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -169,12 +176,37 @@ fun WhitelistTabContent(
     }
 
     fun readUriText(uri: Uri): String {
+        val maxBytes = 5 * 1024 * 1024
         val name = uri.toString().lowercase(Locale.ROOT)
         val mime = context.contentResolver.getType(uri)?.lowercase(Locale.ROOT) ?: ""
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val baos = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("El archivo supera el máximo permitido de 5 MB.")
+                }
+                baos.write(buf, 0, n)
+            }
+            baos.toByteArray()
+        } ?: ByteArray(0)
         val isDocx = name.endsWith(".docx") || mime.contains("wordprocessingml") ||
             (bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte())
         return if (isDocx) WhitelistCatalogIo.extractTextFromDocx(bytes) else bytes.toString(Charsets.UTF_8)
+    }
+
+    fun launchSafSafely(block: () -> Unit) {
+        DashboardActivity.isLaunchingInternalFlow = true
+        try {
+            block()
+        } catch (e: Exception) {
+            DashboardActivity.isLaunchingInternalFlow = false
+            Toast.makeText(context, "No se pudo abrir el selector de archivos: ${e.message ?: "error"}", Toast.LENGTH_LONG).show()
+        }
     }
 
     // SAF launchers (marcar isLaunchingInternalFlow = true antes de abrir para no cerrar sesión)
@@ -256,11 +288,16 @@ fun WhitelistTabContent(
         DashboardActivity.isLaunchingInternalFlow = false
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            withContext(Dispatchers.IO) {
-                val txt = WhitelistCatalogIo.formatDomainListText(catalog.globalAllow, "Permitidos para todo el celular")
-                context.contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) }
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val txt = WhitelistCatalogIo.formatDomainListText(catalog.globalAllow, "Permitidos para todo el celular")
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
             }
-            Toast.makeText(context, "Lista exportada.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (ok) "Lista exportada." else "Error al guardar el archivo.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -268,11 +305,16 @@ fun WhitelistTabContent(
         DashboardActivity.isLaunchingInternalFlow = false
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            withContext(Dispatchers.IO) {
-                val txt = WhitelistCatalogIo.formatDomainListText(catalog.globalBlock, "Prohibidos para todo el celular")
-                context.contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) }
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val txt = WhitelistCatalogIo.formatDomainListText(catalog.globalBlock, "Prohibidos para todo el celular")
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
             }
-            Toast.makeText(context, "Lista exportada.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (ok) "Lista exportada." else "Error al guardar el archivo.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -629,14 +671,16 @@ fun WhitelistTabContent(
                             Text("🗂️ Respaldos", color = Color.White, fontSize = 12.sp)
                         }
                         OutlinedButton(onClick = {
-                            DashboardActivity.isLaunchingInternalFlow = true
-                            importCatalogLauncher.launch(arrayOf("text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "*/*"))
+                            launchSafSafely {
+                                importCatalogLauncher.launch(arrayOf("text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "*/*"))
+                            }
                         }) { Text("📤 Subir .txt/.docx", color = Color.White, fontSize = 12.sp) }
 
                         OutlinedButton(onClick = {
-                            DashboardActivity.isLaunchingInternalFlow = true
-                            val ts = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
-                            exportCatalogLauncher.launch("locksuite-dominios-$ts.txt")
+                            launchSafSafely {
+                                val ts = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
+                                exportCatalogLauncher.launch("locksuite-dominios-$ts.txt")
+                            }
                         }) { Text("⬇️ Descargar .txt", color = Color.White, fontSize = 12.sp) }
 
                         OutlinedButton(onClick = { confirmResetDialog = true }) {
@@ -879,12 +923,14 @@ fun WhitelistTabContent(
                         persistCatalog(next, "remove_global_allow", "Quitado: $dom")
                     },
                     onImportFile = {
-                        DashboardActivity.isLaunchingInternalFlow = true
-                        importGlobalAllowLauncher.launch(arrayOf("text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "*/*"))
+                        launchSafSafely {
+                            importGlobalAllowLauncher.launch(arrayOf("text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "*/*"))
+                        }
                     },
                     onExportFile = {
-                        DashboardActivity.isLaunchingInternalFlow = true
-                        exportGlobalAllowLauncher.launch("locksuite-permitidos-celular.txt")
+                        launchSafSafely {
+                            exportGlobalAllowLauncher.launch("locksuite-permitidos-celular.txt")
+                        }
                     }
                 )
             }
@@ -917,12 +963,14 @@ fun WhitelistTabContent(
                         persistCatalog(next, "remove_global_block", "Quitado: $dom")
                     },
                     onImportFile = {
-                        DashboardActivity.isLaunchingInternalFlow = true
-                        importGlobalBlockLauncher.launch(arrayOf("text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "*/*"))
+                        launchSafSafely {
+                            importGlobalBlockLauncher.launch(arrayOf("text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "*/*"))
+                        }
                     },
                     onExportFile = {
-                        DashboardActivity.isLaunchingInternalFlow = true
-                        exportGlobalBlockLauncher.launch("locksuite-prohibidos-celular.txt")
+                        launchSafSafely {
+                            exportGlobalBlockLauncher.launch("locksuite-prohibidos-celular.txt")
+                        }
                     }
                 )
             }

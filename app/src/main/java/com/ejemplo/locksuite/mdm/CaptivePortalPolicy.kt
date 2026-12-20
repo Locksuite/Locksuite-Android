@@ -168,9 +168,9 @@ object CaptivePortalPolicy {
     private const val CLASS_MARKER = "captiveportallogin"
 
     fun isCaptivePortalWindow(packageName: String?, className: String?): Boolean {
-        val pkg = packageName?.lowercase() ?: ""
+        val pkg = packageName?.lowercase(java.util.Locale.ROOT) ?: ""
         if (pkg == PKG_AOSP || pkg == PKG_GOOGLE || pkg.contains("captiveportal")) return true
-        val cls = className?.lowercase() ?: return false
+        val cls = className?.lowercase(java.util.Locale.ROOT) ?: return false
         return cls.contains(CLASS_MARKER)
     }
 

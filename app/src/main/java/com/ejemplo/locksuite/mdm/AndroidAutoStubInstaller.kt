@@ -50,7 +50,36 @@ object AndroidAutoStubInstaller {
     private val blockedRealMsgs = ArrayList<String>()
     private val installedStubs = ArrayList<String>()
     private val failedStubs = ArrayList<String>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stubWatchdogRunnables = HashMap<String, Runnable>()
     private var noticeSeq = 0L
+
+    fun isBusy(): Boolean = inFlight.get()
+
+    private fun cancelStubWatchdog(pkg: String?) {
+        if (pkg == null) return
+        val r = synchronized(lock) { stubWatchdogRunnables.remove(pkg) }
+        if (r != null) mainHandler.removeCallbacks(r)
+    }
+
+    private fun scheduleStubWatchdog(ctx: Context, pkg: String) {
+        cancelStubWatchdog(pkg)
+        val r = Runnable {
+            val removed = synchronized(lock) { stubWatchdogRunnables.remove(pkg) != null }
+            if (!removed) return@Runnable
+            Log.w(TAG, "Watchdog de 60 s disparado para stub $pkg")
+            synchronized(lock) { failedStubs.add("$pkg (tiempo agotado)") }
+            com.ejemplo.locksuite.util.SelfUpdater.onSystemInstallCommitFinished()
+            val hasMore = synchronized(lock) { pendingQueue.isNotEmpty() }
+            if (hasMore) {
+                Thread({ installNextInQueue(ctx) }, "LockSuiteAAStubNext").start()
+            } else {
+                finishSequence(ctx, restoreRestrictions = true)
+            }
+        }
+        synchronized(lock) { stubWatchdogRunnables[pkg] = r }
+        mainHandler.postDelayed(r, 60_000L)
+    }
 
     fun clearNotice(id: Long) {
         if (_lastNotice.value?.id == id) {
@@ -102,14 +131,18 @@ object AndroidAutoStubInstaller {
                     toInstall.add(pkg)
                 }
                 StubPlanAction.BLOCKED_BY_REAL_USER_APP -> {
-                    blockedRealMsgs.add(
-                        "• $displayName real está instalada en el equipo (no se desinstaló automáticamente; si Android Auto falla, desinstalala manualmente desde el panel)."
-                    )
+                    synchronized(lock) {
+                        blockedRealMsgs.add(
+                            "• $displayName real está instalada en el equipo (no se desinstaló automáticamente; si Android Auto falla, desinstalala manualmente desde el panel)."
+                        )
+                    }
                 }
                 StubPlanAction.BLOCKED_BY_REAL_SYSTEM_APP -> {
-                    blockedRealMsgs.add(
-                        "• $displayName viene preinstalada de fábrica en este celular, por lo que no se puede reemplazar con el stub."
-                    )
+                    synchronized(lock) {
+                        blockedRealMsgs.add(
+                            "• $displayName viene preinstalada de fábrica en este celular, por lo que no se puede reemplazar con el stub."
+                        )
+                    }
                 }
             }
         }
@@ -135,7 +168,7 @@ object AndroidAutoStubInstaller {
         val assetPath = AndroidAutoStubs.ASSET_PATHS[nextPkg]
         val expectedSha = AndroidAutoStubs.APK_SHA256[nextPkg]
         if (assetPath == null || expectedSha == null) {
-            failedStubs.add(nextPkg)
+            synchronized(lock) { failedStubs.add(nextPkg) }
             installNextInQueue(ctx)
             return
         }
@@ -157,13 +190,13 @@ object AndroidAutoStubInstaller {
             val actualSha = fileSha256(tmpFile)
             if (!actualSha.equals(expectedSha, ignoreCase = true)) {
                 Log.e(TAG, "SHA-256 inválido para stub $nextPkg: $actualSha != $expectedSha")
-                failedStubs.add(nextPkg)
+                synchronized(lock) { failedStubs.add(nextPkg) }
                 installNextInQueue(ctx)
                 return
             }
 
-            if (!prepareTemporaryInstallAccess(ctx)) {
-                failedStubs.add(nextPkg)
+            if (!com.ejemplo.locksuite.util.SelfUpdater.prepareTemporaryInstallAccess(ctx)) {
+                synchronized(lock) { failedStubs.add(nextPkg) }
                 installNextInQueue(ctx)
                 return
             }
@@ -204,8 +237,15 @@ object AndroidAutoStubInstaller {
                     PendingIntent.FLAG_UPDATE_CURRENT
                 }
                 val pi = PendingIntent.getBroadcast(ctx, 8800 + (sessionId and 0x0FFF), intent, flags)
-                session.commit(pi.intentSender)
-                committed = true
+                com.ejemplo.locksuite.util.SelfUpdater.markSystemInstallCommitStarted()
+                try {
+                    session.commit(pi.intentSender)
+                    committed = true
+                    scheduleStubWatchdog(ctx, nextPkg)
+                } catch (e: Throwable) {
+                    com.ejemplo.locksuite.util.SelfUpdater.onSystemInstallCommitFinished()
+                    throw e
+                }
                 Log.i(TAG, "Sesión stub $nextPkg enviada a PackageInstaller.")
             } finally {
                 if (!committed) {
@@ -215,7 +255,7 @@ object AndroidAutoStubInstaller {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error instalando stub $nextPkg: ${e.message}", e)
-            failedStubs.add(nextPkg)
+            synchronized(lock) { failedStubs.add(nextPkg) }
             installNextInQueue(ctx)
         } finally {
             try {
@@ -226,13 +266,19 @@ object AndroidAutoStubInstaller {
 
     /** Callback desde [PackageInstallStatusReceiver] al completar/fallar un stub. */
     fun onStubInstallResult(context: Context, packageName: String?, status: Int, message: String?) {
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Log.i(TAG, "Stub $packageName requiere acción del usuario; ignorando estado intermedio.")
+            return
+        }
         val ctx = context.applicationContext ?: context
+        cancelStubWatchdog(packageName)
+        com.ejemplo.locksuite.util.SelfUpdater.onSystemInstallCommitFinished()
         if (status == PackageInstaller.STATUS_SUCCESS) {
             Log.i(TAG, "Stub instalado OK: $packageName")
-            if (!packageName.isNullOrBlank()) installedStubs.add(packageName)
+            if (!packageName.isNullOrBlank()) synchronized(lock) { installedStubs.add(packageName) }
         } else {
             Log.w(TAG, "Stub falló ($packageName): status=$status msg=$message")
-            if (!packageName.isNullOrBlank()) failedStubs.add("$packageName ($message)")
+            if (!packageName.isNullOrBlank()) synchronized(lock) { failedStubs.add("$packageName ($message)") }
         }
 
         val hasMore = synchronized(lock) { pendingQueue.isNotEmpty() }
@@ -244,46 +290,54 @@ object AndroidAutoStubInstaller {
     }
 
     private fun finishSequence(ctx: Context, restoreRestrictions: Boolean) {
-        try {
-            if (restoreRestrictions) {
-                try {
-                    PolicyManager(ctx).restoreInstallRestrictions()
-                } catch (e: Exception) {
-                    Log.w(TAG, "No se pudieron restaurar restricciones tras stubs: ${e.message}")
-                }
-            }
-            ensureAndroidAutoAndStubsVisible(ctx)
+        val blockedCopy: List<String>
+        val installedCopy: List<String>
+        val failedCopy: List<String>
+        synchronized(lock) {
+            stubWatchdogRunnables.values.forEach { mainHandler.removeCallbacks(it) }
+            stubWatchdogRunnables.clear()
+            blockedCopy = ArrayList(blockedRealMsgs)
+            installedCopy = ArrayList(installedStubs)
+            failedCopy = ArrayList(failedStubs)
+        }
+        // Liberar inFlight ANTES de llamar a restoreInstallRestrictions() para que no se autobloquee.
+        inFlight.set(false)
+        if (restoreRestrictions) {
             try {
-                PlayStoreManager.reconcile(ctx)
+                PolicyManager(ctx).restoreInstallRestrictions()
             } catch (e: Exception) {
-                Log.w(TAG, "PlayStoreManager.reconcile tras stubs falló: ${e.message}")
+                Log.w(TAG, "No se pudieron restaurar restricciones tras stubs: ${e.message}")
             }
+        }
+        ensureAndroidAutoAndStubsVisible(ctx)
+        try {
+            PlayStoreManager.reconcile(ctx)
+        } catch (e: Exception) {
+            Log.w(TAG, "PlayStoreManager.reconcile tras stubs falló: ${e.message}")
+        }
 
-            if (blockedRealMsgs.isNotEmpty() || failedStubs.isNotEmpty()) {
-                val lines = ArrayList<String>()
-                if (installedStubs.isNotEmpty()) {
-                    lines.add("Stubs instalados (${installedStubs.size}) y visibles para Android Auto.")
-                }
-                lines.addAll(blockedRealMsgs)
-                if (failedStubs.isNotEmpty()) {
-                    lines.add("• No se pudieron instalar: ${failedStubs.joinToString(", ")}")
-                }
-                emitNotice(
-                    ctx,
-                    title = "Android Auto — Aviso de componentes",
-                    message = lines.joinToString("\n"),
-                    isWarning = true
-                )
-            } else if (installedStubs.isNotEmpty()) {
-                val msg = "Android Auto listo: se instalaron los componentes necesarios (Maps y Google)."
-                Handler(Looper.getMainLooper()).post {
-                    try {
-                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                    } catch (_: Throwable) {}
-                }
+        if (blockedCopy.isNotEmpty() || failedCopy.isNotEmpty()) {
+            val lines = ArrayList<String>()
+            if (installedCopy.isNotEmpty()) {
+                lines.add("Stubs instalados (${installedCopy.size}) y visibles para Android Auto.")
             }
-        } finally {
-            inFlight.set(false)
+            lines.addAll(blockedCopy)
+            if (failedCopy.isNotEmpty()) {
+                lines.add("• No se pudieron instalar: ${failedCopy.joinToString(", ")}")
+            }
+            emitNotice(
+                ctx,
+                title = "Android Auto — Aviso de componentes",
+                message = lines.joinToString("\n"),
+                isWarning = true
+            )
+        } else if (installedCopy.isNotEmpty()) {
+            val msg = "Android Auto listo: se instalaron los componentes necesarios (Maps y Google)."
+            mainHandler.post {
+                try {
+                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                } catch (_: Throwable) {}
+            }
         }
     }
 
@@ -318,27 +372,6 @@ object AndroidAutoStubInstaller {
             }
         } catch (e: Exception) {
             Log.w(TAG, "ensureAndroidAutoAndStubsVisible: ${e.message}")
-        }
-    }
-
-    private fun prepareTemporaryInstallAccess(ctx: Context): Boolean {
-        return try {
-            val dpm = ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-            val admin = ComponentName(ctx, DeviceAdminReceiver::class.java)
-            val prefs = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(ctx)
-            val wasProtected = prefs.getBoolean("install_apps_blocked_admin", false)
-            if (wasProtected && !dpm.isDeviceOwnerApp(ctx.packageName)) return false
-
-            prefs.edit()
-                .putBoolean("install_blocked_programmatic", false)
-                .putLong("mdm_install_started_at", System.currentTimeMillis())
-                .commit()
-            dpm.clearUserRestriction(admin, android.os.UserManager.DISALLOW_INSTALL_APPS)
-            dpm.clearUserRestriction(admin, android.os.UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "prepareTemporaryInstallAccess: ${e.message}")
-            false
         }
     }
 

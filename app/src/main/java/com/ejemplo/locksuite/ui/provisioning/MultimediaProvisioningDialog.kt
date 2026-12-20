@@ -57,6 +57,8 @@ fun MultimediaProvisioningDialog(
     var probeReport by remember { mutableStateOf<LocalProvisioningProbe.Report?>(null) }
     var isBusy by remember { mutableStateOf(false) }
     var isWaitingForToggle by remember { mutableStateOf(false) }
+    var activeClassicJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var showAuthPromptNotice by remember { mutableStateOf(false) }
     var statusTitle by remember { mutableStateOf("Analizando el dispositivo…") }
     var statusDetail by remember { mutableStateOf("") }
@@ -128,8 +130,10 @@ fun MultimediaProvisioningDialog(
                 context = appContext,
                 preferredAdbPort = port,
                 onAdbAuthPrompt = {
-                    if (dialogAlive.get()) {
-                        showAuthPromptNotice = true
+                    mainHandler.post {
+                        if (dialogAlive.get()) {
+                            showAuthPromptNotice = true
+                        }
                     }
                 }
             )
@@ -546,7 +550,8 @@ fun MultimediaProvisioningDialog(
                         )
                         Button(
                             onClick = {
-                                provisioningScope.launch {
+                                activeClassicJob?.cancel()
+                                activeClassicJob = provisioningScope.launch {
                                     withContext(Dispatchers.Main) {
                                         if (!dialogAlive.get()) return@withContext
                                         isBusy = true
@@ -623,10 +628,21 @@ fun MultimediaProvisioningDialog(
                         Text("Volver a comprobar", color = accentGold)
                     }
                     TextButton(
-                        onClick = onDismiss,
-                        enabled = !isBusy
+                        onClick = {
+                            if (isWaitingForToggle) {
+                                activeClassicJob?.cancel()
+                                activeClassicJob = null
+                                isWaitingForToggle = false
+                                isBusy = false
+                                statusTitle = "Espera cancelada"
+                                statusDetail = ""
+                            } else {
+                                onDismiss()
+                            }
+                        },
+                        enabled = !isBusy || isWaitingForToggle
                     ) {
-                        Text("Cerrar", color = Color.White.copy(alpha = 0.8f))
+                        Text(if (isWaitingForToggle) "Cancelar espera" else "Cerrar", color = Color.White.copy(alpha = 0.8f))
                     }
                 }
             }

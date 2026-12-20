@@ -575,7 +575,7 @@ class WatchdogForegroundService : Service() {
                     addAction(Intent.ACTION_POWER_DISCONNECTED)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    registerReceiver(screenReceiver, filter, Context.RECEIVER_EXPORTED)
+                    registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
                 } else {
                     registerReceiver(screenReceiver, filter)
                 }
@@ -958,6 +958,13 @@ class WatchdogForegroundService : Service() {
                 com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.EXTRA_REQUIRE_FOREGROUND,
                 false
             )
+        }
+        val requireFg = intent?.getBooleanExtra(
+            com.ejemplo.locksuite.mdm.PersistentNotificationPolicy.EXTRA_REQUIRE_FOREGROUND,
+            false
+        ) == true
+        if (requireFg) {
+            ensureForeground()
         }
         syncForegroundFromPolicy()
         // 19/11/2026 (B.125, T2.2): intent == null es el reinicio que hace el sistema por START_STICKY.

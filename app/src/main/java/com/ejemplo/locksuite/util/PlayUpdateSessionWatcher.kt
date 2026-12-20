@@ -43,6 +43,7 @@ object PlayUpdateSessionWatcher {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var targetPackage: String? = null
+    @Volatile private var activeOwner: String? = null
     @Volatile private var registered = false
     @Volatile private var installer: PackageInstaller? = null
 
@@ -173,12 +174,14 @@ object PlayUpdateSessionWatcher {
     fun start(
         context: Context,
         packageName: String,
+        owner: String? = null,
         onProgress: (Int) -> Unit,
         onFinished: (Boolean) -> Unit
     ) {
         val ctx = context.applicationContext
         val sameTarget = registered && targetPackage == packageName
         targetPackage = packageName
+        activeOwner = owner
         onProgressCb = onProgress
         onFinishedCb = onFinished
         if (!sameTarget) {
@@ -222,9 +225,13 @@ object PlayUpdateSessionWatcher {
         }
     }
 
-    fun stop(context: Context) {
+    fun stop(context: Context, owner: String? = null) {
+        if (owner != null && activeOwner != null && activeOwner != owner) {
+            return
+        }
         val ctx = context.applicationContext
         targetPackage = null
+        activeOwner = null
         onProgressCb = null
         onFinishedCb = null
         matchedSessionIds.clear()

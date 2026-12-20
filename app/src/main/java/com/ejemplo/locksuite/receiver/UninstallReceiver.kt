@@ -8,6 +8,11 @@ import android.widget.Toast
 
 class UninstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.getBooleanExtra(com.ejemplo.locksuite.mdm.AppController.EXTRA_RESTORE_UNINSTALL_RESTRICTION, false)) {
+            try {
+                com.ejemplo.locksuite.mdm.AppController.onUninstallCompleted(context.applicationContext)
+            } catch (_: Exception) {}
+        }
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (status == PackageInstaller.STATUS_SUCCESS) {
             Toast.makeText(context, "Aplicación desinstalada con éxito", Toast.LENGTH_SHORT).show()

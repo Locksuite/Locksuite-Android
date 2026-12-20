@@ -614,4 +614,27 @@ class EmbeddedBrowserDetectorTest {
         )
         assertEquals(mapOf("com.waze" to "allow", "com.ejemplo.app" to "strict"), parsed)
     }
+
+    @Test
+    fun cuentasGoogleBloqueadasYBrowserActivityNoSeOmite() {
+        val blocked = listOf(
+            "/signup", "/createaccount", "/manageaccount", "/myaccount", "/b/0/foo", "/logout"
+        )
+        for (path in blocked) {
+            val info = EmbeddedBrowserDetector.UrlInfo("accounts.google.com", path, "https://accounts.google.com$path")
+            assertFalse("$path no debe permitirse", EmbeddedBrowserDetector.isTechnicalAllowedUrl(info))
+            assertTrue("$path debe figurar bloqueado", EmbeddedBrowserDetector.isBlacklistedUrl(info))
+        }
+        val boundaryOk = EmbeddedBrowserDetector.UrlInfo("accounts.google.com", "/bypass", "https://accounts.google.com/bypass")
+        assertTrue(EmbeddedBrowserDetector.isTechnicalAllowedUrl(boundaryOk))
+        assertFalse(EmbeddedBrowserDetector.isBlacklistedUrl(boundaryOk))
+
+        assertTrue(
+            EmbeddedBrowserDetector.isCustomTabOrEmbeddedBrowserWindow(
+                windowPkg = "com.some.app",
+                activityClass = "com.some.app.WebBrowserActivity",
+                idsDeVista = listOf("com.some.app:id/url_bar", "com.some.app:id/close_button")
+            )
+        )
+    }
 }

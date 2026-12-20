@@ -469,6 +469,7 @@ class AdbPairingNotificationService : Service() {
     }
 
     private fun failAndFinish(title: String, detail: String) {
+        activeWorkJob?.cancel()
         closeDiscoveries()
         inactivityTimeoutJob?.cancel()
         if (currentMode == WirelessProvisioningState.Mode.GRANT_PRIVILEGED_PERMISSIONS) {
@@ -649,7 +650,7 @@ class AdbPairingNotificationService : Service() {
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setOngoing(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openDevPending)
 
         if (allowReplyInput) {

@@ -317,11 +317,19 @@ object PlayStoreSurgicalManager {
         if (!p.getBoolean(PREF_ACTIVE, false)) return
         val now = System.currentTimeMillis()
         val startedAt = p.getLong(PREF_STARTED_AT, 0L)
+        val lastEventAt = p.getLong(PREF_LAST_EVENT_AT, 0L)
+        val referenceAt = maxOf(startedAt, lastEventAt)
+        val phase = p.getString(PREF_PHASE, null)
         val handedOff = p.getBoolean(PREF_HANDED_OFF, false)
-        val age = if (startedAt > 0L) now - startedAt else Long.MAX_VALUE
-        val limit = if (handedOff) TIMEOUT_MS else PRE_INSTALL_TIMEOUT_MS
-        if (age > limit) {
-            Log.w(TAG, "Sesión quirúrgica expirada (age=${age}ms, handedOff=$handedOff). Limpiando...")
+        val idle = if (referenceAt > 0L) now - referenceAt else Long.MAX_VALUE
+        val totalAge = if (startedAt > 0L) now - startedAt else Long.MAX_VALUE
+        val limit = when {
+            handedOff -> TIMEOUT_MS
+            phase == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH.name -> 6 * 60_000L
+            else -> PRE_INSTALL_TIMEOUT_MS
+        }
+        if (idle > limit || totalAge > 10 * 60_000L) {
+            Log.w(TAG, "Sesión quirúrgica expirada (idle=${idle}ms, totalAge=${totalAge}ms, phase=$phase, handedOff=$handedOff). Limpiando...")
             finish(ctx, success = false, reason = "Tiempo agotado", returnToStore = false)
         }
     }
@@ -370,17 +378,17 @@ object PlayStoreSurgicalManager {
             edit.commit()
             refreshStateFlow(ctx)
 
-            try {
-                PlayUpdateSessionWatcher.stop(ctx)
-            } catch (_: Exception) {
-            }
-
             LockSuiteAccessibilityService.instance?.invalidateFlagsCache()
             LockSuiteAccessibilityService.instance?.hideSurgicalOverlay()
 
             if (!wasActive && finishedPkg == null) {
                 cancelWatchdog(ctx)
                 return
+            }
+
+            try {
+                PlayUpdateSessionWatcher.stop(ctx, owner = "surgical")
+            } catch (_: Exception) {
             }
 
             if (success && !finishedPkg.isNullOrBlank()) {
@@ -420,6 +428,7 @@ object PlayStoreSurgicalManager {
             PlayUpdateSessionWatcher.start(
                 ctx,
                 packageName,
+                owner = "surgical",
                 onProgress = { pct ->
                     if (!isActive(ctx) || !isTargetPackage(ctx, packageName)) return@start
                     updateProgress(ctx, pct)

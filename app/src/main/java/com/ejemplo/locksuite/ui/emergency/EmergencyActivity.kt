@@ -25,6 +25,7 @@ import com.ejemplo.locksuite.mdm.DeviceRelease
 import com.ejemplo.locksuite.security.PinManager
 import com.ejemplo.locksuite.util.LocaleManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.ejemplo.locksuite.security.LockoutState
 import com.ejemplo.locksuite.security.LockoutStatus
 import androidx.lifecycle.repeatOnLifecycle
@@ -67,10 +68,11 @@ class EmergencyActivity : ComponentActivity() {
                 val msg = if (released) {
                     "Purga de emergencia completa. Dispositivo liberado."
                 } else {
-                    "Purga ejecutada (revise estado de Device Owner)."
+                    purging.set(false)
+                    "No se pudo completar la purga (revise estado de Device Owner)."
                 }
                 Toast.makeText(appCtx, msg, Toast.LENGTH_LONG).show()
-                if (!isFinishing && !isDestroyed) {
+                if (released && !isFinishing && !isDestroyed) {
                     finishAffinity()
                 }
             }
@@ -86,6 +88,8 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
     var errorMessage by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var lockoutTimeRemaining by remember { mutableLongStateOf(0L) }
+    var verifying by remember { mutableStateOf(false) }
+    val verifyScope = rememberCoroutineScope()
 
     fun updateLockoutState() {
         when (val state = PinManager.getLockoutState(context)) {
@@ -129,6 +133,7 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(alertDarkRed)
+            .imePadding()
             .verticalScroll(scrollState)
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -230,24 +235,32 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
         ) {
             Button(
                 onClick = {
-                    if (inputPassword.isNotEmpty() && lockoutTimeRemaining <= 0) {
-                        if (PinManager.verifyMasterPassword(context, inputPassword)) {
-                            PinManager.resetAttempts(context)
-                            onPurgeSuccess()
-                        } else {
-                            inputPassword = ""
-                            when (val status = PinManager.recordFailedAttempt(context)) {
-                                is LockoutStatus.LockedOut -> {
-                                    updateLockoutState()
-                                }
-                                is LockoutStatus.Warning -> {
-                                    errorMessage = LocaleManager.t("incorrect_pin") + "${status.remainingAttempts}"
+                    if (inputPassword.isNotEmpty() && lockoutTimeRemaining <= 0 && !verifying) {
+                        val pwd = inputPassword
+                        verifying = true
+                        verifyScope.launch {
+                            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                PinManager.verifyMasterPassword(context, pwd)
+                            }
+                            verifying = false
+                            if (ok) {
+                                PinManager.resetAttempts(context)
+                                onPurgeSuccess()
+                            } else {
+                                inputPassword = ""
+                                when (val status = PinManager.recordFailedAttempt(context)) {
+                                    is LockoutStatus.LockedOut -> {
+                                        updateLockoutState()
+                                    }
+                                    is LockoutStatus.Warning -> {
+                                        errorMessage = LocaleManager.t("incorrect_pin") + "${status.remainingAttempts}"
+                                    }
                                 }
                             }
                         }
                     }
                 },
-                enabled = lockoutTimeRemaining <= 0,
+                enabled = lockoutTimeRemaining <= 0 && !verifying,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentYellow,
                     contentColor = alertDarkRed,

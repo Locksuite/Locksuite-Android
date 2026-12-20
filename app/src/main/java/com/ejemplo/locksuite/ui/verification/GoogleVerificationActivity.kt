@@ -191,7 +191,12 @@ class GoogleVerificationActivity : ComponentActivity() {
                 swController.setServiceWorkerClient(object : ServiceWorkerClient() {
                     override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
                         val reqUrl = request?.url?.toString() ?: return forbidden()
-                        if (!GoogleVerificationPolicy.isResourceAllowed(reqUrl)) {
+                        val allowed = if (request.isForMainFrame) {
+                            GoogleVerificationPolicy.isNavigationAllowed(reqUrl)
+                        } else {
+                            GoogleVerificationPolicy.isResourceAllowed(reqUrl)
+                        }
+                        if (!allowed) {
                             val shown = GoogleVerificationPolicy.describeForLog(reqUrl)
                             Log.i(TAG, "ServiceWorker bloqueado: $shown")
                             Layer3Audit.anotar(
@@ -416,6 +421,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                             finish()
                         },
                         onStartScan = {
+                            cancelCompleteReturn()
                             lastBlockedUrl.value = null
                             mode.value = Mode.SCAN
                         },
@@ -455,6 +461,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         when {
             newUrl != null -> openVerification(newUrl)
             intent.getBooleanExtra(EXTRA_START_SCAN, false) -> {
+                cancelCompleteReturn()
                 lastBlockedUrl.value = null
                 mode.value = Mode.SCAN
             }
@@ -466,11 +473,23 @@ class GoogleVerificationActivity : ComponentActivity() {
      * de inicio (sin WebView) y llegaba un QR nuevo por `onNewIntent`, no pasaba nada:
      * se intentaba cargar en un WebView que no existía.
      */
+    private var completeReturnRunnable: Runnable? = null
+    private var lastUnauthorizedUrl: String? = null
+    private var lastUnauthorizedAt: Long = 0L
+
+    private fun cancelCompleteReturn() {
+        completeReturnRunnable?.let { mainHandler.removeCallbacks(it) }
+        completeReturnRunnable = null
+    }
+
     private fun openVerification(url: String) {
         if (!GoogleVerificationPolicy.isEntryUrlAllowed(url)) return
+        cancelCompleteReturn()
         resetSafetyTimeout()
         verificationCompleted = false
         lastBlockedUrl.value = null
+        lastUnauthorizedUrl = null
+        lastUnauthorizedAt = 0L
         val wv = activeWebView
         if (mode.value == Mode.WEB && wv != null) {
             webUrl.value = url
@@ -520,6 +539,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        cancelCompleteReturn()
         mainHandler.removeCallbacksAndMessages(null)
         clearPendingVideoPermissionRequest()
         flushWebCookies()
@@ -584,12 +604,16 @@ class GoogleVerificationActivity : ComponentActivity() {
             refreshSessionState()
             audit("verificación terminada", blocked = false)
             Toast.makeText(this@GoogleVerificationActivity, "✅ Verificación de Google completada", Toast.LENGTH_LONG).show()
-            mainHandler.postDelayed({
+            cancelCompleteReturn()
+            val runnable = Runnable {
+                completeReturnRunnable = null
                 if (!isFinishing && !isDestroyed) {
                     lastBlockedUrl.value = null
                     mode.value = Mode.MENU
                 }
-            }, 2500L)
+            }
+            completeReturnRunnable = runnable
+            mainHandler.postDelayed(runnable, 2500L)
         }
 
         override fun onNavigationBlocked(url: String?, where: String, isMainFrame: Boolean) {
@@ -620,9 +644,14 @@ class GoogleVerificationActivity : ComponentActivity() {
         }
 
         override fun onUnauthorizedPageStarted(url: String?) {
+            val now = SystemClock.elapsedRealtime()
+            if (url != null && url == lastUnauthorizedUrl && now - lastUnauthorizedAt < 1000L) {
+                return
+            }
+            lastUnauthorizedUrl = url
+            lastUnauthorizedAt = now
             logBlocked(url, "página")
             lastBlockedUrl.value = GoogleVerificationPolicy.describeForLog(url)
-            val now = SystemClock.elapsedRealtime()
             if (now - lastBlockToastAt > BLOCK_TOAST_DEBOUNCE_MS) {
                 lastBlockToastAt = now
                 Toast.makeText(this@GoogleVerificationActivity, "🚫 Navegación no autorizada detenida", Toast.LENGTH_SHORT).show()
@@ -1718,7 +1747,7 @@ fun GoogleVerificationWebView(
                     }
 
                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                        val reqUrl = request?.url?.toString() ?: return null
+                        val reqUrl = request?.url?.toString() ?: return forbidden()
 
                         // Defensa en profundidad (P1-04): si es el frame principal
                         if (request.isForMainFrame) {
@@ -1756,7 +1785,6 @@ fun GoogleVerificationWebView(
                         super.onPageCommitVisible(view, committedUrl)
                         if (committedUrl != null && !GoogleVerificationPolicy.isNavigationAllowed(committedUrl)) {
                             view?.stopLoading()
-                            view?.loadUrl("about:blank")
                             host.onUnauthorizedPageStarted(committedUrl)
                         }
                     }

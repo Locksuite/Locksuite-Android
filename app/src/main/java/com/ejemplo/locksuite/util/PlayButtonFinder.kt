@@ -544,11 +544,39 @@ object PlayButtonFinder {
      *   permite medir el encabezado de la ficha en dp en vez de en fracción de
      *   pantalla — ver el comentario de cabecera.
      */
+    internal fun isLocaleRtl(locale: java.util.Locale = java.util.Locale.getDefault()): Boolean =
+        when (locale.language.lowercase(java.util.Locale.ROOT)) {
+            "he", "iw", "ar", "fa", "ur" -> true
+            else -> false
+        }
+
+    internal fun compareCandidateFields(
+        scoreA: Int,
+        topA: Int,
+        leftA: Int,
+        scoreB: Int,
+        topB: Int,
+        leftB: Int,
+        isRtl: Boolean
+    ): Int {
+        val byScore = scoreB.compareTo(scoreA)
+        if (byScore != 0) return byScore
+        val byTop = topA.compareTo(topB)
+        if (byTop != 0) return byTop
+        return if (isRtl) leftA.compareTo(leftB) else leftB.compareTo(leftA)
+    }
+
+    internal fun candidateComparator(isRtl: Boolean): Comparator<Candidate> =
+        Comparator { a, b ->
+            compareCandidateFields(a.score, a.top, a.left, b.score, b.top, b.left, isRtl)
+        }
+
     fun scan(
         root: AccessibilityNodeInfo?,
         screenWidth: Int,
         screenHeight: Int,
-        density: Float
+        density: Float,
+        isRtl: Boolean = isLocaleRtl()
     ): Result {
         val actions = ArrayList<Candidate>(8)
         val opens = ArrayList<Candidate>(4)
@@ -567,12 +595,7 @@ object PlayButtonFinder {
             }
         }
 
-        val byConfidence = compareByDescending<Candidate> { it.score }
-            .thenBy { it.top }        // filas de más arriba primero (toolbar ya excluida por bandTop)
-            .thenByDescending { it.left }  // dentro de la fila, el de más a la derecha:
-                                           // en toda variante de Play Store el botón
-                                           // primario es ese, y el secundario
-                                           // ("Desinstalar") queda a su izquierda.
+        val byConfidence = candidateComparator(isRtl)
 
         val (diagnosis, evidence) = diagnose(notices)
 

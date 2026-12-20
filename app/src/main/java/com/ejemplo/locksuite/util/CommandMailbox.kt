@@ -161,11 +161,12 @@ object CommandMailbox {
      * lectura de Firebase (con tope).
      */
     fun drainNow(context: Context, reason: String) {
+        val ctx = context.applicationContext
+        if (FirebaseDeviceSync.isSyncBlocked(ctx)) return
         if (!draining.compareAndSet(false, true)) {
             redrainRequested.set(true)
             return
         }
-        val ctx = context.applicationContext
         // Qué se le informa al panel de esta revisión (null = no informar nada).
         var resultado: String? = null
         try {
@@ -281,8 +282,7 @@ object CommandMailbox {
      * encabezado explica que no hay que pagar.
      */
     fun shouldListenLive(context: Context): Boolean {
-        val prefs = PrefsHelper.getMdmPrefs(context)
-        if (prefs.getBoolean("locksuite_purged", false)) return false
+        if (FirebaseDeviceSync.isSyncBlocked(context)) return false
         return FirebaseDeviceSync.fcmAvailable(context) == false
     }
 
@@ -332,6 +332,7 @@ object CommandMailbox {
     }
 
     private fun attachLive(ctx: Context) {
+        if (FirebaseDeviceSync.isSyncBlocked(ctx)) return
         synchronized(liveLock) {
             livePausedForSleep = false
             if (liveListener != null) return

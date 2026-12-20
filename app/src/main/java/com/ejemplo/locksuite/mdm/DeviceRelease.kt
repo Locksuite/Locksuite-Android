@@ -60,6 +60,29 @@ object DeviceRelease {
         val adminComponent =
             ComponentName(appCtx, com.ejemplo.locksuite.receiver.DeviceAdminReceiver::class.java)
 
+        // 0a. Marcar purga de inmediato antes de cualquier limpieza para que ningún
+        //     watchdog/reapply en paralelo vuelva a imponer políticas.
+        try {
+            PrefsHelper.getMdmPrefs(appCtx).edit().putBoolean("locksuite_purged", true).commit()
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "No se pudo marcar locksuite_purged al inicio: ${e.message}")
+        }
+
+        // 0b. Cancelar trabajo periódico, alarmas de rescate y sync pendiente ANTES de limpiar.
+        try {
+            androidx.work.WorkManager.getInstance(appCtx).cancelUniqueWork("LockSuiteWatchdog")
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "No se pudo cancelar WatchdogWorker al inicio: ${e.message}")
+        }
+        try {
+            com.ejemplo.locksuite.util.ProcessHealth.cancelAll(appCtx)
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "No se pudieron cancelar alarmas de ProcessHealth al inicio: ${e.message}")
+        }
+        try {
+            com.ejemplo.locksuite.util.FirebaseDeviceSync.cancelPendingSync()
+        } catch (_: Exception) {}
+
         // 0. Cortar cualquier actualización en curso: si no, quedaría una pantalla
         //    negra del flujo encima de un equipo que ya no tiene restricciones (mismo
         //    razonamiento que PolicyManager.setLockSuiteSuspended()).
@@ -91,7 +114,7 @@ object DeviceRelease {
 
         // 2. Levantar TODAS las restricciones y borrar las preferencias (usa Device Owner).
         try {
-            policyManager.clearAllRestrictions()
+            policyManager.clearAllRestrictions(markPurgedAfterClear = true)
         } catch (e: Exception) {
             android.util.Log.w(TAG, "clearAllRestrictions() falló: ${e.message}")
         }

@@ -292,7 +292,7 @@ object WebViewPolicy {
      * Mapas, Teselas vectoriales e infraestructura GMS).
      */
     fun isGloballyBlacklisted(queriedDomain: String): Boolean {
-        val lower = queriedDomain.lowercase().trimEnd('.')
+        val lower = queriedDomain.lowercase(java.util.Locale.ROOT).trimEnd('.')
         if (ALLOWED_GOOGLE_SUBDOMAINS.any { lower == it || lower.endsWith(".$it") }) {
             return false
         }
@@ -333,7 +333,7 @@ object WebViewPolicy {
      * y servicios globales de infraestructura de Android. Bloquea todo lo demás (Zendesk, webs, etc.).
      */
     fun isDomainAllowedForGenericApp(packageName: String, queriedDomain: String): Boolean {
-        val lowerDomain = queriedDomain.lowercase().trimEnd('.')
+        val lowerDomain = queriedDomain.lowercase(java.util.Locale.ROOT).trimEnd('.')
 
         // 1. Si es un dominio de infraestructura global indispensable, permitir
         val isSharedInfra = SHARED_INFRASTRUCTURE_DOMAINS.any {
@@ -344,7 +344,7 @@ object WebViewPolicy {
         // 2. Extraer palabras clave del packageName (ej: "com.cabify.passenger" -> ["cabify"])
         // Ignoramos palabras genéricas como "com", "android", "apps", "client", "passenger", "mobile", "user"
         val tokens = packageName.split(".")
-            .map { it.lowercase() }
+            .map { it.lowercase(java.util.Locale.ROOT) }
             .filter { it.length > 2 && !IGNORED_APP_TOKENS.contains(it) }
 
         // Fail-closed: si el paquete no aporta ningún token identificable, no abrimos el WebView.
@@ -372,19 +372,18 @@ object WebViewPolicy {
         return false
     }
 
+    private val MP_AUTH_EXEMPT_REGEX = Regex("^(?:[a-z0-9-]+\\.)*(?:mobile|login-mobile|www|api)\\.mercadolibre\\.(?:com|com\\.[a-z]{2}|cl)$")
+    private val MLSTATIC_EXEMPT_REGEX = Regex("^(?:[a-z0-9-]+\\.)*mlstatic\\.(?:com|com\\.[a-z]{2}|cl)$")
+
     /**
      * Verifica si un dominio pertenece a la sección de ofertas/comercio de Mercado Libre / Mercado Pago.
      * ⚠️ NO bloquear mobile.mercadolibre.* (login), login-mobile.*, www.mercadolibre.* (captcha /mla/lgz/captcha)
      * ni mlstatic.* (recursos visuales de la app). Ver B.71 y B.72.
      */
     fun isMercadoPagoOffersDomain(queriedDomain: String): Boolean {
-        val lower = queriedDomain.lowercase()
-        // Excepciones explícitas de infraestructura/login/captcha
-        if (lower.contains("mobile.mercadolibre.") ||
-            lower.contains("login-mobile.mercadolibre.") ||
-            lower.contains("www.mercadolibre.") ||
-            lower.contains("api.mercadolibre.") ||
-            lower.contains("mlstatic.")) {
+        val lower = queriedDomain.trim().lowercase(java.util.Locale.ROOT).trimEnd('.')
+        // Excepciones explícitas de infraestructura/login/captcha (ancladas por etiqueta, no contains)
+        if (MP_AUTH_EXEMPT_REGEX.matches(lower) || MLSTATIC_EXEMPT_REGEX.matches(lower)) {
             return false
         }
 

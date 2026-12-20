@@ -845,4 +845,12 @@ class GoogleVerificationPolicyTest {
         assertNull(GoogleVerificationPolicy.parseFidoHybridUri("intent://fido/#Intent;end"))
         assertNull(GoogleVerificationPolicy.parseFidoHybridUri("https://accounts.google.com/shorturl?ns=1&sc=MOCK123"))
     }
+
+    @Test
+    fun `bloquea caches y storage de google como subrecursos en el microvisor`() {
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://webcache.googleusercontent.com/search?q=cache:test"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://translate.googleusercontent.com/translate_p"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://storage.googleapis.com/bucket/file.html"))
+        assertFalse(GoogleVerificationPolicy.isResourceAllowed("https://firebasestorage.googleapis.com/v0/b/x/o/y"))
+    }
 }

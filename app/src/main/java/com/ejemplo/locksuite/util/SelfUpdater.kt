@@ -37,6 +37,29 @@ object SelfUpdater {
     private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
     private val activeCancelled = ConcurrentHashMap.newKeySet<String>()
     private val pendingInstallAwaiters = ConcurrentHashMap<String, CompletableDeferred<InstallOutcome>>()
+    private val activeSystemCommits = java.util.concurrent.atomic.AtomicInteger(0)
+
+    internal fun hasActiveSystemCommit(): Boolean = activeSystemCommits.get() > 0
+
+    internal fun markSystemInstallCommitStarted() {
+        activeSystemCommits.incrementAndGet()
+    }
+
+    internal fun onSystemInstallCommitFinished() {
+        activeSystemCommits.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
+    internal fun resetActiveSystemCommits() {
+        activeSystemCommits.set(0)
+    }
+
+    private fun installedVersionCodeOf(context: Context, packageName: String): Long = try {
+        val info = context.packageManager.getPackageInfo(packageName, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
+        else @Suppress("DEPRECATION") info.versionCode.toLong()
+    } catch (_: Exception) {
+        -1L
+    }
 
     /**
      * Marca una descarga activa como cancelada y desconecta su socket en un hilo de fondo
@@ -126,6 +149,7 @@ object SelfUpdater {
                     destFile = targetFile,
                     appendCacheBuster = true,
                     fallbackUrls = manifestFallbacks,
+                    expectedSha256 = expectedSha256,
                     isCancelled = null,
                     onProgress = onProgress
                 )
@@ -200,8 +224,14 @@ object SelfUpdater {
                         flags
                     )
 
-                    session.commit(pendingIntent.intentSender)
-                    installCommitSubmitted = true
+                    markSystemInstallCommitStarted()
+                    try {
+                        session.commit(pendingIntent.intentSender)
+                        installCommitSubmitted = true
+                    } catch (e: Throwable) {
+                        onSystemInstallCommitFinished()
+                        throw e
+                    }
                 } finally {
                     if (!installCommitSubmitted) {
                         try { session.abandon() } catch (_: Exception) {}
@@ -336,6 +366,7 @@ object SelfUpdater {
                         destFile = tempFile,
                         appendCacheBuster = appendCacheBuster,
                         fallbackUrls = fallbackUrls,
+                        expectedSha256 = sha256,
                         isCancelled = isCancelledCheck,
                         onProgress = onProgress
                     )
@@ -428,6 +459,7 @@ object SelfUpdater {
                 }
                 temporaryInstallAccessPrepared = true
 
+                val versionBefore = installedVersionCodeOf(context, packageName)
                 val awaiter = if (awaitSystemInstall) {
                     CompletableDeferred<InstallOutcome>().also { pendingInstallAwaiters[packageName] = it }
                 } else {
@@ -436,16 +468,22 @@ object SelfUpdater {
                 try {
                     val suppressReceiverToast = quiet || awaitSystemInstall
                     if (prepared is SplitApkInstaller.PrepareResult.ReadySplits) {
-                        SplitApkInstaller.commitSplitSession(
-                            context = context,
-                            bundleFile = tempFile,
-                            packageName = packageName,
-                            splits = prepared.splits,
-                            totalBytes = prepared.totalBytes,
-                            isCancelled = isCancelledCheck,
-                            silent = suppressReceiverToast
-                        )
-                        installCommitSubmitted = true
+                        markSystemInstallCommitStarted()
+                        try {
+                            SplitApkInstaller.commitSplitSession(
+                                context = context,
+                                bundleFile = tempFile,
+                                packageName = packageName,
+                                splits = prepared.splits,
+                                totalBytes = prepared.totalBytes,
+                                isCancelled = isCancelledCheck,
+                                silent = suppressReceiverToast
+                            )
+                            installCommitSubmitted = true
+                        } catch (e: Throwable) {
+                            onSystemInstallCommitFinished()
+                            throw e
+                        }
                     } else {
                         val pm = context.packageManager
                         val packageInstaller = pm.packageInstaller
@@ -494,8 +532,14 @@ object SelfUpdater {
                                 flags
                             )
 
-                            session.commit(pendingIntent.intentSender)
-                            installCommitSubmitted = true
+                            markSystemInstallCommitStarted()
+                            try {
+                                session.commit(pendingIntent.intentSender)
+                                installCommitSubmitted = true
+                            } catch (e: Throwable) {
+                                onSystemInstallCommitFinished()
+                                throw e
+                            }
                         } finally {
                             if (!installCommitSubmitted) {
                                 try { session.abandon() } catch (_: Exception) {}
@@ -505,8 +549,14 @@ object SelfUpdater {
                     }
 
                     if (awaiter != null && installCommitSubmitted) {
-                        val outcome = withTimeoutOrNull(90_000L) { awaiter.await() }
-                        if (outcome != null && outcome.status != PackageInstaller.STATUS_SUCCESS) {
+                        val outcome = withTimeoutOrNull(180_000L) { awaiter.await() }
+                        if (outcome == null) {
+                            val versionAfter = installedVersionCodeOf(context, packageName)
+                            if (versionAfter <= versionBefore || versionAfter < 0L) {
+                                finalError = "Tiempo de espera agotado al instalar $label"
+                                return@withContext finalError
+                            }
+                        } else if (outcome.status != PackageInstaller.STATUS_SUCCESS) {
                             val detail = outcome.message?.takeIf { it.isNotBlank() } ?: "código ${outcome.status}"
                             finalError = "Error al instalar $label: $detail"
                             return@withContext finalError
@@ -752,6 +802,7 @@ object SelfUpdater {
         destFile: File,
         appendCacheBuster: Boolean,
         fallbackUrls: List<String> = emptyList(),
+        expectedSha256: String? = null,
         isCancelled: (() -> Boolean)?,
         onProgress: ((Int) -> Unit)?
     ): String? {
@@ -816,6 +867,7 @@ object SelfUpdater {
                     targetUrl = targetUrl,
                     packageName = packageName,
                     destFile = destFile,
+                    expectedSha256 = expectedSha256,
                     isCancelled = isCancelled,
                     onProgress = onProgress
                 )
@@ -850,6 +902,7 @@ object SelfUpdater {
         targetUrl: String,
         packageName: String,
         destFile: File,
+        expectedSha256: String? = null,
         isCancelled: (() -> Boolean)?,
         onProgress: ((Int) -> Unit)?
     ): String? {
@@ -877,7 +930,7 @@ object SelfUpdater {
             }
 
             bytesDownloaded = if (destFile.exists()) destFile.length().coerceAtLeast(0L) else 0L
-            val bytesAtStart = bytesDownloaded
+            var bytesAtStart = bytesDownloaded
             val extraHeaders = if (bytesDownloaded > 0L) {
                 val map = LinkedHashMap<String, String>(2)
                 map["Range"] = "bytes=$bytesDownloaded-"
@@ -894,8 +947,19 @@ object SelfUpdater {
                 try {
                     val code = conn.responseCode
                     if (code == 416) {
+                        val expectedTotal = DownloadResumePolicy.parseContentRange416Total(conn.getHeaderField("Content-Range"))
+                        val fileLen = if (destFile.exists()) destFile.length() else 0L
+                        val shaNorm = expectedSha256?.trim().orEmpty()
+                        if (expectedTotal > 0L && fileLen == expectedTotal && shaNorm.isNotEmpty()) {
+                            val actualSha = com.ejemplo.locksuite.util.ApkChecksum.sha256Of(destFile)
+                            if (actualSha != null && actualSha.equals(shaNorm, ignoreCase = true)) {
+                                onProgress?.invoke(100)
+                                return null
+                            }
+                        }
                         // El rango pedido ya excede o cambió en origen: reiniciar limpio
                         bytesDownloaded = 0L
+                        bytesAtStart = 0L
                         knownTotalBytes = -1L
                         trackedEtag = null
                         try { FileOutputStream(destFile, false).close() } catch (_: Exception) {}
@@ -943,6 +1007,7 @@ object SelfUpdater {
                     } else {
                         appendMode = false
                         bytesDownloaded = 0L
+                        bytesAtStart = 0L
                         trackedEtag = respEtag
                     }
 
@@ -1057,7 +1122,9 @@ object SelfUpdater {
         initialUrl: String,
         extraHeaders: Map<String, String> = emptyMap(),
         trackingKey: String? = null,
-        isCancelled: (() -> Boolean)? = null
+        isCancelled: (() -> Boolean)? = null,
+        connectTimeoutMs: Int = 25_000,
+        readTimeoutMs: Int = 60_000
     ): HttpURLConnection {
         var currentUrl = requireHttpsDownloadUrl(initialUrl)
         var redirects = 0
@@ -1066,9 +1133,8 @@ object SelfUpdater {
                 throw IOException("Actualización cancelada")
             }
             val conn = URL(currentUrl).openConnection() as HttpURLConnection
-            conn.connectTimeout = 25_000
-            // 60 s para tolerar micro-cortes en datos móviles al bajar bundles grandes (~370–450 MB).
-            conn.readTimeout = 60_000
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", "LockSuite-Updater/1.0")
             conn.setRequestProperty("Accept-Encoding", "identity")
@@ -1123,20 +1189,29 @@ object SelfUpdater {
             if (manifestUrl.contains("firebaseapp.com") && webAppSucceeded) continue
             try {
                 val urlWithCacheBuster = "$manifestUrl?t=${System.currentTimeMillis()}"
-                val connection = URL(urlWithCacheBuster).openConnection() as HttpURLConnection
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 10_000
-                connection.instanceFollowRedirects = false
+                val connection = openDownloadConnection(
+                    initialUrl = urlWithCacheBuster,
+                    connectTimeoutMs = 10_000,
+                    readTimeoutMs = 10_000
+                )
                 try {
                     if (connection.responseCode != HttpURLConnection.HTTP_OK) {
                         throw IOException("HTTP ${connection.responseCode} al consultar $manifestUrl")
                     }
-                    val raw = connection.inputStream.bufferedReader().use { reader ->
-                        val text = reader.readText()
-                        if (text.length > MAX_MANIFEST_BYTES) {
-                            throw IOException("Manifiesto OTA excede límite de tamaño")
+                    val raw = connection.inputStream.use { input ->
+                        val baos = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(4096)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > MAX_MANIFEST_BYTES) {
+                                throw IOException("Manifiesto OTA excede límite de tamaño")
+                            }
+                            baos.write(buf, 0, read)
                         }
-                        text
+                        baos.toString(Charsets.UTF_8.name())
                     }
                     val parsed = JSONObject(raw)
                     val vc = parsed.optInt("versionCode", 0)

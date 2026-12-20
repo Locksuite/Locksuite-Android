@@ -224,7 +224,7 @@ object TempInstallWindowManager {
         }
 
         val pm = PolicyManager(ctx)
-        if (!pm.isLockSuiteSuspended() && !UpdateFlowManager.mustKeepPlayStoreOpen(ctx)) {
+        if (!pm.isLockSuiteSuspended() && !PolicyManager.mustKeepPlayStoreOpen(ctx)) {
             pm.applyTempInstallWindowClosed()
             LockSuiteAccessibilityService.onTempInstallWindowClosed()
         }
@@ -299,7 +299,7 @@ object TempInstallWindowManager {
         if (closeReason == null) return false
 
         val pm = PolicyManager(ctx)
-        if (!pm.isLockSuiteSuspended() && !UpdateFlowManager.mustKeepPlayStoreOpen(ctx)) {
+        if (!pm.isLockSuiteSuspended() && !PolicyManager.mustKeepPlayStoreOpen(ctx)) {
             pm.applyTempInstallWindowClosed()
             LockSuiteAccessibilityService.onTempInstallWindowClosed()
         }

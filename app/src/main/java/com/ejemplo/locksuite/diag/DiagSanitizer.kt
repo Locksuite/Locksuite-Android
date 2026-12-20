@@ -58,7 +58,7 @@ object DiagSanitizer {
     private val FCM_TOKEN = Regex("""[A-Za-z0-9_\-]{11,}:[A-Za-z0-9_\-]{40,}""")
     private val BEARER_TOKEN = Regex("""(?i)\bBearer\s+[^\s"',;]+""")
     private val SECRET_KV = Regex(
-        """(?i)(["']?)(pinHash|pinSalt|commandSecret|recoveryCode|command_auth_secret|recovery_plaintext_cache)\1\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}]+)"""
+        """(?i)(?!authorization\s*[:=]\s*bearer\b)(["']?)(pinHash|pinSalt|commandSecret|recoveryCode|command_auth_secret|recovery_plaintext_cache|password|passwd|pwd|token|api[_-]?key|authorization|cookie|pairing[_-]?code|otp|secret|aas[_-]?token)\1\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}]+)"""
     )
     private val MAC = Regex("""(?i)\b(?:[0-9a-f]{2}[:\-]){5}[0-9a-f]{2}\b""")
     private val SSID = Regex("""(?i)\b(b?ssid)\s*[=:]\s*(?:"[^"]*"|[^\s,;]+)""")
@@ -70,6 +70,7 @@ object DiagSanitizer {
     )
     private val LONG_TOKEN = Regex("""[A-Za-z0-9_\-]{40,}""")
     private val IPV4 = Regex("""\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b""")
+    private val IPV6 = Regex("""(?i)(?<![0-9a-f:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:|(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,5}(?::[0-9a-f]{1,4}){1,2}|(?:[0-9a-f]{1,4}:){1,4}(?::[0-9a-f]{1,4}){1,3}|(?:[0-9a-f]{1,4}:){1,3}(?::[0-9a-f]{1,4}){1,4}|(?:[0-9a-f]{1,4}:){1,2}(?::[0-9a-f]{1,4}){1,5}|[0-9a-f]{1,4}:(?:(?::[0-9a-f]{1,4}){1,6})|:(?:(?::[0-9a-f]{1,4}){1,7}|:))(?:%[0-9a-z_.-]+)?(?![0-9a-f:])""")
     private val PHONE_PLUS = Regex("""\+\d[\d\s().\-]{6,}\d""")
     private val PHONE_GROUPS = Regex("""(?<![\d.])\d{2,4}[\s.\-]\d{3,4}[\s.\-]\d{3,4}(?![\d.])""")
     private val PHONE_PLAIN = Regex("""(?<![\w=.:/\-])\d{10,15}(?![\w.])""")
@@ -85,6 +86,16 @@ object DiagSanitizer {
             (a == 172 && b in 16..31) ||
             (a == 169 && b == 254) ||
             (a == 100 && b in 64..127)
+
+    private fun isNonPublicIpv6(raw: String): Boolean {
+        val v = raw.substringBefore('%').lowercase(java.util.Locale.ROOT)
+        if (v == "::1" || v == "::") return true
+        val firstHex = v.substringBefore(':')
+        if (firstHex.isEmpty()) return false
+        val first = firstHex.toIntOrNull(16) ?: return false
+        // Link-local fe80::/10, ULA fc00::/7
+        return (first in 0xfe80..0xfebf) || (first in 0xfc00..0xfdff)
+    }
 
     /**
      * Limpia un texto de una línea (o con pocas líneas). Nunca lanza excepciones.
@@ -120,6 +131,17 @@ object DiagSanitizer {
             s = IPV4.replace(s) { m ->
                 val o = (1..4).map { m.groupValues[it].toInt() }
                 if (o.any { it > 255 } || isPrivateIp(o[0], o[1])) m.value else "<ip>"
+            }
+            s = IPV6.replace(s) { m ->
+                val candidate = m.value
+                val colonCount = candidate.count { it == ':' }
+                if (colonCount < 2 || (!candidate.contains("::") && colonCount != 7)) {
+                    candidate
+                } else if (isNonPublicIpv6(candidate)) {
+                    candidate
+                } else {
+                    "<ip6>"
+                }
             }
             s = PHONE_PLUS.replace(s, "<tel>")
             s = PHONE_GROUPS.replace(s, "<tel>")

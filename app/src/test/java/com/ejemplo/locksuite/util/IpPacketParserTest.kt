@@ -116,9 +116,18 @@ class IpPacketParserTest {
         val frag2 = buildIpv4UdpPacket(flagsAndFragOffset = 0x2008)
         assertNull(IpPacketParser.parse(frag2, frag2.size))
 
-        // MF=1 at offset 0: initial fragment has offset == 0 (accepted if UDP header present)
+        // MF=1 at offset 0: incomplete IPv4 fragment MUST be rejected ([2.15])
         val mfOffsetZero = buildIpv4UdpPacket(flagsAndFragOffset = 0x2000)
-        assertNotNull(IpPacketParser.parse(mfOffsetZero, mfOffsetZero.size))
+        assertNull(IpPacketParser.parse(mfOffsetZero, mfOffsetZero.size))
+    }
+
+    @Test
+    fun rejectsTruncatedUdpPayload() {
+        val v4 = buildIpv4UdpPacket(udpLengthOverride = 40, payload = byteArrayOf(1, 2, 3, 4))
+        assertNull("IPv4 con udpLength > safeLen debe rechazarse", IpPacketParser.parse(v4, v4.size))
+
+        val v6 = buildIpv6UdpPacket(udpLengthOverride = 40, payload = byteArrayOf(1, 2, 3, 4))
+        assertNull("IPv6 con udpLength > safeLen debe rechazarse", IpPacketParser.parse(v6, v6.size))
     }
 
     @Test

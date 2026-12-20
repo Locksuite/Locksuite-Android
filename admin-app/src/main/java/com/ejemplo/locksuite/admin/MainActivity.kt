@@ -716,6 +716,14 @@ class MainActivity : AppCompatActivity() {
             errorResponse: WebResourceResponse?
         ) {
             super.onReceivedHttpError(view, request, errorResponse)
+            if (errorResponse?.statusCode == 403 &&
+                errorResponse.reasonPhrase == "Blocked by LockSuite Admin"
+            ) {
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Navegación bloqueada por LockSuite Admin", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
             // Un 500 del hosting dejaba una pantalla en blanco sin explicación.
             if (request?.isForMainFrame == true) {
                 Log.w(TAG, "HTTP ${errorResponse?.statusCode} en ${shortUrl(request.url?.toString())}")

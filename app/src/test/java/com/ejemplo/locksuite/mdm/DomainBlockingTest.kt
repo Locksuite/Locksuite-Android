@@ -340,4 +340,16 @@ class DomainBlockingTest {
             )
         }
     }
+
+    @Test
+    fun isMercadoPagoOffersDomain_noPermiteBypassPorContains() {
+        org.junit.Assert.assertFalse(WebViewPolicy.isMercadoPagoOffersDomain("mlstatic.com"))
+        org.junit.Assert.assertFalse(WebViewPolicy.isMercadoPagoOffersDomain("http2.mlstatic.com"))
+        org.junit.Assert.assertFalse(WebViewPolicy.isMercadoPagoOffersDomain("www.mercadolibre.com.ar"))
+        assertTrue(WebViewPolicy.isMercadoPagoOffersDomain("ofertas.mercadopago.com.ar"))
+        assertTrue(WebViewPolicy.isMercadoPagoOffersDomain("click1.mercadolibre.com.ar"))
+        // Dominio impostor con "mlstatic." o "www.mercadolibre." como prefijo NO exime ofertas si aplica
+        assertTrue(WebViewPolicy.isMercadoPagoOffersDomain("www.mercadolibre.evil.ofertas.mercadopago.com.ar"))
+        assertTrue(WebViewPolicy.isMercadoPagoOffersDomain("mlstatic.evil.click1.mercadolibre.com.ar"))
+    }
 }

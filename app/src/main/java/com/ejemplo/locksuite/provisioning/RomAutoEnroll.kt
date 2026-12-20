@@ -31,6 +31,7 @@ object RomAutoEnroll {
     private const val DO_WAIT_MS = 30_000L
     private const val DO_POLL_MS = 250L
     private val esperando = AtomicBoolean(false)
+    private val aplicando = AtomicBoolean(false)
 
     @Volatile
     private var cachedRomMode: String? = null
@@ -107,15 +108,15 @@ object RomAutoEnroll {
 
     fun readRomMode(): String? {
         if (romModeChecked) return cachedRomMode
-        val mode = try {
+        return try {
             val f = File(MARKER)
-            if (f.isFile) f.readText().trim().ifEmpty { null } else null
+            val mode = if (f.isFile) f.readText().trim().ifEmpty { null } else null
+            cachedRomMode = mode
+            romModeChecked = true
+            mode
         } catch (_: Throwable) {
             null
         }
-        cachedRomMode = mode
-        romModeChecked = true
-        return mode
     }
 
     fun isRomBuild(): Boolean = readRomMode() != null
@@ -189,6 +190,7 @@ object RomAutoEnroll {
     }
 
     private fun aplicar(appCtx: Context, origen: String) {
+        if (!aplicando.compareAndSet(false, true)) return
         try {
             seedPinIfNeeded(appCtx)
             val mode = readRomMode() ?: return
@@ -220,6 +222,8 @@ object RomAutoEnroll {
             }
         } catch (t: Throwable) {
             android.util.Log.e("RomAutoEnroll", "[$origen] aplicar falló: ${t.message}", t)
+        } finally {
+            aplicando.set(false)
         }
     }
 }

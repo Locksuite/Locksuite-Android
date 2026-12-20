@@ -60,7 +60,9 @@ object PlayStoreSurgicalPolicy {
         "elige una cuenta", "choose an account",
         "aceptar condiciones", "condiciones del servicio", "terms of service", "i agree", "acepto",
         "verificacion en dos pasos", "2-step verification",
-        "permiso de tus padres", "ask your parent", "supervisor"
+        "permiso de tus padres", "ask your parent", "supervisor",
+        "היכנס", "התחבר", "כניסה", "אימות", "אשר את זהותך", "הזן את הסיסמה",
+        "סיסמה", "חשבון google", "הוסף חשבון", "בחר חשבון", "תנאי שימוש", "אני מסכים"
     )
 
     private val VENDING_AUTH_PHRASES = listOf(
@@ -91,7 +93,8 @@ object PlayStoreSurgicalPolicy {
     private val PROMO_KEYWORDS = listOf(
         "play pass", "play points", "probar gratis", "try it free", "try free",
         "no, gracias", "no thanks", "ahora no", "not now", "quizas mas tarde", "maybe later",
-        "omitir", "skip", "mas adelante"
+        "omitir", "skip", "mas adelante",
+        "לא תודה", "לא, תודה", "לא עכשיו", "דלג", "אולי אחר כך", "נסה בחינם"
     )
 
     private val ESCAPE_NAV_TABS = listOf(
@@ -244,7 +247,23 @@ object PlayStoreSurgicalPolicy {
     fun isPromoDismissButton(text: String): Boolean {
         val f = fold(text)
         return f == "no, gracias" || f == "no thanks" || f == "ahora no" || f == "not now" ||
-            f == "quizas mas tarde" || f == "maybe later" || f == "omitir" || f == "skip"
+            f == "quizas mas tarde" || f == "maybe later" || f == "omitir" || f == "skip" ||
+            f == "לא תודה" || f == "לא, תודה" || f == "לא עכשיו" || f == "דלג" || f == "אולי אחר כך"
+    }
+
+    private fun letterScriptsOf(text: String): Set<Character.UnicodeScript> {
+        val out = HashSet<Character.UnicodeScript>()
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            i += Character.charCount(cp)
+            if (!Character.isLetter(cp)) continue
+            val sc = Character.UnicodeScript.of(cp)
+            if (sc != Character.UnicodeScript.COMMON && sc != Character.UnicodeScript.INHERITED) {
+                out.add(sc)
+            }
+        }
+        return out
     }
 
     fun titlesLikelyMatch(expectedLabel: String, observedTitle: String): Boolean {
@@ -252,6 +271,13 @@ object PlayStoreSurgicalPolicy {
         val b = fold(observedTitle)
         if (a.isEmpty() || b.isEmpty()) return true
         if (a == b || a.contains(b) || b.contains(a)) return true
+        val scriptsA = letterScriptsOf(a)
+        val scriptsB = letterScriptsOf(b)
+        // Solo aceptar discrepancia de título cuando los sistemas de escritura son completamente disjuntos
+        // (ej. etiqueta en latín vs título localizado en hebreo). Mismo alfabeto sigue rechazando otra app.
+        if (scriptsA.isNotEmpty() && scriptsB.isNotEmpty() && scriptsA.intersect(scriptsB).isEmpty()) {
+            return true
+        }
         val wordsA = a.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.toSet()
         val wordsB = b.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.toSet()
         if (wordsA.isEmpty() || wordsB.isEmpty()) return true

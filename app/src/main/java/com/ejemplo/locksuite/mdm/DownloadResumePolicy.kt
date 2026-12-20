@@ -20,8 +20,15 @@ object DownloadResumePolicy {
 
     private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
     private val CONTENT_RANGE_REGEX = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE)
+    private val CONTENT_RANGE_416_REGEX = Regex("^bytes\\s+\\*/(\\d+)$", RegexOption.IGNORE_CASE)
 
     data class ContentRangeInfo(val start: Long, val end: Long, val total: Long)
+
+    fun parseContentRange416Total(header: String?): Long {
+        val raw = header?.trim() ?: return -1L
+        val match = CONTENT_RANGE_416_REGEX.matchEntire(raw) ?: return -1L
+        return match.groupValues[1].toLongOrNull()?.takeIf { it > 0L } ?: -1L
+    }
 
     fun partialCacheFileName(sha256: String?): String? {
         val norm = sha256?.trim()?.lowercase(Locale.ROOT) ?: return null

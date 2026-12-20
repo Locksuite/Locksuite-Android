@@ -48,6 +48,33 @@ object FirebaseDeviceSync {
     private val whitelistCallbackExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "LockSuiteWhitelistCb").apply { isDaemon = true }
     }
+    private val syncCallbackExecutor = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "LockSuiteFbCb").apply { isDaemon = true }
+    }
+    private val commandSecretLock = Any()
+    @Volatile private var cachedCommandSecret: String? = null
+
+    fun invalidateCommandSecretCache() {
+        cachedCommandSecret = null
+    }
+
+    fun isSyncBlocked(context: Context): Boolean {
+        val ctx = context.applicationContext
+        if (!com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(ctx)) return true
+        if (com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) return true
+        return try {
+            PrefsHelper.getMdmPrefs(ctx).getBoolean("locksuite_purged", false)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    fun cancelPendingSync() {
+        syncPending.set(false)
+        try {
+            syncHandler.removeCallbacksAndMessages(null)
+        } catch (_: Exception) { }
+    }
 
     fun invalidateAppsSyncCache() {
         lastSyncedAppsHash = null
@@ -60,12 +87,20 @@ object FirebaseDeviceSync {
      * incluye en la APK y queda protegida por el almacén cifrado local.
      */
     fun getOrCreateCommandSecret(context: Context): String {
-        val prefs = PrefsHelper.getEncryptedPrefs(context)
-        prefs.getString(COMMAND_SECRET_KEY, null)?.let { return it }
-        val entropy = ByteArray(32)
-        SecureRandom().nextBytes(entropy)
-        return Base64.encodeToString(entropy, Base64.NO_WRAP).also { secret ->
-            prefs.edit().putString(COMMAND_SECRET_KEY, secret).commit()
+        cachedCommandSecret?.let { return it }
+        return synchronized(commandSecretLock) {
+            cachedCommandSecret?.let { return@synchronized it }
+            val prefs = PrefsHelper.getEncryptedPrefs(context)
+            prefs.getString(COMMAND_SECRET_KEY, null)?.let {
+                cachedCommandSecret = it
+                return@synchronized it
+            }
+            val entropy = ByteArray(32)
+            SecureRandom().nextBytes(entropy)
+            Base64.encodeToString(entropy, Base64.NO_WRAP).also { secret ->
+                prefs.edit().putString(COMMAND_SECRET_KEY, secret).commit()
+                cachedCommandSecret = secret
+            }
         }
     }
 
@@ -122,6 +157,7 @@ object FirebaseDeviceSync {
     }
 
     fun syncToken(context: Context, token: String) {
+        if (isSyncBlocked(context)) return
         // 19/11/2026 (B.125, T5): el cambio de estado «mal → bien» también se anota, una vez.
         val estabaMal = fcmAvailable(context) == false
         markFcmState(context, true, null)
@@ -203,6 +239,7 @@ object FirebaseDeviceSync {
      * casi instantánea, sin esperar a que se complete la sincronización completa.
      */
     fun syncLastSeenOnly(context: Context) {
+        if (isSyncBlocked(context)) return
         withAuth {
             val authUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
             val ref = FirebaseDatabase.getInstance().getReference("devices/${deviceId(context)}")
@@ -851,6 +888,7 @@ object FirebaseDeviceSync {
     }
 
     fun syncDeviceInfo(context: Context) {
+        if (isSyncBlocked(context)) return
         val policyManager = PolicyManager(context)
         val tempInstall = com.ejemplo.locksuite.mdm.TempInstallWindowManager.statusForSync(context)
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
@@ -1622,7 +1660,7 @@ object FirebaseDeviceSync {
             var changed = false
             withAuth {
                 ref.get()
-                    .addOnSuccessListener { snap ->
+                    .addOnSuccessListener(syncCallbackExecutor) { snap ->
                         try {
                             val json = org.json.JSONObject()
                             snap.children.forEach { child ->
@@ -1642,7 +1680,7 @@ object FirebaseDeviceSync {
                             latch.countDown()
                         }
                     }
-                    .addOnFailureListener { e ->
+                    .addOnFailureListener(syncCallbackExecutor) { e ->
                         android.util.Log.w("FirebaseDeviceSync", "appPolicy: no se pudo leer: ${e.message}")
                         latch.countDown()
                     }
@@ -1687,7 +1725,7 @@ object FirebaseDeviceSync {
             withAuth {
                 val db = FirebaseDatabase.getInstance()
                 db.getReference("globalSettings/playStore/apps").get()
-                    .addOnSuccessListener { snap ->
+                    .addOnSuccessListener(syncCallbackExecutor) { snap ->
                         try {
                             globalJson = playStoreAppsJson(snap)
                         } catch (e: Exception) {
@@ -1696,12 +1734,12 @@ object FirebaseDeviceSync {
                             latch.countDown()
                         }
                     }
-                    .addOnFailureListener { e ->
+                    .addOnFailureListener(syncCallbackExecutor) { e ->
                         android.util.Log.e("FirebaseDeviceSync", "Tienda Play: no se pudo leer el catálogo global: ${e.message}", e)
                         latch.countDown()
                     }
                 db.getReference("devices/${deviceId(ctx)}/playStoreExtras").get()
-                    .addOnSuccessListener { snap ->
+                    .addOnSuccessListener(syncCallbackExecutor) { snap ->
                         try {
                             extrasJson = playStoreAppsJson(snap)
                         } catch (e: Exception) {
@@ -1710,12 +1748,12 @@ object FirebaseDeviceSync {
                             latch.countDown()
                         }
                     }
-                    .addOnFailureListener { e ->
+                    .addOnFailureListener(syncCallbackExecutor) { e ->
                         android.util.Log.w("FirebaseDeviceSync", "Tienda Play: no se pudieron leer los extras: ${e.message}")
                         latch.countDown()
                     }
                 db.getReference("storeApps").get()
-                    .addOnSuccessListener { snap ->
+                    .addOnSuccessListener(syncCallbackExecutor) { snap ->
                         try {
                             val wv = LinkedHashSet<String>()
                             val net = LinkedHashSet<String>()
@@ -1737,12 +1775,12 @@ object FirebaseDeviceSync {
                             latch.countDown()
                         }
                     }
-                    .addOnFailureListener { e ->
+                    .addOnFailureListener(syncCallbackExecutor) { e ->
                         android.util.Log.w("FirebaseDeviceSync", "Tienda clásica: fallo leyendo storeApps: ${e.message}")
                         latch.countDown()
                     }
                 db.getReference("auroraStore/packages").get()
-                    .addOnSuccessListener { snap ->
+                    .addOnSuccessListener(syncCallbackExecutor) { snap ->
                         try {
                             auroraJson = auroraPackagesJson(snap)
                         } catch (e: Exception) {
@@ -1751,7 +1789,7 @@ object FirebaseDeviceSync {
                             latch.countDown()
                         }
                     }
-                    .addOnFailureListener { e ->
+                    .addOnFailureListener(syncCallbackExecutor) { e ->
                         android.util.Log.w("FirebaseDeviceSync", "Tienda Aurora: fallo leyendo auroraStore/packages: ${e.message}")
                         latch.countDown()
                     }
@@ -2494,7 +2532,7 @@ object FirebaseDeviceSync {
             var ok = false
             withAuth {
                 ref.get()
-                    .addOnSuccessListener { snap ->
+                    .addOnSuccessListener(syncCallbackExecutor) { snap ->
                         try {
                             val avisos = com.ejemplo.locksuite.mdm.AppRequestManager
                                 .avisosPendientes(parsearSolicitudes(snap))
@@ -2511,7 +2549,7 @@ object FirebaseDeviceSync {
                             latch.countDown()
                         }
                     }
-                    .addOnFailureListener { e ->
+                    .addOnFailureListener(syncCallbackExecutor) { e ->
                         android.util.Log.e("FirebaseDeviceSync", "Solicitudes: no se pudo leer appRequests: ${e.message}", e)
                         latch.countDown()
                     }
@@ -2625,7 +2663,7 @@ object FirebaseDeviceSync {
             var ok = false
             withAuth {
                 ref.get()
-                    .addOnSuccessListener { snap ->
+                    .addOnSuccessListener(syncCallbackExecutor) { snap ->
                         try {
                             val json = snap.child("json").getValue(String::class.java)
                             if (json.isNullOrBlank()) {
@@ -2646,7 +2684,7 @@ object FirebaseDeviceSync {
                             latch.countDown()
                         }
                     }
-                    .addOnFailureListener { e ->
+                    .addOnFailureListener(syncCallbackExecutor) { e ->
                         android.util.Log.e("FirebaseDeviceSync", "Perfil '$profileId': no se pudo leer: ${e.message}", e)
                         latch.countDown()
                     }
@@ -2690,9 +2728,11 @@ object FirebaseDeviceSync {
 
     fun requestSync(context: Context) {
         val ctx = context.applicationContext
+        if (isSyncBlocked(ctx)) return
         if (!syncPending.compareAndSet(false, true)) return
         syncHandler.postDelayed({
             syncPending.set(false)
+            if (isSyncBlocked(ctx)) return@postDelayed
             try {
                 syncDeviceInfo(ctx)
             } catch (e: Exception) {
@@ -2704,7 +2744,9 @@ object FirebaseDeviceSync {
     /** Relee la lista blanca y la política de apps del equipo, en un hilo propio. */
     fun pullWhitelistConfigAsync(context: Context) {
         val ctx = context.applicationContext
+        if (isSyncBlocked(ctx)) return
         Thread({
+            if (isSyncBlocked(ctx)) return@Thread
             try {
                 pullWhitelistConfig(ctx)
             } catch (e: Exception) {
@@ -2716,7 +2758,9 @@ object FirebaseDeviceSync {
     /** Relee la configuración de la Tienda Play, en un hilo propio. */
     fun pullPlayStoreConfigAsync(context: Context) {
         val ctx = context.applicationContext
+        if (isSyncBlocked(ctx)) return
         Thread({
+            if (isSyncBlocked(ctx)) return@Thread
             try {
                 pullPlayStoreConfig(ctx)
             } catch (e: Exception) {

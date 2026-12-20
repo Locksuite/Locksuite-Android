@@ -19,10 +19,24 @@ class PolicyManager(private val context: Context) {
     private val adminComponent = ComponentName(context, DeviceAdminReceiver::class.java)
 
     companion object {
-        /** Lock para evitar ejecuciones concurrentes de reapplyAllRestrictions (boot, app init, watchdog). */
-        private val reapplyLock = Any()
+        /** Lock compartido de ciclo de vida para serializar reapplyAllRestrictions, setLockSuiteSuspended y clearAllRestrictions. */
+        private val policyLifecycleLock = Any()
         private val initialProvisionLock = Any()
-        private val suspendLock = Any()
+
+        /**
+         * true si cualquier flujo activo (actualización por Play, ventana quirúrgica,
+         * ventana temporal de instalación o modo Play Store abierto) exige mantener
+         * Google Play Store visible/no suspendido.
+         */
+        fun mustKeepPlayStoreOpen(context: Context): Boolean = try {
+            val pm = PolicyManager(context)
+            com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
+                com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context) ||
+                TempInstallWindowManager.isActive(context) ||
+                pm.isPlayStoreOpenNoImagesEffective()
+        } catch (_: Exception) {
+            false
+        }
 
         private const val KEY_INITIAL_AUTO_PROVISION = "initial_auto_provision_v1"
         private const val KEY_VPN_TEMP_UNLOCK_UNTIL = "vpn_config_temp_unlock_until"
@@ -593,9 +607,11 @@ class PolicyManager(private val context: Context) {
         // terminó; las restricciones las restaura el cierre del flujo, que llama acá cuando
         // el flujo ya figura cerrado.
         if (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
-            com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context)
+            com.ejemplo.locksuite.util.PlayStoreSurgicalManager.mustKeepPlayStoreOpen(context) ||
+            com.ejemplo.locksuite.util.SelfUpdater.hasActiveSystemCommit() ||
+            com.ejemplo.locksuite.mdm.AndroidAutoStubInstaller.isBusy()
         ) {
-            android.util.Log.i("PolicyManager", "restoreInstallRestrictions: flujo o ventana quirúrgica de Google Play en curso; la restaura su cierre")
+            android.util.Log.i("PolicyManager", "restoreInstallRestrictions: flujo, commit OTA/AA o ventana quirúrgica en curso; la restaura su cierre")
             return
         }
         if (TempInstallWindowManager.isActive(context)) {
@@ -1528,6 +1544,9 @@ class PolicyManager(private val context: Context) {
                     return@filter false
                 }
                 if (r == UserManager.DISALLOW_DEBUGGING_FEATURES && isTemporaryDebuggingUnlockActive()) {
+                    return@filter false
+                }
+                if (r == UserManager.DISALLOW_UNINSTALL_APPS && AppController.isUninstallInFlight(context)) {
                     return@filter false
                 }
                 val pedida = if (r in PROFILE_CREATION_RESTRICTIONS) userSwitchBlocked else isRestrictionEnabled(r)
@@ -3697,7 +3716,7 @@ class PolicyManager(private val context: Context) {
     }
 
     fun reapplyAllRestrictions() {
-        synchronized(reapplyLock) {
+        synchronized(policyLifecycleLock) {
         val prefs = PrefsHelper.getMdmPrefs(context)
         if (prefs.getBoolean("locksuite_purged", false)) {
             android.util.Log.i("PolicyManager", "LockSuite purgado: omitiendo reapplyAllRestrictions")
@@ -3726,6 +3745,8 @@ class PolicyManager(private val context: Context) {
         // Auto-curación de apps esenciales/libres (Archivos, Grabadora, Google Chat, Video)
         healRestrictedEssentialApps()
         timer.mark("permisos y auto-curación")
+
+        if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return
 
         val restrictions = listOf(
             UserManager.DISALLOW_FACTORY_RESET,
@@ -3807,11 +3828,16 @@ class PolicyManager(private val context: Context) {
         // mdm/PolicyReconciler.kt.
         val reales = leerRestriccionesReales()
 
+        if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return
+
         todas.forEach { restriction ->
             // La de instalación la decide refreshInstallRestriction() al final de esta
             // función (nativa o "programática" según haya apps permitidas). Aplicarla acá
             // también la ponía y la sacaba en la misma vuelta.
             if (restriction == UserManager.DISALLOW_INSTALL_APPS) return@forEach
+            if (restriction == UserManager.DISALLOW_UNINSTALL_APPS && AppController.isUninstallInFlight(context)) {
+                return@forEach
+            }
             if ((isInstallInProgress || isTempInstallActive) &&
                 (restriction == UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES ||
                     (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
@@ -3956,6 +3982,8 @@ class PolicyManager(private val context: Context) {
 
         timer.mark("vpn y proxy")
 
+        if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return
+
         // Ocultar/suspender Google Play Store si corresponde y no hay actualización/ventana temporal
         val appController = AppController(context)
         val isPlayUpdateOpen = try {
@@ -4014,6 +4042,8 @@ class PolicyManager(private val context: Context) {
         }
 
         timer.mark("suspender Play Store")
+
+        if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return
 
         // ── Lista blanca: reconciliar las apps prohibidas (8/9/2026) ──
         //
@@ -4344,7 +4374,7 @@ class PolicyManager(private val context: Context) {
         return PrefsHelper.getMdmPrefs(context).getLong("locksuite_suspended_at", 0L)
     }
 
-    fun setLockSuiteSuspended(suspend: Boolean): Boolean = synchronized(suspendLock) {
+    fun setLockSuiteSuspended(suspend: Boolean): Boolean = synchronized(policyLifecycleLock) {
         val prefs = PrefsHelper.getMdmPrefs(context)
         if (isLockSuiteSuspended() == suspend) return@synchronized true
 
@@ -4555,7 +4585,7 @@ class PolicyManager(private val context: Context) {
         }
     }
 
-    fun clearAllRestrictions() {
+    fun clearAllRestrictions(markPurgedAfterClear: Boolean = false) = synchronized(policyLifecycleLock) {
         val restrictions = (listOf(
             UserManager.DISALLOW_FACTORY_RESET,
             UserManager.DISALLOW_INSTALL_APPS,
@@ -4749,7 +4779,17 @@ class PolicyManager(private val context: Context) {
 
         // Clear local preferences synchronously before resetting in-memory tries (incluida
         // la marca de suspensión: tras la purga no queda ninguna política que suspender)
-        PrefsHelper.getMdmPrefs(context).edit().clear().commit()
+        val clearedEditor = PrefsHelper.getMdmPrefs(context).edit().clear()
+        if (markPurgedAfterClear) {
+            clearedEditor.putBoolean("locksuite_purged", true)
+        }
+        clearedEditor.commit()
+        try {
+            Layer3Audit.limpiarTodo(context)
+        } catch (_: Exception) { }
+        try {
+            com.ejemplo.locksuite.util.FirebaseDeviceSync.invalidateCommandSecretCache()
+        } catch (_: Exception) { }
 
         try {
             com.ejemplo.locksuite.LockSuiteApplication.domainRuleManager.loadRules()

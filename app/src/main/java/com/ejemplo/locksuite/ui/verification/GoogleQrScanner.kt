@@ -115,6 +115,7 @@ fun GoogleQrScannerScreen(
     var hasPermission by remember { mutableStateOf(hasCameraPermission(context)) }
     var permissionAsked by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var retryTrigger by remember { mutableStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -178,7 +179,11 @@ fun GoogleQrScannerScreen(
 
             cameraError != null -> ScannerMessage(
                 text = cameraError ?: "",
-                onCancel = onCancel
+                onCancel = onCancel,
+                onRetry = {
+                    cameraError = null
+                    retryTrigger++
+                }
             )
 
             else -> {
@@ -197,7 +202,7 @@ fun GoogleQrScannerScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                DisposableEffect(lifecycleOwner) {
+                DisposableEffect(lifecycleOwner, retryTrigger) {
                     val mainHandler = Handler(Looper.getMainLooper())
                     val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
                     val delivered = AtomicBoolean(false)
@@ -242,22 +247,29 @@ fun GoogleQrScannerScreen(
                                 analysisExecutor,
                                 QrFrameAnalyzer(
                                     delivered = delivered,
-                                    onAccepted = { url -> mainHandler.post { currentOnUrl(url) } },
-                                    onFido = { fidoUri -> mainHandler.post { currentOnFido(fidoUri) } },
+                                    disposed = disposed,
+                                    onAccepted = { url ->
+                                        if (!disposed.get()) mainHandler.post { if (!disposed.get()) currentOnUrl(url) }
+                                    },
+                                    onFido = { fidoUri ->
+                                        if (!disposed.get()) mainHandler.post { if (!disposed.get()) currentOnFido(fidoUri) }
+                                    },
                                     onRejected = { raw, msg ->
-                                        if (isGoogleDomainQr(raw)) {
-                                            val candidate = if ("://" in raw) raw else "https://$raw"
-                                            val shown = GoogleVerificationPolicy.describeForLog(candidate)
-                                            Layer3Audit.anotar(
-                                                appContext,
-                                                "verificacion-google",
-                                                appContext.packageName,
-                                                "qr-scanner",
-                                                "QR Google rechazado: $shown",
-                                                true
-                                            )
+                                        if (!disposed.get()) {
+                                            if (isGoogleDomainQr(raw)) {
+                                                val candidate = if ("://" in raw) raw else "https://$raw"
+                                                val shown = GoogleVerificationPolicy.describeForLog(candidate)
+                                                Layer3Audit.anotar(
+                                                    appContext,
+                                                    "verificacion-google",
+                                                    appContext.packageName,
+                                                    "qr-scanner",
+                                                    "QR Google rechazado: $shown",
+                                                    true
+                                                )
+                                            }
+                                            mainHandler.post { if (!disposed.get()) notice = msg }
                                         }
-                                        mainHandler.post { notice = msg }
                                     }
                                 )
                             )
@@ -277,7 +289,7 @@ fun GoogleQrScannerScreen(
                             provider?.unbindAll()
                         } catch (_: Exception) {
                         }
-                        analysisExecutor.shutdown()
+                        analysisExecutor.shutdownNow()
                         mainHandler.removeCallbacksAndMessages(null)
                     }
                 }
@@ -301,6 +313,7 @@ fun GoogleQrScannerScreen(
  */
 private class QrFrameAnalyzer(
     private val delivered: AtomicBoolean,
+    private val disposed: AtomicBoolean,
     private val onAccepted: (String) -> Unit,
     private val onFido: (String) -> Unit,
     private val onRejected: (String, String) -> Unit
@@ -313,7 +326,7 @@ private class QrFrameAnalyzer(
 
     override fun analyze(image: ImageProxy) {
         try {
-            if (delivered.get()) return
+            if (disposed.get() || delivered.get()) return
             val now = SystemClock.elapsedRealtime()
             if (now - lastAttemptAt < MIN_DECODE_INTERVAL_MS) return
             lastAttemptAt = now

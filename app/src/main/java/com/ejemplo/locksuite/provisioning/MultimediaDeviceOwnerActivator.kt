@@ -550,13 +550,7 @@ object MultimediaDeviceOwnerActivator {
             val proc = ProcessBuilder("su", "-c", script)
                 .redirectErrorStream(true)
                 .start()
-            val finished = proc.waitFor(25_000L, TimeUnit.MILLISECONDS)
-            if (!finished) {
-                proc.destroyForcibly()
-                null
-            } else {
-                proc.inputStream.bufferedReader().readText()
-            }
+            LocalProvisioningProbe.readProcessOutputBounded(proc, 25_000L)
         } catch (_: Exception) {
             null
         }

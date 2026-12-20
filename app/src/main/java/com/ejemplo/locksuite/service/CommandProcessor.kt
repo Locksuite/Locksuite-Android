@@ -81,11 +81,14 @@ class CommandProcessor(private val context: Context) {
         private val IN_FLIGHT: MutableSet<String> =
             java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
+        /** Lock para serializar lectura/escritura del registro anti-replay de comandos. */
+        private val replayLock = Any()
+
         /** ¿Ya se aplicó este comando? Lo usa el buzón para no repetir lo que llegó por FCM. */
-        fun alreadyProcessed(context: Context, commandId: String): Boolean {
+        fun alreadyProcessed(context: Context, commandId: String): Boolean = synchronized(replayLock) {
             val prefs = com.ejemplo.locksuite.util.PrefsHelper.getEncryptedPrefs(context)
             val processed = prefs.getStringSet("processed_command_ids", emptySet()) ?: emptySet()
-            return processed.any { it.substringBeforeLast(':', "") == commandId }
+            processed.any { it.substringBeforeLast(':', "") == commandId }
         }
 
         /**
@@ -1050,25 +1053,14 @@ class CommandProcessor(private val context: Context) {
                             false
                         }
                         if (isValidBase64) {
-                            val prefs = com.ejemplo.locksuite.util.PrefsHelper.getEncryptedPrefs(context)
                             val cmdTs = timestamp.toLongOrNull() ?: 0L
-                            val prevChangedAt = prefs.getLong(KEY_PIN_CHANGED_AT, 0L)
-                            val newChangedAt = maxOf(prevChangedAt, cmdTs)
-                            val edit = prefs.edit()
-                                .putString(com.ejemplo.locksuite.util.Constants.KEY_PIN_HASH, newHash)
-                                .putString(com.ejemplo.locksuite.util.Constants.KEY_PIN_SALT, newSalt)
-                            if (newChangedAt > 0L) {
-                                edit.putLong(KEY_PIN_CHANGED_AT, newChangedAt)
-                            }
-                            edit.commit()
-                            com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(context)
-                                .edit()
-                                .putBoolean("pin_configured_mirror", true)
-                                .commit()
-
-                            com.ejemplo.locksuite.security.PinManager.credentialsForSync(context)?.let { creds ->
-                                com.ejemplo.locksuite.security.PinManager.markPublishedToCloud(context, creds.key())
-                            }
+                            com.ejemplo.locksuite.security.PinManager.applyRemotePinHash(
+                                context,
+                                newHash,
+                                newSalt,
+                                cmdTs,
+                                KEY_PIN_CHANGED_AT
+                            )
 
                             // MED-11: Cerrar sesiones locales activas y resetear intentos fallidos
                             com.ejemplo.locksuite.security.SessionManager.closeSession()
@@ -1150,10 +1142,12 @@ class CommandProcessor(private val context: Context) {
         // TODAS las apps): el carrito de la ficha manda N comandos seguidos y eso
         // eran N sincronizaciones pesadas. requestSync() junta todo lo que pase en
         // unos segundos en UNA sola, que lee el estado al correr.
-        try {
-            com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(context)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        if (command != "UNINSTALL_LOCKSUITE") {
+            try {
+                com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(context)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
     }
 
@@ -1261,10 +1255,10 @@ class CommandProcessor(private val context: Context) {
         }
     }
 
-    private fun isReplay(commandId: String): Boolean {
+    private fun isReplay(commandId: String): Boolean = synchronized(replayLock) {
         val prefs = com.ejemplo.locksuite.util.PrefsHelper.getEncryptedPrefs(context)
         val processed = prefs.getStringSet("processed_command_ids", emptySet()) ?: emptySet()
-        return processed.any { it.substringBeforeLast(':', "") == commandId }
+        processed.any { it.substringBeforeLast(':', "") == commandId }
     }
 
     /**
@@ -1275,12 +1269,9 @@ class CommandProcessor(private val context: Context) {
      * inserción, así que podía borrar un comando recién procesado en vez de uno
      * viejo, reabriendo brevemente su ventana de repetición.
      */
-    private fun recordCommand(commandId: String, timestampMs: Long) {
+    private fun recordCommand(commandId: String, timestampMs: Long) = synchronized(replayLock) {
         val prefs = com.ejemplo.locksuite.util.PrefsHelper.getEncryptedPrefs(context)
         val lastAccepted = prefs.getLong(KEY_LAST_CMD_TIMESTAMP, 0L)
-        if (timestampMs > lastAccepted) {
-            prefs.edit().putLong(KEY_LAST_CMD_TIMESTAMP, timestampMs).apply()
-        }
         val now = System.currentTimeMillis()
         // 22/9/2026: 35 DÍAS (antes 10 min). Con el buzón de comandos un mismo comando
         // puede llegar dos veces —por FCM y por el buzón— con horas o días de diferencia,
@@ -1301,7 +1292,11 @@ class CommandProcessor(private val context: Context) {
             .sortedByDescending { it.substringAfterLast(':', "0").toLongOrNull() ?: 0L }
             .take(MAX_PROCESSED_IDS)
             .toMutableSet()
-        prefs.edit().putStringSet("processed_command_ids", acotado).apply()
+        val editor = prefs.edit().putStringSet("processed_command_ids", acotado)
+        if (timestampMs > lastAccepted) {
+            editor.putLong(KEY_LAST_CMD_TIMESTAMP, timestampMs)
+        }
+        editor.commit()
     }
 
     private fun setStealthMode(enabled: Boolean) {

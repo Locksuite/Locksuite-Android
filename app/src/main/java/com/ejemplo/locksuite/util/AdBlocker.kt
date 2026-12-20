@@ -32,7 +32,7 @@ object AdBlocker {
         if (line.isEmpty() || line.startsWith("!")) return null
 
         // Si la línea contiene espacios (ej. "0.0.0.0 adserver.com"), extraemos el dominio (la última parte)
-        var domain = line.split(WS_REGEX).lastOrNull()?.lowercase()?.trim()
+        var domain = line.split(WS_REGEX).lastOrNull()?.lowercase(java.util.Locale.ROOT)?.trim()
         if (domain.isNullOrEmpty()) return null
 
         domain = domain
@@ -114,7 +114,7 @@ object AdBlocker {
     fun isBlocked(domain: String): Boolean {
         if (!isReady) return false
         
-        val clean = domain.lowercase().removeSuffix(".")
+        val clean = domain.lowercase(java.util.Locale.ROOT).removeSuffix(".")
         if (clean.length < 3 || !clean.contains('.')) return false
 
         // 1. Comprobación directa del dominio completo

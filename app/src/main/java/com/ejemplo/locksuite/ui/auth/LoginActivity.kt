@@ -275,10 +275,14 @@ fun LoginScreen(
         }
     }
 
-    BackHandler(enabled = showPinInput) {
+    fun closePinInput() {
         showPinInput = false
         inputPin = ""
         warningText = ""
+    }
+
+    BackHandler(enabled = showPinInput) {
+        closePinInput()
     }
 
     // Dummy block para forzar la lectura del trigger de idioma y recomponer dinámicamente
@@ -568,7 +572,7 @@ fun LoginScreen(
                                     }
                                     true
                                 }
-                                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                                Key.Enter, Key.NumPadEnter -> {
                                     if (inputPin.isNotEmpty()) {
                                         if (PinManager.verifyPin(context, inputPin)) {
                                             PinManager.resetAttempts(context)
@@ -627,7 +631,7 @@ fun LoginScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = { showPinInput = false },
+                        onClick = { closePinInput() },
                         modifier = Modifier
                             .size(48.dp)
                             .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)

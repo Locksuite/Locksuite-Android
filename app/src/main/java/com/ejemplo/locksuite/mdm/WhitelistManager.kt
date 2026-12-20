@@ -325,17 +325,18 @@ class WhitelistManager(private val context: Context) {
             }
 
             for ((pkg, state) in decisions) {
+                if (state != STATE_ALLOW) continue
+                for (d in allowedDomainsOf(pkg, custom)) rules[normalizeDomain(d)] = RuleType.ALLOW
+            }
+
+            for ((pkg, state) in decisions) {
                 if (state != STATE_BLOCK) continue
                 val todos = allowedDomainsOf(pkg, custom) + blockedDomainsOf(pkg, custom)
                 // FORCE_BLOCK garantiza que subdominios de infraestructura (ej. translate.googleapis.com)
                 // también queden bloqueados cuando se prohíbe la app, mientras que un dominio exacto
                 // de INFRASTRUCTURE vuelve a sobrescribirse en la pasada siguiente.
+                // Va DESPUÉS de STATE_ALLOW para que una app bloqueada siempre gane si comparte dominio.
                 for (d in todos) rules[normalizeDomain(d)] = RuleType.FORCE_BLOCK
-            }
-
-            for ((pkg, state) in decisions) {
-                if (state != STATE_ALLOW) continue
-                for (d in allowedDomainsOf(pkg, custom)) rules[normalizeDomain(d)] = RuleType.ALLOW
             }
 
             for (d in WhitelistCatalog.INFRASTRUCTURE) rules[normalizeDomain(d)] = RuleType.FORCE_ALLOW
@@ -1105,11 +1106,13 @@ class WhitelistManager(private val context: Context) {
                     ) {
                         WhitelistCatalog.entryFor(pkg)?.allow?.let { extraAllow.addAll(it) }
                     }
-                    if (catEntry?.status != WhitelistCatalogIo.STATUS_BLOCKED) {
-                        contribution.domainLists[pkg]?.let { dl ->
+                    contribution.domainLists[pkg]?.let { dl ->
+                        if (catEntry == null || (catEntry.status == WhitelistCatalogIo.STATUS_ENABLED &&
+                                    catEntry.access != WhitelistCatalogIo.ACCESS_NOWEB)
+                        ) {
                             extraAllow.addAll(dl.allow)
-                            extraBlock.addAll(dl.block)
                         }
+                        extraBlock.addAll(dl.block)
                     }
                 }
             } catch (e: Exception) {

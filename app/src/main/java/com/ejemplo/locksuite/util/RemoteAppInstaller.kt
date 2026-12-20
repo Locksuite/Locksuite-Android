@@ -85,7 +85,10 @@ object RemoteAppInstaller {
             return
         }
 
-        if (UpdateFlowManager.hasLiveFlow(ctx) || StoreInstallManager.state.value.key != null) {
+        if (UpdateFlowManager.hasLiveFlow(ctx) ||
+            PlayStoreSurgicalManager.isActive(ctx) ||
+            StoreInstallManager.state.value.key != null
+        ) {
             fail("Ya hay otra instalación o actualización en curso en este equipo.")
             return
         }

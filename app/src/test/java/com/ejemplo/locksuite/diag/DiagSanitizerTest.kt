@@ -187,4 +187,20 @@ class DiagSanitizerTest {
             DiagSanitizer.sanitizeTrace(sb.toString())
         }
     }
+
+    @Test
+    fun oculta_secretos_ampliados_e_ipv6_publicas_conservando_locales_y_horas() {
+        val msg = "ts=12:44:12 password=supersecret api_key=\"abc123\" pairing_code=482910 " +
+            "pub=2001:db8:85a3::8a2e:370:7334 local=fe80::1 ula=fd00::2 loop=::1"
+        val out = s(msg)
+        assertTrue(out, out.contains("12:44:12"))
+        assertFalse(out, out.contains("supersecret"))
+        assertFalse(out, out.contains("abc123"))
+        assertFalse(out, out.contains("482910"))
+        assertFalse(out, out.contains("2001:db8:85a3"))
+        assertTrue(out, out.contains("<ip6>"))
+        assertTrue(out, out.contains("fe80::1"))
+        assertTrue(out, out.contains("fd00::2"))
+        assertTrue(out, out.contains("::1"))
+    }
 }

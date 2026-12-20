@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.sp
 import com.ejemplo.locksuite.security.PinManager
 import com.ejemplo.locksuite.security.SessionManager
 import com.ejemplo.locksuite.ui.dashboard.DashboardActivity
+import com.ejemplo.locksuite.util.LocaleManager
+import kotlinx.coroutines.delay
 
 class SetupPinActivity : ComponentActivity() {
 
@@ -98,7 +100,11 @@ fun SetupPinScreen(onPinSet: (String) -> Unit) {
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+        delay(100L)
+        try {
+            focusRequester.requestFocus()
+        } catch (_: Exception) {
+        }
     }
 
     Column(
@@ -317,7 +323,7 @@ fun SetupPinScreen(onPinSet: (String) -> Unit) {
             }
         }
 
-        if (!isDeviceOwner) {
+        if (!isDeviceOwner && !com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
             OutlinedButton(
                 onClick = { showMultimediaDialog = true },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = accentOrange),
@@ -329,6 +335,28 @@ fun SetupPinScreen(onPinSet: (String) -> Unit) {
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+            TextButton(
+                onClick = {
+                    try {
+                        val dialIntent = android.content.Intent(android.content.Intent.ACTION_DIAL).apply {
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(dialIntent)
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Error al abrir el marcador", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            ) {
+                Text(
+                    text = "📞 " + LocaleManager.t("emergency_call"),
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
                 )
             }
         }

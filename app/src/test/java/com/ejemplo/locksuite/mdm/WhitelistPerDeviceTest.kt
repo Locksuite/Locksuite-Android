@@ -135,4 +135,24 @@ class WhitelistPerDeviceTest {
         assertEquals(RuleType.FORCE_ALLOW, trie.resolve("sub.example.com"))
         assertEquals(RuleType.FORCE_BLOCK, trie.resolve("api.waze.com"))
     }
+
+    @Test
+    fun buildRules_appBloqueadaGanaSobreAppPermitidaYCleanDomainListNormaliza() {
+        val cleaned = WhitelistCatalogIo.cleanDomainList(listOf("https://*.Example.COM/path?q=1", "sub.example.com:443."))
+        assertEquals(listOf("example.com", "sub.example.com"), cleaned)
+
+        val custom = mapOf(
+            "com.allow.app" to WhitelistManager.CustomApp("com.allow.app", "Allow", listOf("shared-test.example.org"), emptyList()),
+            "com.block.app" to WhitelistManager.CustomApp("com.block.app", "Block", listOf("shared-test.example.org"), emptyList())
+        )
+        val rules = WhitelistManager.buildRules(
+            decisions = mapOf(
+                "com.block.app" to WhitelistManager.STATE_BLOCK,
+                "com.allow.app" to WhitelistManager.STATE_ALLOW
+            ),
+            custom = custom,
+            includeSharedCdn = false
+        )
+        assertEquals(RuleType.FORCE_BLOCK, rules["shared-test.example.org"])
+    }
 }

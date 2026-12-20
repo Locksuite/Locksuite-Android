@@ -165,35 +165,42 @@ object WirelessDebugLocator {
     ): DiscoveredService? = withTimeoutOrNull(timeoutMs) {
         suspendCancellableCoroutine { cont ->
             val completed = AtomicBoolean(false)
-            lateinit var session: Closeable
-            session = startDiscovery(
+            val closed = AtomicBoolean(false)
+            val sessionRef = java.util.concurrent.atomic.AtomicReference<Closeable?>(null)
+            fun closeSession() {
+                if (closed.compareAndSet(false, true)) {
+                    try {
+                        sessionRef.getAndSet(null)?.close()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            val created = startDiscovery(
                 context = context,
                 serviceType = serviceType,
                 onResolved = { found ->
                     if (completed.compareAndSet(false, true)) {
-                        try {
-                            session.close()
-                        } catch (_: Exception) {
-                        }
+                        closeSession()
                         if (cont.isActive) cont.resume(found)
                     }
                 },
                 onFailure = {
                     if (completed.compareAndSet(false, true)) {
-                        try {
-                            session.close()
-                        } catch (_: Exception) {
-                        }
+                        closeSession()
                         if (cont.isActive) cont.resume(null)
                     }
                 }
             )
-            cont.invokeOnCancellation {
-                completed.set(true)
+            sessionRef.set(created)
+            if (closed.get() || completed.get()) {
                 try {
-                    session.close()
+                    sessionRef.getAndSet(null)?.close()
                 } catch (_: Exception) {
                 }
+            }
+            cont.invokeOnCancellation {
+                completed.set(true)
+                closeSession()
             }
         }
     }

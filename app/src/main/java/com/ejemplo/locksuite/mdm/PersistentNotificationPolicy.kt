@@ -66,12 +66,18 @@ object PersistentNotificationPolicy {
         sdkInt: Int
     ): Boolean = !policyEnabled && sdkInt >= 26
 
+    private fun monotonicNowMs(): Long = try {
+        android.os.SystemClock.elapsedRealtime()
+    } catch (_: Throwable) {
+        System.currentTimeMillis()
+    }
+
     /**
      * Marca temporalmente que [className] fue lanzado con `startForegroundService()` para que su
      * `onCreate()` promueva inmediatamente incluso antes de llegar a `onStartCommand()`.
      */
     @JvmStatic
-    fun markPendingForegroundStart(className: String, nowMs: Long = System.currentTimeMillis()) {
+    fun markPendingForegroundStart(className: String, nowMs: Long = monotonicNowMs()) {
         pendingForegroundStarts[className] = nowMs
     }
 
@@ -81,7 +87,7 @@ object PersistentNotificationPolicy {
     }
 
     @JvmStatic
-    fun consumePendingForegroundStart(className: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun consumePendingForegroundStart(className: String, nowMs: Long = monotonicNowMs()): Boolean {
         val ts = pendingForegroundStarts.remove(className) ?: return false
         return nowMs - ts in 0L..PENDING_FG_TTL_MS
     }

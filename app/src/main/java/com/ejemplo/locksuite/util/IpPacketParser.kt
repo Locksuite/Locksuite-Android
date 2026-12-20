@@ -34,9 +34,9 @@ object IpPacketParser {
             val protocol = buffer[9].toInt() and 0xFF
             if (protocol != PROTO_UDP) return null // Solo UDP
 
-            // Rechazar fragmentos IPv4 no iniciales (offset != 0): no contienen cabecera UDP válida
+            // Rechazar fragmentos IPv4 (MF=1 o offset != 0): no contienen datagrama UDP completo
             val flagsAndFragOffset = ((buffer[6].toInt() and 0xFF) shl 8) or (buffer[7].toInt() and 0xFF)
-            if ((flagsAndFragOffset and 0x1FFF) != 0) return null
+            if ((flagsAndFragOffset and 0x3FFF) != 0) return null
 
             val sourceIp = InetAddress.getByAddress(buffer.copyOfRange(12, 16))
             val destIp = InetAddress.getByAddress(buffer.copyOfRange(16, 20))
@@ -54,7 +54,8 @@ object IpPacketParser {
 
             val payloadStart = ipHeaderLength + udpHeaderLength
             if (payloadStart > safeLen) return null
-            val payloadEnd = (ipHeaderLength + udpLength).coerceAtMost(safeLen)
+            if (ipHeaderLength + udpLength > safeLen) return null
+            val payloadEnd = ipHeaderLength + udpLength
             if (payloadEnd < payloadStart) return null
             val payload = buffer.copyOfRange(payloadStart, payloadEnd)
 
@@ -82,7 +83,8 @@ object IpPacketParser {
 
             val payloadStart = ipHeaderLength + udpHeaderLength
             if (payloadStart > safeLen) return null
-            val payloadEnd = (ipHeaderLength + udpLength).coerceAtMost(safeLen)
+            if (ipHeaderLength + udpLength > safeLen) return null
+            val payloadEnd = ipHeaderLength + udpLength
             if (payloadEnd < payloadStart) return null
             val payload = buffer.copyOfRange(payloadStart, payloadEnd)
 

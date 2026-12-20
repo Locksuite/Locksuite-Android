@@ -71,6 +71,7 @@ class AdbAuthKey private constructor(private val keyPair: KeyPair) {
             0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
         )
 
+        @Synchronized
         fun loadOrCreate(context: Context): AdbAuthKey {
             val dir = context.noBackupFilesDir
             val privFile = File(dir, PRIVATE_KEY_FILE)
@@ -89,9 +90,18 @@ class AdbAuthKey private constructor(private val keyPair: KeyPair) {
             val kpg = KeyPairGenerator.getInstance("RSA")
             kpg.initialize(KEY_LENGTH_BITS)
             val kp = kpg.generateKeyPair()
-            privFile.writeBytes(kp.private.encoded)
-            pubFile.writeBytes(kp.public.encoded)
+            writeAtomic(privFile, kp.private.encoded)
+            writeAtomic(pubFile, kp.public.encoded)
             return AdbAuthKey(kp)
+        }
+
+        private fun writeAtomic(target: File, bytes: ByteArray) {
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
         }
 
         internal fun encodeAndroidRsaPublicKey(

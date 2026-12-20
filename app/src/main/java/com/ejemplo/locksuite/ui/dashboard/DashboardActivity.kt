@@ -4220,10 +4220,15 @@ fun DnsActivityTabContent(context: Context) {
                     value = newDomainText,
                     onValueChange = { newDomainText = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Ej: ejemplo.com") },
+                    placeholder = { Text("Ej: ejemplo.com", color = Color.White.copy(alpha = 0.55f)) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedPlaceholderColor = Color.White.copy(alpha = 0.55f),
+                        unfocusedPlaceholderColor = Color.White.copy(alpha = 0.55f),
                         focusedBorderColor = Color(0xFFFF6D00),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
                         cursorColor = Color(0xFFFF6D00)
                     )
                 )
@@ -4338,11 +4343,18 @@ fun DnsActivityTabContent(context: Context) {
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                placeholder = { Text("Buscar dominio...") },
-                leadingIcon = { Icon(Icons.Default.Search, "Buscar") },
+                placeholder = { Text("Buscar dominio...", color = Color.White.copy(alpha = 0.55f)) },
+                leadingIcon = { Icon(Icons.Default.Search, "Buscar", tint = Color.White.copy(alpha = 0.75f)) },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedPlaceholderColor = Color.White.copy(alpha = 0.55f),
+                    unfocusedPlaceholderColor = Color.White.copy(alpha = 0.55f),
+                    focusedLeadingIconColor = Color.White.copy(alpha = 0.75f),
+                    unfocusedLeadingIconColor = Color.White.copy(alpha = 0.75f),
                     focusedBorderColor = Color(0xFFFF6D00),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
                     cursorColor = Color(0xFFFF6D00)
                 )
             )

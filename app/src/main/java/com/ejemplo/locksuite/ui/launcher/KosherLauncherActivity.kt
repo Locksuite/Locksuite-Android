@@ -400,7 +400,17 @@ class KosherLauncherActivity : ComponentActivity() {
                 if (nokiaEnMenu) abrirSeleccionNokia() else nokiaEnMenu = true
                 return true
             }
-            android.view.KeyEvent.KEYCODE_SOFT_RIGHT,
+            android.view.KeyEvent.KEYCODE_SOFT_RIGHT -> {
+                if (nokiaEnMenu) {
+                    nokiaEnMenu = false
+                } else {
+                    try {
+                        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                        dpm.lockNow()
+                    } catch (_: Exception) {}
+                }
+                return true
+            }
             android.view.KeyEvent.KEYCODE_BACK -> {
                 // Atrás vuelve al inicio; desde el inicio no hace nada (el launcher es fijo).
                 nokiaEnMenu = false
@@ -581,10 +591,12 @@ class KosherLauncherActivity : ComponentActivity() {
     }
 
     private fun updateTime() {
-        val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-        currentTime = sdf.format(Date())
-        if (nokiaKeypadMode) {
-            actualizarFechaNokia()
+        runOnUiThread {
+            val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
+            currentTime = sdf.format(Date())
+            if (nokiaKeypadMode) {
+                actualizarFechaNokia()
+            }
         }
     }
 

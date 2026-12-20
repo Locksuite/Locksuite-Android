@@ -81,4 +81,15 @@ class DownloadResumePolicyTest {
         assertEquals(0L, DownloadResumePolicy.remainingBytesNeeded(1000L, 1500L))
         assertEquals(1000L, DownloadResumePolicy.remainingBytesNeeded(1000L, -50L))
     }
+
+    @Test
+    fun parseContentRange416Total_extractsPositiveTotalAndRejectsInvalid() {
+        assertEquals(4096L, DownloadResumePolicy.parseContentRange416Total("bytes */4096"))
+        assertEquals(123456L, DownloadResumePolicy.parseContentRange416Total("  BYTES */123456 "))
+        assertEquals(-1L, DownloadResumePolicy.parseContentRange416Total(null))
+        assertEquals(-1L, DownloadResumePolicy.parseContentRange416Total(""))
+        assertEquals(-1L, DownloadResumePolicy.parseContentRange416Total("bytes */0"))
+        assertEquals(-1L, DownloadResumePolicy.parseContentRange416Total("bytes */*"))
+        assertEquals(-1L, DownloadResumePolicy.parseContentRange416Total("bytes 0-10/100"))
+    }
 }

@@ -934,7 +934,7 @@ object UpdateFlowManager {
 
         // B.97: hasLiveFlow y no isRunning — un flujo por la Tienda está abierto sin la
         // marca de instalación prendida, y uno muerto no tiene que trabar los pedidos nuevos.
-        if (hasLiveFlow(ctx)) {
+        if (hasLiveFlow(ctx) || PlayStoreSurgicalManager.isActive(ctx)) {
             val other = currentPackage(ctx)
             val enCurso = if (isInstallMode(ctx)) "una instalacion" else "una actualizacion"
             return if (other == packageName) {
@@ -1243,6 +1243,7 @@ object UpdateFlowManager {
         val ctx = context.applicationContext
         PlayUpdateSessionWatcher.start(
             ctx, packageName,
+            owner = "update_flow",
             onProgress = { pct -> setStage(ctx, STAGE_DOWNLOADING, "Descargando... $pct%", progress = pct) },
             onFinished = { ok ->
                 if (ok) {
@@ -1578,7 +1579,7 @@ object UpdateFlowManager {
 
         Log.i(TAG, "Cerrando flujo de actualizacion: result=$result pkg=$pkg running=$wasRunning route=$route")
 
-        PlayUpdateSessionWatcher.stop(ctx)
+        PlayUpdateSessionWatcher.stop(ctx, owner = "update_flow")
         val service = LockSuiteAccessibilityService.instance
         service?.stopUpdateTicker()
 

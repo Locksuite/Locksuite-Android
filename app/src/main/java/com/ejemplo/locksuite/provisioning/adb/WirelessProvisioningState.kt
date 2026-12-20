@@ -3,6 +3,7 @@ package com.ejemplo.locksuite.provisioning.adb
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Estado observable en proceso del aprovisionamiento ADB inalámbrico (emparejamiento y conexión TLS).
@@ -45,7 +46,7 @@ object WirelessProvisioningState {
     fun current(): Snapshot = _snapshot.value
 
     fun update(transform: (Snapshot) -> Snapshot) {
-        _snapshot.value = transform(_snapshot.value)
+        _snapshot.update(transform)
     }
 
     fun reset() {

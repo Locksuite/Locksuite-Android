@@ -131,4 +131,19 @@ class PlayStoreSurgicalPolicyTest {
         assertTrue(PlayStoreSurgicalPolicy.titlesLikelyMatch("Waze", "Waze Navigation & Live Traffic"))
         assertFalse(PlayStoreSurgicalPolicy.titlesLikelyMatch("WhatsApp Messenger", "Roblox"))
     }
+
+    @Test
+    fun titlesLikelyMatch_allowsDisjointScriptsAndHebrewKeywordsRecognized() {
+        assertTrue(PlayStoreSurgicalPolicy.titlesLikelyMatch("WhatsApp", "וואטסאפ"))
+        assertFalse(PlayStoreSurgicalPolicy.titlesLikelyMatch("WhatsApp", "Telegram"))
+        assertTrue(PlayStoreSurgicalPolicy.isPromoDismissButton("לא תודה"))
+        assertTrue(PlayStoreSurgicalPolicy.isPromoDismissButton("לא עכשיו"))
+        val heAuth = ScreenSignals(
+            packageName = "com.google.android.gms",
+            allTexts = listOf("חשבון Google", "הזן את הסיסמה"),
+            hasTargetActionButton = false,
+            hasProgressOrCancel = false
+        )
+        assertEquals(ScreenDecision.PASS_THROUGH_AUTH, PlayStoreSurgicalPolicy.classifyScreen(heAuth))
+    }
 }

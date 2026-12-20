@@ -58,6 +58,64 @@ class AppController(private val context: Context) {
             eligibleCacheAt = 0L
             eligibleCacheSize = 0
         }
+
+        internal const val EXTRA_RESTORE_UNINSTALL_RESTRICTION =
+            "com.ejemplo.locksuite.extra.RESTORE_UNINSTALL_RESTRICTION"
+        private const val KEY_UNINSTALL_IN_FLIGHT_UNTIL_ELAPSED = "mdm_uninstall_in_flight_until_elapsed"
+        private const val UNINSTALL_WINDOW_MS = 15_000L
+        private val uninstallWindowLock = Any()
+        private var inFlightUninstalls = 0
+        private val uninstallHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        private var uninstallSafetyRunnable: Runnable? = null
+
+        fun isUninstallInFlight(context: Context): Boolean = synchronized(uninstallWindowLock) {
+            if (inFlightUninstalls > 0) return true
+            val untilElapsed = try {
+                PrefsHelper.getMdmPrefs(context).getLong(KEY_UNINSTALL_IN_FLIGHT_UNTIL_ELAPSED, 0L)
+            } catch (_: Exception) {
+                0L
+            }
+            if (untilElapsed <= 0L) return false
+            val remaining = untilElapsed - android.os.SystemClock.elapsedRealtime()
+            remaining in 1L..UNINSTALL_WINDOW_MS
+        }
+
+        fun onUninstallCompleted(context: Context) {
+            restoreDisallowUninstallIfNeeded(context.applicationContext, forceReset = false)
+        }
+
+        private fun restoreDisallowUninstallIfNeeded(appCtx: Context, forceReset: Boolean) {
+            val shouldRestore = synchronized(uninstallWindowLock) {
+                inFlightUninstalls = if (forceReset) 0 else (inFlightUninstalls - 1).coerceAtLeast(0)
+                if (inFlightUninstalls > 0) {
+                    false
+                } else {
+                    uninstallSafetyRunnable?.let { uninstallHandler.removeCallbacks(it) }
+                    uninstallSafetyRunnable = null
+                    try {
+                        PrefsHelper.getMdmPrefs(appCtx).edit()
+                            .remove(KEY_UNINSTALL_IN_FLIGHT_UNTIL_ELAPSED)
+                            .commit()
+                    } catch (_: Exception) {}
+                    true
+                }
+            }
+            if (!shouldRestore) return
+            try {
+                val prefs = PrefsHelper.getMdmPrefs(appCtx)
+                if (prefs.getBoolean("locksuite_purged", false)) return
+                val pmgr = PolicyManager(appCtx)
+                if (pmgr.isRestrictionEnabled(android.os.UserManager.DISALLOW_UNINSTALL_APPS) &&
+                    !pmgr.isLockSuiteSuspended()
+                ) {
+                    val dpm = appCtx.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                    val admin = ComponentName(appCtx, DeviceAdminReceiver::class.java)
+                    dpm.addUserRestriction(admin, android.os.UserManager.DISALLOW_UNINSTALL_APPS)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppController", "No se pudo restaurar DISALLOW_UNINSTALL_APPS: ${e.message}")
+            }
+        }
     }
 
     /**
@@ -292,11 +350,7 @@ class AppController(private val context: Context) {
         // 28/10/2026 (B.99): Google Play no se oculta con una actualización POR GOOGLE PLAY en
         // curso — ocultarla la cierra en el acto y el flujo queda reabriéndola sin fin. Se
         // anota la intención y la aplica el cierre del flujo (restoreInstallRestrictions).
-        if (hide && packageName == PKG_PLAY_STORE &&
-            (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
-                TempInstallWindowManager.isActive(context) ||
-                try { PolicyManager(context).isPlayStoreOpenNoImagesEffective() } catch (_: Exception) { false })
-        ) {
+        if (hide && packageName == PKG_PLAY_STORE && PolicyManager.mustKeepPlayStoreOpen(context)) {
             PrefsHelper.getMdmPrefs(context).edit().putBoolean("hide_$packageName", true).apply()
             android.util.Log.i("AppController", "Ocultar Google Play: diferido hasta que termine la actualización o ventana temporal")
             return true
@@ -404,11 +458,7 @@ class AppController(private val context: Context) {
         // 28/10/2026 (B.99): ídem hideApp — Google Play no se suspende en medio de una
         // actualización por Google Play ("app en pausa" en vez de la ficha). Queda la
         // intención; la aplica el cierre del flujo.
-        if (suspend && packageName == PKG_PLAY_STORE &&
-            (com.ejemplo.locksuite.util.UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
-                TempInstallWindowManager.isActive(context) ||
-                try { PolicyManager(context).isPlayStoreOpenNoImagesEffective() } catch (_: Exception) { false })
-        ) {
+        if (suspend && packageName == PKG_PLAY_STORE && PolicyManager.mustKeepPlayStoreOpen(context)) {
             prefs.edit().putBoolean("suspend_$packageName", true).apply()
             android.util.Log.i("AppController", "Suspender Google Play: diferido hasta que termine la actualización o ventana temporal")
             return true
@@ -544,23 +594,50 @@ class AppController(private val context: Context) {
             android.util.Log.w("AppController", "Se rechazó desinstalar app crítica/protegida: $packageName")
             return false
         }
+        val appCtx = context.applicationContext
         val policyManager = PolicyManager(context)
+        val shouldRestore = try {
+            policyManager.isRestrictionEnabled(android.os.UserManager.DISALLOW_UNINSTALL_APPS) &&
+                !policyManager.isLockSuiteSuspended()
+        } catch (_: Exception) {
+            false
+        }
         val hadDisallowUninstall = try {
             dpm.getUserRestrictions(adminComponent)
                 .getBoolean(android.os.UserManager.DISALLOW_UNINSTALL_APPS, false)
         } catch (_: Exception) {
             false
         }
-        if (hadDisallowUninstall) {
-            try {
-                dpm.clearUserRestriction(adminComponent, android.os.UserManager.DISALLOW_UNINSTALL_APPS)
-            } catch (e: Exception) {
-                android.util.Log.w("AppController", "No se pudo levantar temporalmente DISALLOW_UNINSTALL_APPS: ${e.message}")
+        val restoreAfterAsync = hadDisallowUninstall || (shouldRestore && isUninstallInFlight(context))
+        if (restoreAfterAsync) {
+            synchronized(uninstallWindowLock) {
+                inFlightUninstalls++
+                try {
+                    PrefsHelper.getMdmPrefs(appCtx).edit()
+                        .putLong(
+                            KEY_UNINSTALL_IN_FLIGHT_UNTIL_ELAPSED,
+                            android.os.SystemClock.elapsedRealtime() + UNINSTALL_WINDOW_MS
+                        )
+                        .commit()
+                } catch (_: Exception) {}
+                uninstallSafetyRunnable?.let { uninstallHandler.removeCallbacks(it) }
+                val safety = Runnable { restoreDisallowUninstallIfNeeded(appCtx, forceReset = true) }
+                uninstallSafetyRunnable = safety
+                uninstallHandler.postDelayed(safety, UNINSTALL_WINDOW_MS)
+            }
+            if (hadDisallowUninstall) {
+                try {
+                    dpm.clearUserRestriction(adminComponent, android.os.UserManager.DISALLOW_UNINSTALL_APPS)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppController", "No se pudo levantar temporalmente DISALLOW_UNINSTALL_APPS: ${e.message}")
+                }
             }
         }
         return try {
             val packageInstaller = pm.packageInstaller
-            val intent = Intent(context, com.ejemplo.locksuite.receiver.UninstallReceiver::class.java)
+            val intent = Intent(context, com.ejemplo.locksuite.receiver.UninstallReceiver::class.java).apply {
+                putExtra(EXTRA_RESTORE_UNINSTALL_RESTRICTION, restoreAfterAsync)
+            }
             val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
             } else {
@@ -576,18 +653,10 @@ class AppController(private val context: Context) {
             true
         } catch (e: Exception) {
             e.printStackTrace()
-            false
-        } finally {
-            if (hadDisallowUninstall &&
-                policyManager.isRestrictionEnabled(android.os.UserManager.DISALLOW_UNINSTALL_APPS) &&
-                !policyManager.isLockSuiteSuspended()
-            ) {
-                try {
-                    dpm.addUserRestriction(adminComponent, android.os.UserManager.DISALLOW_UNINSTALL_APPS)
-                } catch (e: Exception) {
-                    android.util.Log.w("AppController", "No se pudo restaurar DISALLOW_UNINSTALL_APPS: ${e.message}")
-                }
+            if (restoreAfterAsync) {
+                onUninstallCompleted(appCtx)
             }
+            false
         }
     }
 

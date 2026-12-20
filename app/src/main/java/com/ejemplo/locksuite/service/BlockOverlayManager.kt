@@ -394,7 +394,12 @@ class BlockOverlayManager(private val service: AccessibilityService) {
     @Volatile private var surgicalAuthChip: android.view.View? = null
     private var surgicalLastTopPx: Int = -1
     private var surgicalLastBottomPx: Int = -1
-    private var surgicalLastFallback: Boolean = false
+    private var surgicalLastShowScroll: Boolean = false
+    private var surgicalLastShowRetry: Boolean = false
+    private var surgicalLastTitle: String = ""
+    private var surgicalOnScroll: (() -> Unit)? = null
+    private var surgicalOnRetry: (() -> Unit)? = null
+    private var surgicalOnReturn: (() -> Unit)? = null
     private var surgicalLastMode: Int = 0 // 0=none, 1=loading, 2=curtains, 3=authchip
 
     fun isBlockingMessageVisible(): Boolean = blockingView != null
@@ -749,6 +754,9 @@ class BlockOverlayManager(private val service: AccessibilityService) {
         onMain {
             removeSurgicalLoading()
             removeSurgicalAuthChip()
+            surgicalOnScroll = onScroll
+            surgicalOnRetry = onRetry
+            surgicalOnReturn = onReturnToStore
             val topH = topCurtainBottomPx.coerceAtLeast(1)
             val botY = bottomCurtainTopPx.coerceAtLeast(topH + 20)
             val botH = (realScreenHeightPx - botY + 120).coerceAtLeast(80)
@@ -757,14 +765,18 @@ class BlockOverlayManager(private val service: AccessibilityService) {
             val existingBot = surgicalBottomCurtain
             if (existingTop != null && existingBot != null && surgicalLastMode == 2 &&
                 surgicalLastTopPx == topH && surgicalLastBottomPx == botY &&
-                surgicalLastFallback == (showScrollBtn || showRetryBtn)
+                surgicalLastShowScroll == showScrollBtn &&
+                surgicalLastShowRetry == showRetryBtn &&
+                surgicalLastTitle == appTitle
             ) {
                 existingBot.findViewWithTag<android.widget.TextView>("sc_status")?.text = statusLine
                 return@onMain
             }
 
             if (existingTop != null && existingBot != null && surgicalLastMode == 2 &&
-                surgicalLastFallback == (showScrollBtn || showRetryBtn)
+                surgicalLastShowScroll == showScrollBtn &&
+                surgicalLastShowRetry == showRetryBtn &&
+                surgicalLastTitle == appTitle
             ) {
                 try {
                     val tp = existingTop.layoutParams as WindowManager.LayoutParams
@@ -864,7 +876,7 @@ class BlockOverlayManager(private val service: AccessibilityService) {
                         setTextColor(Color.WHITE)
                         setBackgroundColor(Color.parseColor("#1E3A5F"))
                         setPadding(dp(14), dp(8), dp(14), dp(8))
-                        setOnClickListener { onScroll() }
+                        setOnClickListener { surgicalOnScroll?.invoke() }
                     }, android.widget.LinearLayout.LayoutParams(
                         android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
                         android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
@@ -878,7 +890,7 @@ class BlockOverlayManager(private val service: AccessibilityService) {
                         setTextColor(Color.WHITE)
                         setBackgroundColor(Color.parseColor("#1E3A5F"))
                         setPadding(dp(14), dp(8), dp(14), dp(8))
-                        setOnClickListener { onRetry() }
+                        setOnClickListener { surgicalOnRetry?.invoke() }
                     }, android.widget.LinearLayout.LayoutParams(
                         android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
                         android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
@@ -891,7 +903,7 @@ class BlockOverlayManager(private val service: AccessibilityService) {
                     setTextColor(Color.WHITE)
                     setBackgroundColor(Color.parseColor("#334155"))
                     setPadding(dp(16), dp(8), dp(16), dp(8))
-                    setOnClickListener { onReturnToStore() }
+                    setOnClickListener { surgicalOnReturn?.invoke() }
                 })
 
                 addView(btnRow)
@@ -917,12 +929,14 @@ class BlockOverlayManager(private val service: AccessibilityService) {
 
             try {
                 windowManager.addView(topView, topParams)
-                windowManager.addView(botView, botParams)
                 surgicalTopCurtain = topView
+                windowManager.addView(botView, botParams)
                 surgicalBottomCurtain = botView
                 surgicalLastTopPx = topH
                 surgicalLastBottomPx = botY
-                surgicalLastFallback = showScrollBtn || showRetryBtn
+                surgicalLastShowScroll = showScrollBtn
+                surgicalLastShowRetry = showRetryBtn
+                surgicalLastTitle = appTitle
                 surgicalLastMode = 2
             } catch (e: Exception) {
                 android.util.Log.e("LockSuite_Overlay", "Error mostrando cortinas quirúrgicas: ${e.message}", e)
@@ -1016,6 +1030,12 @@ class BlockOverlayManager(private val service: AccessibilityService) {
         surgicalBottomCurtain = null
         surgicalLastTopPx = -1
         surgicalLastBottomPx = -1
+        surgicalLastShowScroll = false
+        surgicalLastShowRetry = false
+        surgicalLastTitle = ""
+        surgicalOnScroll = null
+        surgicalOnRetry = null
+        surgicalOnReturn = null
         if (t != null) try { windowManager.removeView(t) } catch (_: Exception) {}
         if (b != null) try { windowManager.removeView(b) } catch (_: Exception) {}
     }

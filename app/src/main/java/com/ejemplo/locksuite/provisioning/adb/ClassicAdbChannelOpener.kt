@@ -172,15 +172,7 @@ object ClassicAdbChannelOpener {
 
     private fun runCommand(cmd: Array<String>, timeoutMs: Long): String {
         val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-        val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        if (!finished) {
-            proc.destroyForcibly()
-            return ""
-        }
-        return try {
-            proc.inputStream.bufferedReader().readText()
-        } catch (_: Exception) {
-            ""
-        }
+        return com.ejemplo.locksuite.provisioning.LocalProvisioningProbe
+            .readProcessOutputBounded(proc, timeoutMs) ?: ""
     }
 }

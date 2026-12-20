@@ -541,8 +541,7 @@ object EmbeddedBrowserDetector {
         }
         if (act.contains("chrometabbed") ||
             act.contains("sbrowsermain") ||
-            act.contains("fenix.homeactivity") ||
-            act.contains("browseractivity")
+            act.contains("fenix.homeactivity")
         ) {
             return false
         }
@@ -663,6 +662,26 @@ object EmbeddedBrowserDetector {
      */
     fun pareceUrl(texto: String?): Boolean = extractUrlInfo(texto) != null
 
+    private val BLOCKED_GOOGLE_ACCOUNTS_PREFIXES = listOf(
+        "/signup",
+        "/createaccount",
+        "/manageaccount",
+        "/myaccount",
+        "/b",
+        "/v3/signin/signup",
+        "/signin/v2/signup",
+        "/lifecycle",
+        "/tos",
+        "/logout"
+    )
+
+    private fun isBlockedGoogleAccountsPath(path: String): Boolean {
+        val p = path.lowercase(java.util.Locale.ROOT)
+        return BLOCKED_GOOGLE_ACCOUNTS_PREFIXES.any { pref ->
+            p == pref || p.startsWith("$pref/") || p.startsWith("$pref?")
+        }
+    }
+
     /**
      * Whitelist técnica acotada para IAB / Custom Tabs: OAuth/SSO, Captcha, pasarelas de pago/3DS
      * y portales cautivos locales. Nunca habilita buscadores ni redes sociales.
@@ -671,10 +690,7 @@ object EmbeddedBrowserDetector {
         val h = url.host
         if (h == "localhost" || isPrivateIpv4(h)) return true
         if (h == "accounts.google.com") {
-            val p = url.path
-            if (p.startsWith("/v3/signin/signup") || p.startsWith("/signin/v2/signup") ||
-                p.startsWith("/lifecycle") || p.startsWith("/tos")
-            ) {
+            if (isBlockedGoogleAccountsPath(url.path)) {
                 return false
             }
             return true
@@ -699,10 +715,7 @@ object EmbeddedBrowserDetector {
         if (h == "www.google.com" && (url.path.startsWith("/recaptcha") || url.path.startsWith("/accounts/setosid"))) {
             return false
         }
-        if (h == "accounts.google.com" && (url.path.startsWith("/v3/signin/signup") ||
-                url.path.startsWith("/signin/v2/signup") || url.path.startsWith("/lifecycle") ||
-                url.path.startsWith("/tos"))
-        ) {
+        if (h == "accounts.google.com" && isBlockedGoogleAccountsPath(url.path)) {
             return true
         }
         if (WebViewPolicy.isGloballyBlacklisted(h)) return true

@@ -10,6 +10,8 @@ import java.security.SecureRandom
 
 object PinManager {
 
+    private val cacheLock = Any()
+
     @Volatile private var cachedCredentials: PublishableCredentials? = null
     @Volatile private var credentialsLoaded = false
     @Volatile private var cachedCloudAcked: String? = null
@@ -31,17 +33,19 @@ object PinManager {
     fun saveAdminPin(context: Context, pin: String) {
         val salt = generateSalt()
         val hash = hashPin(pin, salt)
-        val prefs = PrefsHelper.getEncryptedPrefs(context)
         val saltStr = Base64.encodeToString(salt, Base64.NO_WRAP)
-        prefs.edit()
-            .putString(Constants.KEY_PIN_HASH, hash)
-            .putString(Constants.KEY_PIN_SALT, saltStr)
-            .commit()
-        PrefsHelper.getMdmPrefs(context).edit()
-            .putBoolean("pin_configured_mirror", true)
-            .apply()
-        credentialsLoaded = false
-        cachedCredentials = null
+        synchronized(cacheLock) {
+            val prefs = PrefsHelper.getEncryptedPrefs(context)
+            prefs.edit()
+                .putString(Constants.KEY_PIN_HASH, hash)
+                .putString(Constants.KEY_PIN_SALT, saltStr)
+                .commit()
+            PrefsHelper.getMdmPrefs(context).edit()
+                .putBoolean("pin_configured_mirror", true)
+                .apply()
+            credentialsLoaded = false
+            cachedCredentials = null
+        }
 
         // Generar (si todavía no existe) el código de recuperación de emergencia
         // por dispositivo y sincronizarlo al panel web. La configuración del PIN
@@ -88,16 +92,18 @@ object PinManager {
         }
         if (salt.size < 8 || hash.size != 32) return false
 
-        val prefs = PrefsHelper.getEncryptedPrefs(context)
-        prefs.edit()
-            .putString(Constants.KEY_PIN_HASH, hashB64)
-            .putString(Constants.KEY_PIN_SALT, saltB64)
-            .commit()
-        PrefsHelper.getMdmPrefs(context).edit()
-            .putBoolean("pin_configured_mirror", true)
-            .commit()
-        credentialsLoaded = false
-        cachedCredentials = null
+        synchronized(cacheLock) {
+            val prefs = PrefsHelper.getEncryptedPrefs(context)
+            prefs.edit()
+                .putString(Constants.KEY_PIN_HASH, hashB64)
+                .putString(Constants.KEY_PIN_SALT, saltB64)
+                .commit()
+            PrefsHelper.getMdmPrefs(context).edit()
+                .putBoolean("pin_configured_mirror", true)
+                .commit()
+            credentialsLoaded = false
+            cachedCredentials = null
+        }
 
         try {
             getOrCreateRecoveryCode(context)
@@ -114,10 +120,48 @@ object PinManager {
     }
 
     /**
+     * Aplica un cambio de PIN remoto de forma atómica respecto de la caché en memoria y marca
+     * el verificador actualizado como confirmado en la nube (el panel ya lo escribió).
+     */
+    fun applyRemotePinHash(
+        context: Context,
+        newHash: String,
+        newSalt: String,
+        cmdTs: Long,
+        keyPinChangedAt: String
+    ): PublishableCredentials? = synchronized(cacheLock) {
+        val prefs = PrefsHelper.getEncryptedPrefs(context)
+        val prevChangedAt = prefs.getLong(keyPinChangedAt, 0L)
+        val newChangedAt = maxOf(prevChangedAt, cmdTs)
+        val edit = prefs.edit()
+            .putString(Constants.KEY_PIN_HASH, newHash)
+            .putString(Constants.KEY_PIN_SALT, newSalt)
+        if (newChangedAt > 0L) {
+            edit.putLong(keyPinChangedAt, newChangedAt)
+        }
+        edit.commit()
+        PrefsHelper.getMdmPrefs(context)
+            .edit()
+            .putBoolean("pin_configured_mirror", true)
+            .commit()
+        credentialsLoaded = false
+        cachedCredentials = null
+        val creds = credentialsForSyncLocked(context)
+        if (creds != null) {
+            markPublishedToCloudLocked(context, creds.key())
+        }
+        creds
+    }
+
+    /**
      * Lo que hay que tener publicado en la nube para este equipo, o `null` si todavía no tiene
      * PIN (en ese caso no hay nada que publicar: publicar vacío borraría un verificador bueno).
      */
-    fun credentialsForSync(context: Context): PublishableCredentials? {
+    fun credentialsForSync(context: Context): PublishableCredentials? = synchronized(cacheLock) {
+        credentialsForSyncLocked(context)
+    }
+
+    private fun credentialsForSyncLocked(context: Context): PublishableCredentials? {
         if (credentialsLoaded) return cachedCredentials
         val prefs = PrefsHelper.getEncryptedPrefs(context)
         val hash = prefs.getString(Constants.KEY_PIN_HASH, null)
@@ -134,16 +178,20 @@ object PinManager {
     }
 
     /** Clave de las credenciales cuya publicación confirmó el servidor la última vez; `null` si nunca. */
-    fun cloudAckedKey(context: Context): String? {
+    fun cloudAckedKey(context: Context): String? = synchronized(cacheLock) {
         if (cloudAckedLoaded) return cachedCloudAcked
         val acked = PrefsHelper.getEncryptedPrefs(context).getString(Constants.KEY_PIN_CLOUD_ACKED, null)
         cachedCloudAcked = acked
         cloudAckedLoaded = true
-        return acked
+        acked
     }
 
     /** Anota que el servidor confirmó haber recibido [credentialsKey]. Solo lo llama quien vio la confirmación. */
-    fun markPublishedToCloud(context: Context, credentialsKey: String) {
+    fun markPublishedToCloud(context: Context, credentialsKey: String) = synchronized(cacheLock) {
+        markPublishedToCloudLocked(context, credentialsKey)
+    }
+
+    private fun markPublishedToCloudLocked(context: Context, credentialsKey: String) {
         PrefsHelper.getEncryptedPrefs(context).edit()
             .putString(Constants.KEY_PIN_CLOUD_ACKED, credentialsKey)
             .commit()
@@ -193,22 +241,25 @@ object PinManager {
      * "maestro" fijo que antes era igual en todos los celulares.
      */
     fun getOrCreateRecoveryCode(context: Context): String {
-        val prefs = PrefsHelper.getEncryptedPrefs(context)
-        prefs.getString(Constants.KEY_RECOVERY_PLAINTEXT_CACHE, null)?.let { return it }
+        val code = synchronized(cacheLock) {
+            val prefs = PrefsHelper.getEncryptedPrefs(context)
+            prefs.getString(Constants.KEY_RECOVERY_PLAINTEXT_CACHE, null)?.let { return it }
 
-        val rng = SecureRandom()
-        val code = (1..10).map { rng.nextInt(10) }.joinToString("")
-        val salt = generateSalt()
-        val hash = hashPin(code, salt)
-        val saltStr = Base64.encodeToString(salt, Base64.NO_WRAP)
+            val rng = SecureRandom()
+            val generated = (1..10).map { rng.nextInt(10) }.joinToString("")
+            val salt = generateSalt()
+            val hash = hashPin(generated, salt)
+            val saltStr = Base64.encodeToString(salt, Base64.NO_WRAP)
 
-        prefs.edit()
-            .putString(Constants.KEY_RECOVERY_HASH, hash)
-            .putString(Constants.KEY_RECOVERY_SALT, saltStr)
-            .putString(Constants.KEY_RECOVERY_PLAINTEXT_CACHE, code)
-            .commit()
-        credentialsLoaded = false
-        cachedCredentials = null
+            prefs.edit()
+                .putString(Constants.KEY_RECOVERY_HASH, hash)
+                .putString(Constants.KEY_RECOVERY_SALT, saltStr)
+                .putString(Constants.KEY_RECOVERY_PLAINTEXT_CACHE, generated)
+                .commit()
+            credentialsLoaded = false
+            cachedCredentials = null
+            generated
+        }
 
         if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
             try {

@@ -16,6 +16,7 @@ class LockSuiteFirebaseService : FirebaseMessagingService() {
         // el proceso, vuelve a levantar el Watchdog y la VPN, y avisa que está vivo. NO es un
         // comando: sin firma, sin PIN, sin ACK y no ejecuta ninguna acción del panel.
         if (message.data["wake"] == "1") {
+            if (com.ejemplo.locksuite.util.FirebaseDeviceSync.isSyncBlocked(this)) return
             com.ejemplo.locksuite.diag.DiagLog.firstEntry("FCM WAKE del servidor")
             com.ejemplo.locksuite.LockSuiteApplication.ensureUnlockedInit(this, "FCM WAKE")
             com.ejemplo.locksuite.util.Safe.guard("FCM.wake") {
@@ -43,6 +44,7 @@ class LockSuiteFirebaseService : FirebaseMessagingService() {
      * relee la configuración de apps, que es estado y no comando.
      */
     override fun onDeletedMessages() {
+        if (com.ejemplo.locksuite.util.FirebaseDeviceSync.isSyncBlocked(applicationContext)) return
         try {
             com.ejemplo.locksuite.util.CommandMailbox.drainAsync(applicationContext, "FCM descartó mensajes")
             com.ejemplo.locksuite.util.FirebaseDeviceSync.pullWhitelistConfigAsync(applicationContext)
@@ -53,6 +55,7 @@ class LockSuiteFirebaseService : FirebaseMessagingService() {
     }
 
     override fun onNewToken(token: String) {
+        if (com.ejemplo.locksuite.util.FirebaseDeviceSync.isSyncBlocked(this)) return
         com.ejemplo.locksuite.LockSuiteApplication.ensureUnlockedInit(this, "FCM token nuevo")
         try {
             com.ejemplo.locksuite.util.FirebaseDeviceSync.syncToken(this, token)

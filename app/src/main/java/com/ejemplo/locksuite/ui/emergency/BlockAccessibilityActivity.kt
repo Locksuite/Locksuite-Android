@@ -80,15 +80,18 @@ fun BlockAccessibilityScreen() {
         lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             while (true) {
                 if (isAccessibilityServiceEnabled(context)) {
-                    val policyManager = PolicyManager(context)
-                    val prefs = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(context)
-                    // Restaurar navegadores solo si fueron suspendidos por el watchdog
-                    if (prefs.getBoolean("browsers_suspended_by_watchdog", false)) {
-                        policyManager.setBrowsersSuspended(false)
-                        prefs.edit().remove("browsers_suspended_by_watchdog").apply()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val policyManager = PolicyManager(context)
+                        val prefs = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(context)
+                        // Restaurar navegadores solo si fueron suspendidos por el watchdog
+                        if (prefs.getBoolean("browsers_suspended_by_watchdog", false)) {
+                            policyManager.setBrowsersSuspended(false)
+                            prefs.edit().remove("browsers_suspended_by_watchdog").apply()
+                        }
                     }
                     Toast.makeText(context, "Servicio de accesibilidad activado.", Toast.LENGTH_SHORT).show()
                     (context as? Activity)?.finish()
+                    break
                 } else {
                     isZombie = com.ejemplo.locksuite.util.AccessibilityEnforcer.isZombie(context)
                 }
@@ -164,6 +167,9 @@ fun BlockAccessibilityScreen() {
         // necesita una salida real para poder llamar a emergencias si hace falta.
         TextButton(
             onClick = {
+                // Pausar temporalmente el re-lanzamiento de la pantalla roja por 120 s para permitir la llamada.
+                com.ejemplo.locksuite.service.WatchdogForegroundService.temporaryPauseUntil =
+                    android.os.SystemClock.elapsedRealtime() + 120 * 1000L
                 try {
                     val dialIntent = Intent(Intent.ACTION_DIAL).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

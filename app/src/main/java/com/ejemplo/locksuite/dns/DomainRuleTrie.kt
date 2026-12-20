@@ -2,7 +2,7 @@ package com.ejemplo.locksuite.dns
 
 // Normalización centralizada (incluye saneamiento de comodines "*.dominio")
 fun normalizeDomain(domain: String): String {
-    var normalized = domain.trim().lowercase()
+    var normalized = domain.trim().lowercase(java.util.Locale.ROOT)
     while (normalized.startsWith("*.")) {
         normalized = normalized.substring(2)
     }

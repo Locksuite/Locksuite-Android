@@ -470,6 +470,7 @@ object StoreInstallManager {
                     label = label,
                     sha256 = sha256,
                     quiet = true,
+                    awaitSystemInstall = true,
                     preInstallCheck = { file ->
                         if (isUpdate) {
                             verifyAuroraUpdateSignature(app, file, packageName)?.let { return@downloadAndInstallApk it }

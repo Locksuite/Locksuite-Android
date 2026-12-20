@@ -1350,7 +1350,7 @@ class KosherVpnService : VpnService() {
         output: FileOutputStream,
         maxResponseBytes: Int
     ) {
-        val queriedDomain = DnsPacketParser.extractQueriedDomain(packet.payload)?.lowercase()?.trimEnd('.')
+        val queriedDomain = DnsPacketParser.extractQueriedDomain(packet.payload)?.lowercase(java.util.Locale.ROOT)?.trimEnd('.')
         if (queriedDomain.isNullOrEmpty()) {
             // 22/9/2026 — era el ÚNICO camino del filtro que fallaba ABIERTO (B.10): una
             // consulta cuyo nombre no se podía leer se reenviaba sin filtrar. El

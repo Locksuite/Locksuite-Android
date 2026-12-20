@@ -462,13 +462,28 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 updateRoute == UpdateFlowManager.ROUTE_PLAY_STORE
     }
 
+    private data class CachedDnsRules(
+        val allowed: Set<String>,
+        val blocked: Set<String>,
+        val trie: com.ejemplo.locksuite.dns.DomainRuleTrie
+    )
+
     @Volatile private var cachedFlags: Flags? = null
+    @Volatile private var cachedDnsRules: CachedDnsRules? = null
+    private var settingsAntiEvasionBackoffUntil: Long = 0L
+    private var webViewHomeBackoffUntil: Long = 0L
 
     // Se guarda como campo porque SharedPreferences mantiene los listeners con
     // referencias débiles: si no lo retenemos, el recolector se lo lleva y dejamos
     // de enterarnos de los cambios de configuración.
     private val prefsListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> cachedFlags = null }
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "layer3_audit") return@OnSharedPreferenceChangeListener
+            if (key == null || key.startsWith("dns_")) {
+                cachedDnsRules = null
+            }
+            cachedFlags = null
+        }
 
     private fun flags(): Flags {
         val cached = cachedFlags
@@ -476,8 +491,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             return cached
         }
         val p = mdmPrefs
-        val (dnsAllowed, dnsBlocked) = DomainRuleManager.splitRulesFromPrefs(p)
-        val dnsTrie = DomainRuleManager.buildRuleTrieFromPrefs(p)
+        val dns = cachedDnsRules ?: run {
+            val (a, b) = DomainRuleManager.splitRulesFromPrefs(p)
+            val t = DomainRuleManager.buildRuleTrieFromPrefs(p)
+            CachedDnsRules(a, b, t).also { cachedDnsRules = it }
+        }
+        val dnsAllowed = dns.allowed
+        val dnsBlocked = dns.blocked
+        val dnsTrie = dns.trie
         val fresh = Flags(
             suspended = policyManager.isLockSuiteSuspended(),
             waStatus = policyManager.isWhatsAppBlockStatusEnabled(),
@@ -822,7 +843,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     addAction(Intent.ACTION_SCREEN_OFF)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    registerReceiver(keyguardReceiver, filter, Context.RECEIVER_EXPORTED)
+                    registerReceiver(keyguardReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
                 } else {
                     registerReceiver(keyguardReceiver, filter)
                 }
@@ -1087,7 +1108,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 } else if (PlayStoreSurgicalManager.getPhase(applicationContext) == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH &&
                     isBrowserPackage(packageName)
                 ) {
-                    performGlobalAction(GLOBAL_ACTION_BACK)
+        performGlobalAction(GLOBAL_ACTION_BACK)
                     return
                 } else if (PlayStoreSurgicalManager.getPhase(applicationContext) != PlayStoreSurgicalPolicy.Phase.LAUNCHING &&
                     isLauncherPackage(packageName) &&
@@ -1909,28 +1930,33 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             }
             delays.forEachIndexed { idx, delayMs ->
                 val isLast = idx == delays.lastIndex
-                val r = Runnable {
-                    com.ejemplo.locksuite.util.Safe.guard("a11y.iabRetryScan") {
-                        val fNow = flags()
-                        if (fNow.suspended || webViewBlockInProgress) return@guard
-                        if (WebViewBlockManager.isBlocked(this, subjectPkg)) return@guard
-                        val appModeNow = WebViewBlockManager.getAppMode(this, subjectPkg)
-                        val planNow = EmbeddedBrowserDetector.resolveEffectivePlan(
-                            fNow.iabFinder, fNow.iabSimulation, fNow.iabMode, appModeNow
-                        )
-                        if (planNow.modo == EmbeddedBrowserDetector.Modo.OFF) return@guard
-                        val finished = runIabDetection(
-                            subjectPkg = subjectPkg,
-                            windowPkg = windowPkg,
-                            activityClass = activityClass,
-                            plan = planNow,
-                            f = fNow,
-                            fromWebViewOrBrowserWindow = fromWebViewOrBrowserWindow,
-                            isFinalRetry = isLast
-                        )
-                        if (finished) {
-                            cancelIabRetries()
+                lateinit var r: Runnable
+                r = Runnable {
+                    try {
+                        com.ejemplo.locksuite.util.Safe.guard("a11y.iabRetryScan") {
+                            val fNow = flags()
+                            if (fNow.suspended || webViewBlockInProgress) return@guard
+                            if (WebViewBlockManager.isBlocked(this, subjectPkg)) return@guard
+                            val appModeNow = WebViewBlockManager.getAppMode(this, subjectPkg)
+                            val planNow = EmbeddedBrowserDetector.resolveEffectivePlan(
+                                fNow.iabFinder, fNow.iabSimulation, fNow.iabMode, appModeNow
+                            )
+                            if (planNow.modo == EmbeddedBrowserDetector.Modo.OFF) return@guard
+                            val finished = runIabDetection(
+                                subjectPkg = subjectPkg,
+                                windowPkg = windowPkg,
+                                activityClass = activityClass,
+                                plan = planNow,
+                                f = fNow,
+                                fromWebViewOrBrowserWindow = fromWebViewOrBrowserWindow,
+                                isFinalRetry = isLast
+                            )
+                            if (finished) {
+                                cancelIabRetries()
+                            }
                         }
+                    } finally {
+                        iabRetryRunnables.remove(r)
                     }
                 }
                 iabRetryRunnables.add(r)
@@ -2369,6 +2395,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         // Cancelar reintentos previos acumulados para no sobrecargar la CPU con escaneos redundantes
         webViewRetryRunnables.forEach { mainHandler.removeCallbacks(it) }
         webViewRetryRunnables.clear()
+        mainHandler.removeCallbacksAndMessages(null)
 
         listOf(250L, 800L, 1800L).forEach { delay ->
             val retryRunnable = object : Runnable {
@@ -2415,6 +2442,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         forceImmediateHome: Boolean = false
     ) {
         if (webViewBlockInProgress) return
+        val nowWebViewBlock = SystemClock.elapsedRealtime()
+        if (nowWebViewBlock < webViewHomeBackoffUntil) return
         webViewBlockInProgress = true
 
         Log.w(TAG, "🛑 triggerBlock para $packageName — $motivo")
@@ -2432,6 +2461,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             val razonHome = if (forceImmediateHome) "navegador persistente" else "ventana sin foco"
             Log.w(TAG, "🏠 WebView ($razonHome: $packageName), forzando HOME directo")
             performGlobalAction(GLOBAL_ACTION_HOME)
+            webViewHomeBackoffUntil = SystemClock.elapsedRealtime() + 1_000L
             webViewBlockInProgress = false
             return
         }
@@ -2472,6 +2502,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                         if (stillThere && (!postFocused || hasWebView || (isBrowser && originMatches) || currentPkg == triggerPkg)) {
                             Log.w(TAG, "🏠 WebView persiste, forzando HOME")
                             performGlobalAction(GLOBAL_ACTION_HOME)
+                            webViewHomeBackoffUntil = SystemClock.elapsedRealtime() + 1_000L
                             if (allowHomeStuckAntiLoop && activityClass != null) {
                                 mainHandler.postDelayed({
                                     com.ejemplo.locksuite.util.Safe.guard("a11y.iabHomeStuckCheck") {
@@ -2879,7 +2910,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     accBounceInProgress = false
                     return true
                 }
-                performGlobalAction(GLOBAL_ACTION_BACK)
+        performGlobalAction(GLOBAL_ACTION_BACK)
 
                 mainHandler.postDelayed({
                     try {
@@ -3846,6 +3877,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     private fun handleSettingsAntiEvasion(pkg: String = SETTINGS_PKG) {
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs < settingsAntiEvasionBackoffUntil) return
         val match = findWindowRootForPackages(setOf(pkg, SETTINGS_PKG)) ?: return
         val root = match.first
         val isFocused = match.second
@@ -3858,6 +3891,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         if (result.inLockSuite && result.dangerous) {
+            settingsAntiEvasionBackoffUntil = nowMs + 1_500L
             Layer3Audit.anotar(
                 applicationContext, "anti-evasion", SETTINGS_PKG, null,
                 "pantalla de Ajustes sobre LockSuite con una acción peligrosa a la vista", true
@@ -4347,6 +4381,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             waBlockInProgress = false
             return
         }
+        lastWaWindowClassName = null
         performGlobalAction(GLOBAL_ACTION_BACK)
 
         mainHandler.postDelayed({
@@ -4385,7 +4420,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             waFailedBounces = 0
                             waBackoffUntil = SystemClock.elapsedRealtime() + 2_500L
                         } else if (waFailedBounces == 1) {
-                            performGlobalAction(GLOBAL_ACTION_BACK)
+        performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         waFailedBounces = 0
@@ -4659,7 +4694,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             mpFailedBounces = 0
                             mpBackoffUntil = SystemClock.elapsedRealtime() + MP_BACKOFF_MS
                         } else if (mpFailedBounces == 1) {
-                            performGlobalAction(GLOBAL_ACTION_BACK)
+        performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         mpFailedBounces = 0
@@ -4789,7 +4824,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             geminiFailedBounces = 0
                             geminiBackoffUntil = android.os.SystemClock.elapsedRealtime() + GEMINI_BACKOFF_MS
                         } else if (geminiFailedBounces == 1) {
-                            performGlobalAction(GLOBAL_ACTION_BACK)
+        performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         geminiFailedBounces = 0
@@ -5183,7 +5218,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             santanderFailedBounces = 0
                             santanderBackoffUntil = SystemClock.elapsedRealtime() + SANTANDER_BACKOFF_MS
                         } else if (santanderFailedBounces == 1) {
-                            performGlobalAction(GLOBAL_ACTION_BACK)
+        performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         santanderFailedBounces = 0
@@ -6374,33 +6409,36 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             var titleCandidate: String? = null
             val stack = ArrayDeque<AccessibilityNodeInfo>()
             val obtained = ArrayList<AccessibilityNodeInfo>(64)
-            stack.add(root)
-            var visited = 0
-            while (stack.isNotEmpty() && visited < 220) {
-                val n = stack.removeFirst()
-                visited++
-                val txt = n.text?.toString()?.trim().orEmpty()
-                val desc = n.contentDescription?.toString()?.trim().orEmpty()
-                if (txt.isNotEmpty() && txt.length <= 90) collectedTexts.add(txt)
-                if (desc.isNotEmpty() && desc.length <= 90 && desc != txt) collectedTexts.add(desc)
-                val vid = n.viewIdResourceName ?: ""
-                if (titleCandidate == null && txt.length in 2..60 && vid.contains("title", ignoreCase = true)) {
-                    val r = Rect()
-                    n.getBoundsInScreen(r)
-                    if (!r.isEmpty && r.top < (realH * 0.42f).toInt()) {
-                        titleCandidate = txt
+            try {
+                stack.add(root)
+                var visited = 0
+                while (stack.isNotEmpty() && visited < 220) {
+                    val n = stack.removeFirst()
+                    visited++
+                    val txt = n.text?.toString()?.trim().orEmpty()
+                    val desc = n.contentDescription?.toString()?.trim().orEmpty()
+                    if (txt.isNotEmpty() && txt.length <= 90) collectedTexts.add(txt)
+                    if (desc.isNotEmpty() && desc.length <= 90 && desc != txt) collectedTexts.add(desc)
+                    val vid = n.viewIdResourceName ?: ""
+                    if (titleCandidate == null && txt.length in 2..60 && vid.contains("title", ignoreCase = true)) {
+                        val r = Rect()
+                        n.getBoundsInScreen(r)
+                        if (!r.isEmpty && r.top < (realH * 0.42f).toInt()) {
+                            titleCandidate = txt
+                        }
+                    }
+                    val cc = n.childCount
+                    for (i in 0 until cc) {
+                        if (obtained.size >= 220) break
+                        val ch = n.getChild(i) ?: continue
+                        obtained.add(ch)
+                        stack.addLast(ch)
                     }
                 }
-                val cc = n.childCount
-                for (i in 0 until cc) {
-                    if (obtained.size >= 220) break
-                    val ch = n.getChild(i) ?: continue
-                    obtained.add(ch)
-                    stack.addLast(ch)
+            } finally {
+                for (o in obtained) {
+                    try { o.recycle() } catch (_: Exception) {}
                 }
-            }
-            for (o in obtained) {
-                try { o.recycle() } catch (_: Exception) {}
             }
 
             if (windowPkg != PKG_PLAY_STORE) {
@@ -6547,11 +6585,15 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             onScroll = {
                                 val sc = findPlayStoreRoot()
                                 if (sc != null) {
-                                    val s = PlayButtonFinder.scan(sc, screenW, realH, density)
-                                    val ok = s.scrollable?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
-                                    if (!ok) surgicalScrollFailures++
-                                    s.recycle()
-                                    sc.recycle()
+                                    var s: PlayButtonFinder.Result? = null
+                                    try {
+                                        s = PlayButtonFinder.scan(sc, screenW, realH, density)
+                                        val ok = s.scrollable?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
+                                        if (!ok) surgicalScrollFailures++
+                                    } finally {
+                                        try { s?.recycle() } catch (_: Exception) {}
+                                        try { sc.recycle() } catch (_: Exception) {}
+                                    }
                                 }
                                 mainHandler.postDelayed({ evaluateSurgicalPlayStoreScreen(false) }, 350L)
                             },
@@ -6594,6 +6636,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         setScrollEventsEnabled(false)
         cancelIabRetries()
         clearActiveCustomTabWatch()
+        mainHandler.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
         val appCtx = applicationContext
         try {
@@ -6678,6 +6721,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         scrollEventsEnabled = false
         webViewRetryRunnables.forEach { mainHandler.removeCallbacks(it) }
         webViewRetryRunnables.clear()
+        mainHandler.removeCallbacksAndMessages(null)
         releaseUpdateWakeLock()
         if (::overlayManager.isInitialized) {
             overlayManager.clearAll()

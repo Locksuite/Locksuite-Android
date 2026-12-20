@@ -180,12 +180,62 @@ class PlayStoreActivity : Activity() {
         }
     }
 
+    private var pendingRestoreScrollY: Int = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lang = LocaleManager.getLang()
         rtl = PlayStoreText.isRtl(lang)
         worker = Executors.newSingleThreadExecutor()
+        if (savedInstanceState != null) {
+            filterQuery = savedInstanceState.getString("state_filter_query", "").orEmpty()
+            pendingRestoreScrollY = savedInstanceState.getInt("state_scroll_y", 0)
+            savedInstanceState.getString("state_sent_here_json")?.let { raw ->
+                try {
+                    val arr = org.json.JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val pkg = o.optString("packageName", "")
+                        if (pkg.isEmpty()) continue
+                        sentHere.add(
+                            AppRequestManager.Solicitud(
+                                packageName = pkg,
+                                label = o.optString("label", ""),
+                                estado = o.optString("estado", AppRequestManager.PENDIENTE),
+                                pedidaEnMs = o.optLong("pedidaEnMs", 0L),
+                                resueltaEnMs = o.optLong("resueltaEnMs", 0L),
+                                avisada = o.optBoolean("avisada", false),
+                                fuente = o.optString("fuente", "")
+                            )
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+        }
         setContentView(buildContent())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("state_filter_query", filterQuery)
+        if (::scroll.isInitialized) {
+            outState.putInt("state_scroll_y", scroll.scrollY)
+        }
+        try {
+            val arr = org.json.JSONArray()
+            for (s in sentHere) {
+                arr.put(org.json.JSONObject().apply {
+                    put("packageName", s.packageName)
+                    put("label", s.label)
+                    put("estado", s.estado)
+                    put("pedidaEnMs", s.pedidaEnMs)
+                    put("resueltaEnMs", s.resueltaEnMs)
+                    put("avisada", s.avisada)
+                    put("fuente", s.fuente)
+                })
+            }
+            outState.putString("state_sent_here_json", arr.toString())
+        } catch (_: Exception) {}
     }
 
     override fun onStart() {
@@ -204,7 +254,9 @@ class PlayStoreActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        lastSignature = ""
         refresh()
+        scheduleRefresh(100L)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -463,6 +515,9 @@ class PlayStoreActivity : Activity() {
         searchBox.setSingleLine(true)
         searchBox.background = rounded(colorSearch, dp(12))
         searchBox.setPaddingRelative(dp(14), dp(10), dp(14), dp(10))
+        if (filterQuery.isNotEmpty()) {
+            searchBox.setText(filterQuery)
+        }
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -840,7 +895,7 @@ class PlayStoreActivity : Activity() {
         if (sig == lastSignature) return
         lastSignature = sig
 
-        val keepY = scroll.scrollY
+        val keepY = if (pendingRestoreScrollY > 0) pendingRestoreScrollY.also { pendingRestoreScrollY = 0 } else scroll.scrollY
         list.removeAllViews()
 
         if (!s.open && s.rows.isEmpty()) {
@@ -1338,14 +1393,17 @@ class PlayStoreActivity : Activity() {
                                 scheduleRefresh(100L)
                                 return@post
                             }
-                            val err = if (isInstall) {
-                                AuroraStoreManager.startInstallOrUpdate(ctx, row.packageName)
+                            val (res, err) = if (isInstall) {
+                                AuroraStoreManager.enqueueInstallOrUpdate(ctx, row.packageName)
                             } else {
-                                AuroraStoreManager.startSilentUpdate(ctx, row.packageName, v, row.label)
+                                AuroraStoreManager.enqueueSilentUpdate(ctx, row.packageName, v, row.label)
                             }
                             if (err != null) {
                                 showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall, extraPrefix = err)
                             } else {
+                                if (res == StoreInstallCore.EnqueueResult.QUEUED) {
+                                    Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.ADDED_TO_QUEUE, lang), Toast.LENGTH_SHORT).show()
+                                }
                                 lastSignature = ""
                                 scheduleRefresh(120L)
                             }
@@ -1417,6 +1475,8 @@ class PlayStoreActivity : Activity() {
         if (acctState == GoogleAccountGate.State.NO_ACCOUNT) {
             builder.setNeutralButton(PlayStoreText.t(PlayStoreText.Key.PLAY_FALLBACK_ADD_ACCOUNT, lang)) { _, _ ->
                 GoogleAccountGate.startSignIn(this)
+                lastSignature = ""
+                scheduleRefresh(100L)
             }
         }
         builder.setOnCancelListener {

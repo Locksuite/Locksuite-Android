@@ -111,7 +111,7 @@ object WhitelistCatalogIo {
     }
 
     fun cleanDomainList(list: Iterable<String>): List<String> =
-        list.map { it.trim().lowercase(Locale.ROOT).trimEnd('.') }
+        list.map { normalizeDomain(it) }
             .filter { it.isNotEmpty() }
             .distinct()
             .sorted()
@@ -409,11 +409,24 @@ object WhitelistCatalogIo {
     }
 
     fun extractTextFromDocx(bytes: ByteArray): String {
+        val maxXmlBytes = 4 * 1024 * 1024
+        val buf = ByteArray(8192)
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 if (entry.name.equals("word/document.xml", ignoreCase = true)) {
-                    val xml = zis.readBytes().toString(Charsets.UTF_8)
+                    val baos = java.io.ByteArrayOutputStream()
+                    var total = 0
+                    while (true) {
+                        val read = zis.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxXmlBytes) {
+                            throw IllegalArgumentException("El contenido XML del .docx supera el máximo de 4 MB")
+                        }
+                        baos.write(buf, 0, read)
+                    }
+                    val xml = baos.toString(Charsets.UTF_8.name())
                     val withBreaks = xml
                         .replace(Regex("</w:p>"), "\n")
                         .replace(Regex("<w:(?:br|cr)\\b[^>]*/>"), "\n")

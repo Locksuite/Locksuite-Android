@@ -369,7 +369,11 @@ object GoogleVerificationPolicy {
         "news.google.com",
         "search.google.com",
         "timeline.google.com",
-        "takeout.google.com"
+        "takeout.google.com",
+        "webcache.googleusercontent.com",
+        "translate.googleusercontent.com",
+        "storage.googleapis.com",
+        "firebasestorage.googleapis.com"
     )
 
     /**

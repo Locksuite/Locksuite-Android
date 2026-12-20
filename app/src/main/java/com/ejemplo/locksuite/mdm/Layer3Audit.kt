@@ -61,7 +61,17 @@ object Layer3Audit {
     /** Alcanza para ver un patrón sin convertir la preferencia en un archivo de log. */
     private const val MAX_ENTRADAS = 20
 
+    private const val PREFS_NAME = "locksuite_layer3_audit"
     private const val CLAVE = "layer3_audit"
+
+    private fun auditPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun readRawWithLegacyFallback(context: Context): String {
+        val dedicated = auditPrefs(context).getString(CLAVE, null)
+        if (!dedicated.isNullOrEmpty()) return dedicated
+        return PrefsHelper.getMdmPrefs(context).getString(CLAVE, "") ?: ""
+    }
 
     /** Separadores. Se limpian de los campos para que una línea no se pueda romper. */
     private const val SEP_CAMPO = "|"
@@ -106,8 +116,7 @@ object Layer3Audit {
     ) {
         try {
             synchronized(candado) {
-                val prefs = PrefsHelper.getMdmPrefs(context)
-                val previas = leerCrudo(prefs.getString(CLAVE, "") ?: "")
+                val previas = leerCrudo(readRawWithLegacyFallback(context))
 
                 val o = limpiar(origen)
                 val p = limpiar(paquete ?: "?")
@@ -134,7 +143,7 @@ object Layer3Audit {
                 salida.sortByDescending { it.ultimaVez }
                 while (salida.size > MAX_ENTRADAS) salida.removeAt(salida.size - 1)
 
-                prefs.edit().putString(CLAVE, serializar(salida)).apply()
+                auditPrefs(context).edit().putString(CLAVE, serializar(salida)).apply()
             }
         } catch (e: Exception) {
             // Un registro de diagnóstico no puede tumbar un rebote de seguridad.
@@ -143,14 +152,14 @@ object Layer3Audit {
 
     /** Lo anotado, más reciente primero. */
     fun instantanea(context: Context): List<Entrada> = try {
-        leerCrudo(PrefsHelper.getMdmPrefs(context).getString(CLAVE, "") ?: "")
+        leerCrudo(readRawWithLegacyFallback(context))
     } catch (e: Exception) {
         emptyList()
     }
 
     /** La cadena tal cual viaja al panel. Vacía si no pasó nada. */
     fun crudo(context: Context): String = try {
-        PrefsHelper.getMdmPrefs(context).getString(CLAVE, "") ?: ""
+        readRawWithLegacyFallback(context)
     } catch (e: Exception) {
         ""
     }
@@ -158,6 +167,7 @@ object Layer3Audit {
     fun limpiarTodo(context: Context) {
         try {
             synchronized(candado) {
+                auditPrefs(context).edit().remove(CLAVE).apply()
                 PrefsHelper.getMdmPrefs(context).edit().remove(CLAVE).apply()
             }
         } catch (e: Exception) {

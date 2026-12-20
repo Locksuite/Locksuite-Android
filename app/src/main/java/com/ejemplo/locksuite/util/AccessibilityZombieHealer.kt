@@ -101,12 +101,15 @@ object AccessibilityZombieHealer {
         val now = SystemClock.elapsedRealtime()
         val zombie = AccessibilityEnforcer.isZombie(ctx)
         if (!zombie) {
-            if (zombieSinceElapsed != null) {
-                DiagLog.i(DIAG, "La accesibilidad volvió a estar enlazada (fin del zombi)")
-            }
+            val runningNow = AccessibilityEnforcer.isServiceRunning(ctx)
+            val wasZombie = zombieSinceElapsed != null
             zombieSinceElapsed = null
-            reportPendingReinstallOutcome(ctx, recovered = true)
-            if (!AccessibilityEnforcer.isServiceRunning(ctx)) {
+            if (runningNow) {
+                if (wasZombie) {
+                    DiagLog.i(DIAG, "La accesibilidad volvió a estar enlazada (fin del zombi)")
+                }
+                reportPendingReinstallOutcome(ctx, recovered = true)
+            } else {
                 reEnableIfPermitted(ctx)
             }
             return

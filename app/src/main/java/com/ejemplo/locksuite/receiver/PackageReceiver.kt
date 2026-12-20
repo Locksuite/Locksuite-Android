@@ -93,6 +93,7 @@ class PackageReceiver : BroadcastReceiver() {
                 Log.w("PackageReceiver", "⏰ Timeout de seguridad de instalación alcanzado. Restaurando restricciones MDM...")
                 try {
                     if (!UpdateFlowManager.isRunning(context)) {
+                        com.ejemplo.locksuite.util.SelfUpdater.resetActiveSystemCommits()
                         val policyManager = com.ejemplo.locksuite.mdm.PolicyManager(context)
                         policyManager.restoreInstallRestrictions()
                     }
@@ -299,9 +300,7 @@ class PackageReceiver : BroadcastReceiver() {
                 // "hiding pkg" en 2 minutos). Mientras dura una actualización por Google Play no
                 // se toca: la vuelve a bloquear el cierre del flujo, como siempre.
                 val playStoreDelFlujo = packageName == "com.android.vending" &&
-                    (UpdateFlowManager.mustKeepPlayStoreOpen(context) ||
-                        com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(context) ||
-                        openModeEffective)
+                    com.ejemplo.locksuite.mdm.PolicyManager.mustKeepPlayStoreOpen(context)
                 if (playStoreDelFlujo) {
                     Log.i("PackageReceiver", "Google Play destapada por actualización o ventana temporal: no se re-bloquea ahora")
                 }
