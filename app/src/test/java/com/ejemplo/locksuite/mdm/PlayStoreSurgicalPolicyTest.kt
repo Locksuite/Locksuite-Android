@@ -1,149 +1,696 @@
 package com.ejemplo.locksuite.mdm
 
+import com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicy.NodeSnapshot
+import com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicy.Phase
 import com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicy.ScreenDecision
-import com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicy.ScreenSignals
+import com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicy.ScreenSnapshot
+import com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicy.SessionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * Critic-team test suite for the overlay-free Google Play listing guard (B.164).
+ * Covers classic Views, Compose v53+ (no viewIds, merged multi-line nodes), screen sizes
+ * (2.8" CAT S22 Flip, 6.7" tall phone, tablet, landscape), RTL Hebrew, scroll-past-header
+ * traps (sticky collapsing toolbar, developer-only, body sections, review spoofing),
+ * false-positive guards, false-negative/evasion defenses, and DNS session media hosts.
+ */
 class PlayStoreSurgicalPolicyTest {
 
+    // ── Helper builders ──────────────────────────────────────────────────────────────────────
+
+    private fun dp(v: Float, d: Float): Int = (v * d).toInt()
+
+    private fun node(
+        text: String = "",
+        desc: String = "",
+        cls: String = "android.widget.TextView",
+        id: String = "",
+        leftDp: Float = 16f,
+        topDp: Float = 100f,
+        rightDp: Float = 320f,
+        bottomDp: Float = 128f,
+        d: Float = 3f,
+        clickable: Boolean = false,
+        editable: Boolean = false,
+        scrollable: Boolean = false
+    ) = NodeSnapshot(
+        text = text,
+        contentDescription = desc,
+        className = cls,
+        viewId = id,
+        left = dp(leftDp, d),
+        top = dp(topDp, d),
+        right = dp(rightDp, d),
+        bottom = dp(bottomDp, d),
+        isClickable = clickable,
+        isEditable = editable,
+        isScrollable = scrollable
+    )
+
+    private fun toolbarNodes(d: Float = 3f, statusDp: Float = 28f, stickyTitle: String? = null, subpageTitle: String? = null): List<NodeSnapshot> {
+        val list = ArrayList<NodeSnapshot>()
+        val top = statusDp + 6f
+        val bot = top + 44f
+        list.add(node(desc = "Navigate up", cls = "android.widget.ImageButton", leftDp = 4f, topDp = top, rightDp = 52f, bottomDp = bot, d = d, clickable = true))
+        list.add(node(desc = "Search", cls = "android.widget.ImageButton", leftDp = 260f, topDp = top, rightDp = 308f, bottomDp = bot, d = d, clickable = true))
+        list.add(node(desc = "More options", cls = "android.widget.ImageButton", leftDp = 308f, topDp = top, rightDp = 356f, bottomDp = bot, d = d, clickable = true))
+        val barTitle = stickyTitle ?: subpageTitle
+        if (barTitle != null) {
+            list.add(node(text = barTitle, leftDp = 64f, topDp = top + 8f, rightDp = 240f, bottomDp = bot - 8f, d = d))
+        }
+        return list
+    }
+
+    private fun standardScreen(
+        nodes: List<NodeSnapshot>,
+        pkg: String = PlayStoreSurgicalPolicy.PKG_PLAY_STORE,
+        widthDp: Float = 360f,
+        heightDp: Float = 800f,
+        windowHeightDp: Float = heightDp,
+        d: Float = 3f,
+        statusDp: Float = 28f,
+        split: Boolean = false,
+        backing: Boolean = false,
+        fromScroll: Boolean = false
+    ) = ScreenSnapshot(
+        packageName = pkg,
+        windowLeft = 0,
+        windowTop = 0,
+        windowRight = dp(widthDp, d),
+        windowBottom = dp(windowHeightDp, d),
+        screenWidthPx = dp(widthDp, d),
+        screenHeightPx = dp(heightDp, d),
+        density = d,
+        statusBarHeightPx = dp(statusDp, d),
+        nodes = nodes,
+        hasOtherAppSplitWindow = split,
+        hasBackingListingWindow = backing,
+        fromScrollEvent = fromScroll
+    )
+
+    private fun listingNodes(
+        title: String,
+        developer: String = "WhatsApp LLC",
+        actionText: String = "Install",
+        titleTopDp: Float = 104f,
+        titleId: String = "",
+        d: Float = 3f,
+        statusDp: Float = 28f,
+        stickyTitle: String? = null,
+        extraNodes: List<NodeSnapshot> = emptyList()
+    ): List<NodeSnapshot> {
+        val list = ArrayList<NodeSnapshot>()
+        list.addAll(toolbarNodes(d = d, statusDp = statusDp, stickyTitle = stickyTitle))
+        list.add(node(text = title, id = titleId, leftDp = 96f, topDp = titleTopDp, rightDp = 340f, bottomDp = titleTopDp + 30f, d = d))
+        list.add(node(text = developer, leftDp = 96f, topDp = titleTopDp + 34f, rightDp = 260f, bottomDp = titleTopDp + 54f, d = d))
+        list.add(node(text = "Contains ads", leftDp = 96f, topDp = titleTopDp + 56f, rightDp = 200f, bottomDp = titleTopDp + 72f, d = d))
+        list.add(node(text = "4.5★", leftDp = 24f, topDp = titleTopDp + 90f, rightDp = 90f, bottomDp = titleTopDp + 114f, d = d))
+        list.add(node(text = "50 MB", leftDp = 120f, topDp = titleTopDp + 90f, rightDp = 180f, bottomDp = titleTopDp + 114f, d = d))
+        list.add(node(text = "1B+", leftDp = 220f, topDp = titleTopDp + 90f, rightDp = 280f, bottomDp = titleTopDp + 114f, d = d))
+        list.add(node(text = actionText, cls = "android.widget.Button", leftDp = 16f, topDp = titleTopDp + 130f, rightDp = 344f, bottomDp = titleTopDp + 174f, d = d, clickable = true))
+        list.addAll(extraNodes)
+        return list
+    }
+
+    private fun launchState(
+        pkg: String = "com.whatsapp",
+        label: String = "WhatsApp",
+        elapsedMs: Long = 500L,
+        prevTitle: String? = null,
+        interacted: Boolean = false,
+        promoAttempts: Int = 0
+    ) = SessionState(
+        targetPackage = pkg,
+        knownAliases = PlayStoreSurgicalPolicy.buildKnownAliases(pkg, listOf(label)),
+        phase = Phase.LAUNCHING,
+        previousAnchoredTitle = prevTitle,
+        elapsedSinceLaunchMs = elapsedMs,
+        userInteractedBeforeAnchor = interacted,
+        promoDismissAttempts = promoAttempts
+    )
+
+    private fun anchoredState(
+        pkg: String = "com.whatsapp",
+        label: String = "WhatsApp",
+        anchoredTitle: String = "WhatsApp Messenger",
+        anchoredDev: String? = "WhatsApp LLC",
+        topDp: Float = 104f,
+        widthDp: Float = 360f,
+        d: Float = 3f,
+        missingSinceMs: Long = 0L,
+        nowMs: Long = 1000L
+    ) = SessionState(
+        targetPackage = pkg,
+        knownAliases = PlayStoreSurgicalPolicy.buildKnownAliases(pkg, listOf(label)),
+        phase = Phase.LISTING,
+        anchoredTitle = anchoredTitle,
+        anchoredDeveloper = anchoredDev,
+        anchoredHeaderTopPx = dp(topDp, d),
+        anchoredHeaderBottomPx = dp(topDp + 30f, d),
+        anchoredWindowWidthPx = dp(widthDp, d),
+        missingHeaderSinceMs = missingSinceMs,
+        nowMs = nowMs
+    )
+
+    // ── 1. Classic View, Compose v53+, Multi-Screen & RTL Fixtures ───────────────────────────
+
     @Test
-    fun computeCurtainsExposesTargetButtonWithinSafeBounds() {
-        val rect = PlayStoreSurgicalPolicy.computeCurtains(
-            screenHeightPx = 1920,
-            density = 3.0f,
-            targetTopPx = 700,
-            targetBottomPx = 820,
-            isDialogWindow = false
-        )
-        assertFalse(rect.fallbackBarMode)
-        // Toolbar (~86dp * 3 = 258px) stays fully covered above targetTopPx - 10dp
-        assertEquals(670, rect.topCurtainBottomPx)
-        assertEquals(856, rect.bottomCurtainTopPx)
-        assertTrue(rect.slotHeightPx >= 150)
+    fun classicViewListingAnchorsAndAllows() {
+        val screen = standardScreen(listingNodes("WhatsApp Messenger", titleId = "com.android.vending:id/0_resource_name_obfuscated_title"))
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState())
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
+        assertEquals("WhatsApp Messenger", res.observedTitle)
     }
 
     @Test
-    fun computeCurtainsClampsToSafeToolbarFloorAndReturnsFallbackWhenNull() {
-        val clamped = PlayStoreSurgicalPolicy.computeCurtains(
-            screenHeightPx = 1000,
-            density = 2.0f,
-            targetTopPx = 40,
-            targetBottomPx = 100,
-            isDialogWindow = false
-        )
-        assertTrue(clamped.topCurtainBottomPx >= (86f * 2.0f).toInt())
-        assertTrue(clamped.slotHeightPx >= (54f * 2.0f).toInt())
-
-        val fallback = PlayStoreSurgicalPolicy.computeCurtains(
-            screenHeightPx = 1600,
-            density = 2.0f,
-            targetTopPx = null,
-            targetBottomPx = null
-        )
-        assertTrue(fallback.fallbackBarMode)
-        assertTrue(fallback.bottomCurtainTopPx > fallback.topCurtainBottomPx)
+    fun composeListingWithoutAnyViewIdAnchorsProperly() {
+        val screen = standardScreen(listingNodes("WhatsApp Messenger", titleId = ""))
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState())
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
+        assertEquals("WhatsApp Messenger", res.observedTitle)
+        assertEquals("WhatsApp LLC", res.observedDeveloper)
     }
 
     @Test
-    fun classifyScreenHandlesAuthWithoutFalsePositiveOnAppListing() {
-        val gmsAuth = ScreenSignals(
-            packageName = "com.google.android.gms",
-            allTexts = listOf("Google Account", "Sign in to continue"),
-            hasTargetActionButton = false,
-            hasProgressOrCancel = false
+    fun catS22FlipSmallScreenAnchorsCleanly() {
+        val d = 1.5f // 480x640 -> 320x426dp
+        val screen = standardScreen(
+            listingNodes("Waze", developer = "Waze", titleTopDp = 96f, d = d, statusDp = 24f),
+            widthDp = 320f, heightDp = 426f, d = d, statusDp = 24f
         )
-        assertEquals(ScreenDecision.PASS_THROUGH_AUTH, PlayStoreSurgicalPolicy.classifyScreen(gmsAuth))
-
-        // App listing for a password manager containing "Password" & "Sign in" alongside an Install button
-        val passwordAppListing = ScreenSignals(
-            packageName = "com.android.vending",
-            allTexts = listOf("Bitwarden Password Manager", "Sign in faster", "Install", "4.8★"),
-            hasTargetActionButton = true,
-            hasProgressOrCancel = false,
-            targetAppLabel = "Bitwarden",
-            topTitleText = "Bitwarden Password Manager"
-        )
-        assertEquals(ScreenDecision.CURTAIN_TARGET, PlayStoreSurgicalPolicy.classifyScreen(passwordAppListing))
-
-        // Bare Play Store sign-in prompt with no install button
-        val playSignInPrompt = ScreenSignals(
-            packageName = "com.android.vending",
-            allTexts = listOf("Sign in", "Google Play", "Add your account to install apps"),
-            hasTargetActionButton = false,
-            hasProgressOrCancel = false
-        )
-        assertEquals(ScreenDecision.PASS_THROUGH_AUTH, PlayStoreSurgicalPolicy.classifyScreen(playSignInPrompt))
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState("com.waze", "Waze"))
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
     }
 
     @Test
-    fun classifyScreenRejectsEscapesAndNoFalseDialogMatchOnNowSubstring() {
-        // Contains "Play Now" / "Disponible ahora" inside home/feed with nav tabs -> MUST redirect, not match "now"/"ahora"
-        val homeFeed = ScreenSignals(
-            packageName = "com.android.vending",
-            allTexts = listOf("Games", "Apps", "Offers", "Books", "Play Now", "Disponible ahora", "For you"),
-            hasTargetActionButton = false,
-            hasProgressOrCancel = false
+    fun tallPhoneWithPunchHoleStatusBarAnchorsCleanly() {
+        val d = 2.625f
+        val screen = standardScreen(
+            listingNodes("Waze Navigation & Live Traffic", developer = "Waze", titleTopDp = 120f, d = d, statusDp = 48f),
+            widthDp = 411f, heightDp = 914f, d = d, statusDp = 48f
         )
-        assertEquals(ScreenDecision.ESCAPE_REDIRECT, PlayStoreSurgicalPolicy.classifyScreen(homeFeed))
-
-        val hebrewHome = ScreenSignals(
-            packageName = "com.android.vending",
-            allTexts = listOf("משחקים", "אפליקציות", "ספרים", "הצעות", "חיפוש"),
-            hasTargetActionButton = false,
-            hasProgressOrCancel = false
-        )
-        assertEquals(ScreenDecision.ESCAPE_REDIRECT, PlayStoreSurgicalPolicy.classifyScreen(hebrewHome))
-
-        val wifiDialog = ScreenSignals(
-            packageName = "com.android.vending",
-            allTexts = listOf("Download over Wi-Fi?", "Now", "Wait for Wi-Fi"),
-            hasTargetActionButton = true,
-            hasProgressOrCancel = false,
-            isDialogWindow = true
-        )
-        assertEquals(ScreenDecision.CURTAIN_TARGET, PlayStoreSurgicalPolicy.classifyScreen(wifiDialog))
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState("com.waze", "Waze"))
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
     }
 
     @Test
-    fun classifyScreenDetectsPromoAndTitleMismatch() {
-        val promo = ScreenSignals(
-            packageName = "com.android.vending",
-            allTexts = listOf("Try Play Pass free", "No thanks"),
-            hasTargetActionButton = false,
-            hasProgressOrCancel = false
+    fun landscapeRotationAllowsAnchoredTitleAtNewPosition() {
+        val screen = standardScreen(
+            listingNodes("WhatsApp Messenger", titleTopDp = 88f, d = 3f, statusDp = 20f),
+            widthDp = 800f, heightDp = 360f, d = 3f, statusDp = 20f
         )
-        assertEquals(ScreenDecision.PROMO_DISMISSABLE, PlayStoreSurgicalPolicy.classifyScreen(promo))
-
-        val wrongApp = ScreenSignals(
-            packageName = "com.android.vending",
-            allTexts = listOf("Candy Crush Saga", "Install", "Ratings and reviews"),
-            hasTargetActionButton = true,
-            hasProgressOrCancel = false,
-            targetAppLabel = "WhatsApp Messenger",
-            topTitleText = "Candy Crush Saga"
-        )
-        assertEquals(ScreenDecision.ESCAPE_REDIRECT, PlayStoreSurgicalPolicy.classifyScreen(wrongApp))
-
-        assertTrue(PlayStoreSurgicalPolicy.titlesLikelyMatch("WhatsApp Messenger", "WhatsApp Messenger"))
-        assertTrue(PlayStoreSurgicalPolicy.titlesLikelyMatch("Waze", "Waze Navigation & Live Traffic"))
-        assertFalse(PlayStoreSurgicalPolicy.titlesLikelyMatch("WhatsApp Messenger", "Roblox"))
+        val st = anchoredState(widthDp = 360f, topDp = 104f)
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, st)
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
     }
 
     @Test
-    fun titlesLikelyMatch_allowsDisjointScriptsAndHebrewKeywordsRecognized() {
-        assertTrue(PlayStoreSurgicalPolicy.titlesLikelyMatch("WhatsApp", "וואטסאפ"))
-        assertFalse(PlayStoreSurgicalPolicy.titlesLikelyMatch("WhatsApp", "Telegram"))
+    fun tabletListingAnchorsCleanly() {
+        val screen = standardScreen(
+            listingNodes("Telegram", developer = "Telegram FZ-LLC", titleTopDp = 110f, d = 2f, statusDp = 24f),
+            widthDp = 800f, heightDp = 1280f, d = 2f, statusDp = 24f
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState("org.telegram.messenger", "Telegram"))
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
+    }
+
+    @Test
+    fun hebrewRtlListingAnchorsCleanly() {
+        val d = 3f
+        val nodes = listOf(
+            node(desc = "חזרה", cls = "android.widget.ImageButton", leftDp = 308f, topDp = 34f, rightDp = 356f, bottomDp = 78f, d = d, clickable = true),
+            node(desc = "חיפוש", cls = "android.widget.ImageButton", leftDp = 52f, topDp = 34f, rightDp = 100f, bottomDp = 78f, d = d, clickable = true),
+            node(desc = "עוד אפשרויות", cls = "android.widget.ImageButton", leftDp = 4f, topDp = 34f, rightDp = 52f, bottomDp = 78f, d = d, clickable = true),
+            node(text = "וואטסאפ", leftDp = 60f, topDp = 104f, rightDp = 280f, bottomDp = 136f, d = d),
+            node(text = "WhatsApp LLC", leftDp = 60f, topDp = 140f, rightDp = 280f, bottomDp = 160f, d = d),
+            node(text = "התקנה", cls = "android.widget.Button", leftDp = 16f, topDp = 210f, rightDp = 344f, bottomDp = 254f, d = d, clickable = true)
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes, d = d), launchState("com.whatsapp", "WhatsApp"))
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
+    }
+
+    @Test
+    fun heroBannerListingAllowsTitleLowerDown() {
+        val screen = standardScreen(listingNodes("Waze", developer = "Waze", titleTopDp = 240f))
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState("com.waze", "Waze"))
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
+    }
+
+    @Test
+    fun alreadyInstalledAppWithOpenAndUninstallIsAllowed() {
+        val screen = standardScreen(
+            listingNodes(
+                "WhatsApp Messenger",
+                actionText = "Open",
+                extraNodes = listOf(node(text = "Uninstall", cls = "android.widget.Button", leftDp = 16f, topDp = 234f, rightDp = 170f, bottomDp = 278f, clickable = true))
+            )
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState())
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+    }
+
+    @Test
+    fun activeDownloadReportsProgressAndStaysAllowed() {
+        val screen = standardScreen(
+            listingNodes(
+                "WhatsApp Messenger",
+                actionText = "Cancel",
+                extraNodes = listOf(
+                    node(text = "Downloading 42%", leftDp = 96f, topDp = 180f, rightDp = 280f, bottomDp = 200f),
+                    node(text = "42%", leftDp = 280f, topDp = 180f, rightDp = 340f, bottomDp = 200f)
+                )
+            )
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, anchoredState())
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.hasDownloadProgress)
+        assertEquals(42, res.detectedProgressPct)
+    }
+
+    @Test
+    fun inlineRelatedSectionFarBelowHeaderDoesNotTriggerFalsePositive() {
+        val screen = standardScreen(
+            listingNodes(
+                "WhatsApp Messenger",
+                extraNodes = listOf(node(text = "Related to this app", topDp = 620f, bottomDp = 648f))
+            )
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, anchoredState())
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+    }
+
+    // ── 2. Scroll-Down Detection & Collapsing Toolbar Traps ──────────────────────────────────
+
+    @Test
+    fun minorScrollKeepingTitleBelowToolbarIsAllowed() {
+        val screen = standardScreen(listingNodes("WhatsApp Messenger", titleTopDp = 92f), fromScroll = true)
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, anchoredState(topDp = 104f))
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+    }
+
+    @Test
+    fun heroBannerScrollMovingTitleUpButStillBelowToolbarIsAllowed() {
+        val screen = standardScreen(listingNodes("Waze", developer = "Waze", titleTopDp = 100f), fromScroll = true)
+        val st = anchoredState(pkg = "com.waze", label = "Waze", anchoredTitle = "Waze", anchoredDev = "Waze", topDp = 240f)
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, st)
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+    }
+
+    @Test
+    fun scrollingUntilTitleDisappearsOnScrollEventExitsImmediately() {
+        val nodes = toolbarNodes() + listOf(
+            node(text = "4.5★", topDp = 110f, bottomDp = 132f),
+            node(text = "Install", cls = "android.widget.Button", topDp = 160f, bottomDp = 204f, clickable = true)
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes, fromScroll = true), anchoredState())
+        assertEquals(ScreenDecision.EXIT_SCROLLED_PAST_HEADER, res.decision)
+    }
+
+    @Test
+    fun stickyCollapsedToolbarTrapExitsImmediately() {
+        val nodes = toolbarNodes(stickyTitle = "WhatsApp Messenger") + listOf(
+            node(text = "About this app", topDp = 160f, bottomDp = 188f),
+            node(text = "Send messages and make free calls", topDp = 200f, bottomDp = 230f)
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes), anchoredState())
+        assertEquals(ScreenDecision.EXIT_SCROLLED_PAST_HEADER, res.decision)
+        assertTrue(res.reason.startsWith("sticky_collapsed_toolbar"))
+    }
+
+    @Test
+    fun stickyCollapsedToolbarWithDifferentAppExitsWrongApp() {
+        val nodes = toolbarNodes(stickyTitle = "Candy Crush Saga") + listOf(
+            node(text = "Install", cls = "android.widget.Button", topDp = 160f, bottomDp = 204f, clickable = true)
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes), anchoredState())
+        assertEquals(ScreenDecision.EXIT_WRONG_APP, res.decision)
+    }
+
+    @Test
+    fun developerOnlyRemainingAtTopExitsScrolledPastHeader() {
+        val nodes = toolbarNodes() + listOf(
+            node(text = "WhatsApp LLC", topDp = 92f, bottomDp = 114f),
+            node(text = "Contains ads", topDp = 120f, bottomDp = 138f),
+            node(text = "Install", cls = "android.widget.Button", topDp = 160f, bottomDp = 204f, clickable = true)
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes), anchoredState())
+        assertEquals(ScreenDecision.EXIT_SCROLLED_PAST_HEADER, res.decision)
+        assertEquals("developer_only_at_top", res.reason)
+    }
+
+    @Test
+    fun bodySectionAtTopExitsScrolledPastHeader() {
+        for (hdr in listOf("About this app", "Similar apps", "Seguridad de los datos")) {
+            val nodes = toolbarNodes() + listOf(
+                node(text = hdr, topDp = 100f, bottomDp = 128f),
+                node(text = "Details about the app go here", topDp = 140f, bottomDp = 168f)
+            )
+            val res = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes), anchoredState())
+            assertEquals("Expected exit for $hdr", ScreenDecision.EXIT_SCROLLED_PAST_HEADER, res.decision)
+        }
+    }
+
+    @Test
+    fun mergedMultilineComposeNodePartiallyScrolledExits() {
+        // Line 0 ("WhatsApp") is at top 40..66dp (above toolbarBottom 78dp); only "Contains ads" is below!
+        val nodes = toolbarNodes() + listOf(
+            node(
+                text = "WhatsApp\nWhatsApp LLC\nContains ads",
+                topDp = 40f,
+                bottomDp = 118f
+            ),
+            node(text = "Install", cls = "android.widget.Button", topDp = 150f, bottomDp = 194f, clickable = true)
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes), anchoredState(anchoredTitle = "WhatsApp"))
+        assertEquals(ScreenDecision.EXIT_SCROLLED_PAST_HEADER, res.decision)
+    }
+
+    @Test
+    fun spoofingAppNameInsideReviewBelowFoldStillExits() {
+        val nodes = toolbarNodes() + listOf(
+            node(text = "Waze", topDp = 420f, bottomDp = 446f), // Review far below anchored top 104dp
+            node(text = "Great navigation app!", topDp = 450f, bottomDp = 474f)
+        )
+        val st = anchoredState(pkg = "com.waze", label = "Waze", anchoredTitle = "Waze", anchoredDev = "Waze", topDp = 104f)
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes, fromScroll = true), st)
+        assertEquals(ScreenDecision.EXIT_SCROLLED_PAST_HEADER, res.decision)
+    }
+
+    @Test
+    fun singleEmptyFrameHysteresisWaitsThenExitsAfter400ms() {
+        val nodes = toolbarNodes() + listOf(node(text = "4.5★", topDp = 150f, bottomDp = 172f))
+        val first = PlayStoreSurgicalPolicy.evaluateScreen(
+            standardScreen(nodes, fromScroll = false),
+            anchoredState(missingSinceMs = 0L, nowMs = 1000L)
+        )
+        assertEquals(ScreenDecision.WAIT_LOADING, first.decision)
+
+        val second = PlayStoreSurgicalPolicy.evaluateScreen(
+            standardScreen(nodes, fromScroll = false),
+            anchoredState(missingSinceMs = 1000L, nowMs = 1450L)
+        )
+        assertEquals(ScreenDecision.EXIT_SCROLLED_PAST_HEADER, second.decision)
+        assertEquals("header_missing_sustained", second.reason)
+    }
+
+    // ── 3. Zero False Positives (Localized Apps, Dialogs, Errors, Promos, Auth) ──────────────
+
+    @Test
+    fun localizedSynonymsMatchKnownAliases() {
+        val adm = PlayStoreSurgicalPolicy.buildKnownAliases("com.google.android.apps.adm", listOf("Localizador"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Encontrar mi dispositivo", adm))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Google Find Hub", adm))
+
+        val translate = PlayStoreSurgicalPolicy.buildKnownAliases("com.google.android.apps.translate", listOf("Traductor"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Google Translate", translate))
+
+        val tefilon = PlayStoreSurgicalPolicy.buildKnownAliases("com.kosher.tefilon", listOf("Tefilon"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Tfilon", tefilon))
+
+        val clima = PlayStoreSurgicalPolicy.buildKnownAliases("com.kosher.clima", listOf("Clima"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("מרכז המידע", clima))
+
+        val wa = PlayStoreSurgicalPolicy.buildKnownAliases("com.whatsapp", listOf("WhatsApp"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("וואטסאפ", wa))
+
+        val bw = PlayStoreSurgicalPolicy.buildKnownAliases("com.x8bit.bitwarden", listOf("Bitwarden"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Bitwarden Password Manager", bw))
+    }
+
+    @Test
+    fun unknownLocalizedAppSettlesAndAnchorsThenRejectsSwitch() {
+        val screen = standardScreen(listingNodes("Mi Banco Digital", developer = "Banco SA"))
+        val stEarly = launchState("com.banco.app", "Bank App", elapsedMs = 800L)
+        assertEquals(ScreenDecision.WAIT_LOADING, PlayStoreSurgicalPolicy.evaluateScreen(screen, stEarly).decision)
+
+        val stReady = launchState("com.banco.app", "Bank App", elapsedMs = 1600L)
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, stReady)
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
+        assertEquals("Mi Banco Digital", res.observedTitle)
+
+        // Switching to another app after anchoring is rejected immediately
+        val switched = standardScreen(listingNodes("Candy Crush Saga", developer = "King"))
+        val stAnchored = anchoredState("com.banco.app", "Bank App", "Mi Banco Digital", "Banco SA")
+        assertEquals(ScreenDecision.EXIT_WRONG_APP, PlayStoreSurgicalPolicy.evaluateScreen(switched, stAnchored).decision)
+    }
+
+    @Test
+    fun verifiedByPlayProtectIsNeverTreatedAsEscape() {
+        for (phrase in listOf("Verified by Play Protect", "Verificado por Play Protect", "מאומת על ידי Play Protect")) {
+            val screen = standardScreen(
+                listingNodes("WhatsApp Messenger", extraNodes = listOf(node(text = phrase, topDp = 310f, bottomDp = 330f)))
+            )
+            assertEquals(phrase, ScreenDecision.ALLOW_LISTING, PlayStoreSurgicalPolicy.evaluateScreen(screen, anchoredState()).decision)
+        }
+    }
+
+    @Test
+    fun legitimateDialogsAreAllowed() {
+        val wifi = standardScreen(
+            toolbarNodes() + listOf(node(text = "Download over Wi-Fi only?"), node(text = "Download now", clickable = true))
+        )
+        assertEquals(ScreenDecision.ALLOW_DIALOG, PlayStoreSurgicalPolicy.evaluateScreen(wifi, anchoredState()).decision)
+
+        val accountSetup = standardScreen(
+            listOf(node(text = "Complete account setup"), node(text = "Skip", clickable = true))
+        )
+        assertEquals(ScreenDecision.ALLOW_DIALOG, PlayStoreSurgicalPolicy.evaluateScreen(accountSetup, anchoredState()).decision)
+
+        val noSpace = standardScreen(
+            listOf(node(text = "Not enough space"), node(text = "Free up space", clickable = true))
+        )
+        assertEquals(ScreenDecision.ALLOW_DIALOG, PlayStoreSurgicalPolicy.evaluateScreen(noSpace, anchoredState()).decision)
+
+        val uninstallConfirm = standardScreen(
+            listOf(node(text = "Uninstall this app?"), node(text = "Uninstall", clickable = true))
+        )
+        assertEquals(ScreenDecision.ALLOW_DIALOG, PlayStoreSurgicalPolicy.evaluateScreen(uninstallConfirm, anchoredState()).decision)
+
+        val floatingDialog = standardScreen(
+            listOf(node(text = "Confirm download"), node(text = "OK", clickable = true)),
+            windowHeightDp = 320f,
+            backing = true
+        )
+        assertEquals(ScreenDecision.ALLOW_DIALOG, PlayStoreSurgicalPolicy.evaluateScreen(floatingDialog, anchoredState()).decision)
+    }
+
+    @Test
+    fun legitimateErrorScreensAndNotCompatibleWithHeader() {
+        for (msg in listOf("Item not found", "No connection", "Something went wrong")) {
+            val onlyErr = standardScreen(listOf(node(text = msg, topDp = 240f, bottomDp = 270f)))
+            assertEquals(msg, ScreenDecision.ALLOW_ERROR_SCREEN, PlayStoreSurgicalPolicy.evaluateScreen(onlyErr, launchState()).decision)
+        }
+        val notCompat = standardScreen(
+            listingNodes(
+                "WhatsApp Messenger",
+                actionText = "Uninstall",
+                extraNodes = listOf(node(text = "Your device isn't compatible with this version", topDp = 290f, bottomDp = 320f))
+            )
+        )
+        assertEquals(ScreenDecision.ALLOW_LISTING, PlayStoreSurgicalPolicy.evaluateScreen(notCompat, anchoredState()).decision)
+    }
+
+    @Test
+    fun promoBottomSheetDismissesThenExitsAfterMaxAttempts() {
+        val nodes = listOf(
+            node(text = "Try Play Pass free", topDp = 500f, bottomDp = 530f),
+            node(text = "No thanks", cls = "android.widget.Button", topDp = 620f, bottomDp = 660f, clickable = true)
+        )
+        val res1 = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes), launchState(promoAttempts = 0))
+        assertEquals(ScreenDecision.PROMO_DISMISSABLE, res1.decision)
+        assertNotNull(res1.dismissButtonText)
+
+        val resMax = PlayStoreSurgicalPolicy.evaluateScreen(
+            standardScreen(nodes),
+            launchState(promoAttempts = PlayStoreSurgicalPolicy.MAX_PROMO_DISMISS_ATTEMPTS)
+        )
+        assertEquals(ScreenDecision.EXIT_ESCAPE, resMax.decision)
+        assertEquals("promo_not_dismissed", resMax.reason)
+
+        assertTrue(PlayStoreSurgicalPolicy.isPromoDismissButton("Cerrar hoja"))
         assertTrue(PlayStoreSurgicalPolicy.isPromoDismissButton("לא תודה"))
         assertTrue(PlayStoreSurgicalPolicy.isPromoDismissButton("לא עכשיו"))
-        val heAuth = ScreenSignals(
-            packageName = "com.google.android.gms",
-            allTexts = listOf("חשבון Google", "הזן את הסיסמה"),
-            hasTargetActionButton = false,
-            hasProgressOrCancel = false
+    }
+
+    @Test
+    fun authPassThroughAllowsSignInButBlocksGmsNonAuth() {
+        val gmsSignIn = standardScreen(
+            pkg = PlayStoreSurgicalPolicy.PKG_GMS,
+            nodes = listOf(node(text = "Sign in to your Google Account"), node(text = "Enter your password", editable = true))
         )
-        assertEquals(ScreenDecision.PASS_THROUGH_AUTH, PlayStoreSurgicalPolicy.classifyScreen(heAuth))
+        assertEquals(ScreenDecision.PASS_THROUGH_AUTH, PlayStoreSurgicalPolicy.evaluateScreen(gmsSignIn, launchState()).decision)
+
+        val gmsHe = standardScreen(
+            pkg = PlayStoreSurgicalPolicy.PKG_GMS,
+            nodes = listOf(node(text = "התחבר לחשבון Google"), node(text = "הזן את הסיסמה"))
+        )
+        assertEquals(ScreenDecision.PASS_THROUGH_AUTH, PlayStoreSurgicalPolicy.evaluateScreen(gmsHe, launchState()).decision)
+
+        val playSignIn = standardScreen(
+            nodes = listOf(node(text = "Sign in"), node(text = "Sign in to find the latest Android apps"))
+        )
+        assertEquals(ScreenDecision.PASS_THROUGH_AUTH, PlayStoreSurgicalPolicy.evaluateScreen(playSignIn, launchState()).decision)
+
+        val gmsMyActivity = standardScreen(
+            pkg = PlayStoreSurgicalPolicy.PKG_GMS,
+            nodes = listOf(node(text = "My Activity"), node(text = "Web & App Activity"))
+        )
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(gmsMyActivity, launchState()).decision)
+    }
+
+    @Test
+    fun shortOneAndTwoCharAppNamesMatchExactOnly() {
+        for (shortName in listOf("X", "YPF", "BNA+")) {
+            val aliases = PlayStoreSurgicalPolicy.buildKnownAliases("com.test.app", listOf(shortName))
+            assertTrue("$shortName should match itself", PlayStoreSurgicalPolicy.matchesKnownAlias(shortName, aliases))
+            assertFalse("$shortName must not match TikTok", PlayStoreSurgicalPolicy.matchesKnownAlias("TikTok", aliases))
+            assertFalse("$shortName must not match Telegram", PlayStoreSurgicalPolicy.matchesKnownAlias("Telegram", aliases))
+        }
+    }
+
+    @Test
+    fun stalePreviousAppFlashWaitsThenExits() {
+        val prevScreen = standardScreen(listingNodes("Telegram", developer = "Telegram FZ-LLC"))
+        val waitRes = PlayStoreSurgicalPolicy.evaluateScreen(
+            prevScreen,
+            launchState("com.whatsapp", "WhatsApp", elapsedMs = 1800L, prevTitle = "Telegram")
+        )
+        assertEquals(ScreenDecision.WAIT_LOADING, waitRes.decision)
+
+        val exitRes = PlayStoreSurgicalPolicy.evaluateScreen(
+            prevScreen,
+            launchState("com.whatsapp", "WhatsApp", elapsedMs = 4000L, prevTitle = "Telegram")
+        )
+        assertEquals(ScreenDecision.EXIT_WRONG_APP, exitRes.decision)
+    }
+
+    // ── 4. Zero False Negatives (Attacks, Clones, Escapes, Developer Page) ───────────────────
+
+    @Test
+    fun switchingToOtherAppIsRejectedImmediately() {
+        for (other in listOf("Candy Crush Saga", "Telegram", "Roblox")) {
+            val screen = standardScreen(listingNodes(other, developer = "Other Studio"))
+            assertEquals(other, ScreenDecision.EXIT_WRONG_APP, PlayStoreSurgicalPolicy.evaluateScreen(screen, anchoredState()).decision)
+        }
+    }
+
+    @Test
+    fun stopwordTrapGoogleKeepDoesNotMatchGoogleChromeOrPhotos() {
+        val keepAliases = PlayStoreSurgicalPolicy.buildKnownAliases("com.google.android.keep", listOf("Google Keep"))
+        assertFalse(PlayStoreSurgicalPolicy.matchesKnownAlias("Google Chrome", keepAliases))
+        assertFalse(PlayStoreSurgicalPolicy.matchesKnownAlias("Google Photos", keepAliases))
+        assertFalse(PlayStoreSurgicalPolicy.matchesAnchoredTitle("Google Keep", "Google Chrome"))
+    }
+
+    @Test
+    fun companionAndCloneAppsAreRejectedEvenDuringLaunch() {
+        val waScreen = standardScreen(listingNodes("Stickers for WhatsApp", developer = "Random Dev"))
+        assertEquals(ScreenDecision.EXIT_WRONG_APP, PlayStoreSurgicalPolicy.evaluateScreen(waScreen, launchState("com.whatsapp", "WhatsApp", elapsedMs = 2000L)).decision)
+
+        val saver = standardScreen(listingNodes("Status Saver for WhatsApp", developer = "Random Dev"))
+        assertEquals(ScreenDecision.EXIT_WRONG_APP, PlayStoreSurgicalPolicy.evaluateScreen(saver, launchState("com.whatsapp", "WhatsApp", elapsedMs = 2000L)).decision)
+
+        val wazeGuide = standardScreen(listingNodes("Guide for Waze", developer = "Random Dev"))
+        assertEquals(ScreenDecision.EXIT_WRONG_APP, PlayStoreSurgicalPolicy.evaluateScreen(wazeGuide, launchState("com.waze", "Waze", elapsedMs = 2000L)).decision)
+    }
+
+    @Test
+    fun disjointScriptTrapNeverBypasses() {
+        val wazeAnchored = anchoredState("com.waze", "Waze", "Waze", "Waze")
+        assertFalse(PlayStoreSurgicalPolicy.matchesAnchoredTitle("Waze", "טיקטוק"))
+        val screen = standardScreen(listingNodes("טיקטוק", developer = "TikTok Pte. Ltd."))
+        assertEquals(ScreenDecision.EXIT_WRONG_APP, PlayStoreSurgicalPolicy.evaluateScreen(screen, wazeAnchored).decision)
+    }
+
+    @Test
+    fun userInteractionBeforeBlindLocalizedAnchorRejects() {
+        val screen = standardScreen(listingNodes("Mi App Desconocida", developer = "Dev"))
+        val st = launchState("com.banco.app", "Bank App", elapsedMs = 2000L, interacted = true)
+        assertEquals(ScreenDecision.EXIT_WRONG_APP, PlayStoreSurgicalPolicy.evaluateScreen(screen, st).decision)
+    }
+
+    @Test
+    fun hardEscapesSearchNavTabsOverflowSubpagesSplitScreenAndTimeout() {
+        val search = standardScreen(toolbarNodes() + listOf(node(text = "Search apps", cls = "android.widget.EditText", editable = true)))
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(search, anchoredState()).decision)
+
+        val tabsEn = standardScreen(listOf(node(text = "Games", topDp = 740f), node(text = "Apps", topDp = 740f), node(text = "Books", topDp = 740f)))
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(tabsEn, anchoredState()).decision)
+
+        val tabsHe = standardScreen(listOf(node(text = "משחקים", topDp = 740f), node(text = "אפליקציות", topDp = 740f)))
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(tabsHe, anchoredState()).decision)
+
+        val overflowFlag = standardScreen(listOf(node(text = "Share"), node(text = "Flag as inappropriate")))
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(overflowFlag, anchoredState()).decision)
+
+        val floatingShare = standardScreen(listOf(node(text = "Share")), windowHeightDp = 200f, backing = true)
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(floatingShare, anchoredState()).decision)
+
+        for (sub in listOf("About this app", "Data safety", "Ratings and reviews", "Similar apps", "More by")) {
+            val subScreen = standardScreen(toolbarNodes(subpageTitle = sub))
+            assertEquals(sub, ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(subScreen, anchoredState()).decision)
+        }
+
+        val split = standardScreen(listingNodes("WhatsApp Messenger"), split = true)
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(split, anchoredState()).decision)
+
+        val timeout = standardScreen(toolbarNodes())
+        assertEquals(
+            ScreenDecision.EXIT_ESCAPE,
+            PlayStoreSurgicalPolicy.evaluateScreen(timeout, launchState(elapsedMs = PlayStoreSurgicalPolicy.LAUNCH_TIMEOUT_MS)).decision
+        )
+    }
+
+    @Test
+    fun developerPageRejectedEvenWhenDeveloperNameEqualsAppName() {
+        val devPage = standardScreen(
+            toolbarNodes() + listOf(
+                node(text = "Waze", topDp = 104f, bottomDp = 134f),
+                node(text = "All apps", topDp = 160f, bottomDp = 186f),
+                node(text = "Install", cls = "android.widget.Button", topDp = 220f, bottomDp = 264f, clickable = true),
+                node(text = "Install", cls = "android.widget.Button", topDp = 320f, bottomDp = 364f, clickable = true)
+            )
+        )
+        val st = anchoredState("com.waze", "Waze", "Waze", "Waze")
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(devPage, st).decision)
+    }
+
+    @Test
+    fun playProtectScanScreenEscapesUnlikeVerifiedBadge() {
+        val scanScreen = standardScreen(
+            toolbarNodes() + listOf(
+                node(text = "Play Protect", topDp = 100f),
+                node(text = "No harmful apps found", topDp = 180f)
+            )
+        )
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(scanScreen, anchoredState()).decision)
+    }
+
+    @Test
+    fun extraSessionMediaDomainsBlockImagesButAllowApkAndApiHosts() {
+        assertTrue(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("play-lh.ggpht.com"))
+        assertTrue(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("lh3.googleusercontent.com"))
+        assertTrue(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("lh5.ggpht.com"))
+        assertTrue(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("gp4.googleusercontent.com"))
+
+        assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("gvt1.com"))
+        assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("dl.google.com"))
+        assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("play.google.com"))
+        assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("android.clients.google.com"))
+        assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("accounts.google.com"))
+        assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("googleusercontent.com"))
+        assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("ggpht.com"))
     }
 }

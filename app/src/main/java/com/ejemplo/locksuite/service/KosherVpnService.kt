@@ -104,6 +104,11 @@ class KosherVpnService : VpnService() {
             instance?.syncForegroundFromPolicy(resetFallback = true)
         }
 
+        @JvmStatic
+        fun syncHotPolicyCacheNow() {
+            instance?.refreshHotPolicyCache()
+        }
+
         private val GIF_TOKENS = setOf("tenor", "giphy", "gboard-stickers")
         private val WILDCARD_V4: InetAddress = InetAddress.getByAddress(ByteArray(4))
         private val WILDCARD_V6: InetAddress = InetAddress.getByAddress(ByteArray(16))
@@ -1452,11 +1457,17 @@ class KosherVpnService : VpnService() {
             }
         }
 
-        // Modo Play Store abierta sin imágenes (B.156): debe correr ANTES de INFRASTRUCTURE
-        // (googleusercontent.com es FORCE_ALLOW) y después de FORCE_BLOCK/FORCE_ALLOW custom.
-        if ((cachedPlayStoreNoImages || cachedSurgicalPlayActive) &&
-            com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.isBlockedMediaDomain(queriedDomain)
-        ) {
+        // Modo Play Store abierta sin imágenes (B.156) y guardia de ficha sin imágenes (B.164):
+        // debe correr ANTES de INFRASTRUCTURE (googleusercontent.com es FORCE_ALLOW) y después de
+        // FORCE_BLOCK/FORCE_ALLOW custom. Los hosts extra de sesión se bloquean solo mientras la
+        // guardia de ficha está activa para no afectar el resto del uso normal.
+        val blockPlayMedia = (cachedPlayStoreNoImages &&
+            com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.isBlockedMediaDomain(queriedDomain)) ||
+            (cachedSurgicalPlayActive && (
+                com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.isBlockedMediaDomain(queriedDomain) ||
+                    com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicy.isExtraSessionMediaDomain(queriedDomain)
+                ))
+        if (blockPlayMedia) {
             android.util.Log.i("KosherVPN", "🚫 BLOQUEADO MEDIA PLAY STORE (sin imágenes): $queriedDomain")
             com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
                 queriedDomain,

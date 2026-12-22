@@ -632,13 +632,26 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(updateTickRunnable)
     }
 
-    // ── B.157: Ventana Quirúrgica de Google Play ────────────────────────────
+    // ── B.164: Guardia de ficha de Google Play (sin overlays ni cortinas) ────
     private var lastSurgicalEvalAt: Long = 0L
-    private var lastSurgicalRelaunchAt: Long = 0L
-    private var surgicalProgressSeenSince: Long = 0L
-    private var surgicalFallbackShownAt: Long = 0L
-    private var surgicalEscapeAttempts: Int = 0
-    private var surgicalScrollFailures: Int = 0
+    private var lastSurgicalScrollAt: Long = 0L
+    private var surgicalSessionStartedAtMs: Long = 0L
+    private var surgicalAnchoredTitle: String? = null
+    private var surgicalAnchoredDeveloper: String? = null
+    private var surgicalAnchoredHeaderTopPx: Int = -1
+    private var surgicalAnchoredHeaderBottomPx: Int = -1
+    private var surgicalAnchoredWindowWidthPx: Int = -1
+    private var surgicalPreviousAnchoredTitle: String? = null
+    private var surgicalKnownAliases: Set<String> = emptySet()
+    private var surgicalMissingHeaderSinceMs: Long = 0L
+    private var surgicalUserInteractedBeforeAnchor: Boolean = false
+    private var surgicalPromoDismissAttempts: Int = 0
+    private var surgicalStatusBarHeightPx: Int = -1
+    private val surgicalDeferredEvalRunnable = Runnable {
+        com.ejemplo.locksuite.util.Safe.guard("a11y.surgicalDeferredEval") {
+            evaluateSurgicalPlayStoreScreen(fromTicker = false, fromScroll = false)
+        }
+    }
 
     private val surgicalTickRunnable = object : Runnable {
         override fun run() {
@@ -646,51 +659,71 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 val ctx = applicationContext
                 PlayStoreSurgicalManager.healStaleSession(ctx)
                 if (!PlayStoreSurgicalManager.shouldMonitorOverlay(ctx)) {
-                    stopSurgicalTicker()
+                    stopSurgicalMonitoring()
                     return@guard
                 }
                 if (UpdateFlowManager.isKeyguardLocked(ctx)) {
                     PlayStoreSurgicalManager.onKeyguardOrScreenOff(ctx)
-                    stopSurgicalTicker()
+                    stopSurgicalMonitoring()
                     return@guard
                 }
-                evaluateSurgicalPlayStoreScreen(fromTicker = true)
+                evaluateSurgicalPlayStoreScreen(fromTicker = true, fromScroll = false)
                 if (PlayStoreSurgicalManager.shouldMonitorOverlay(ctx)) {
-                    mainHandler.postDelayed(this, 650L)
+                    mainHandler.postDelayed(this, 400L)
                 }
             }
         }
     }
 
-    fun showSurgicalLoading(appLabel: String, onReturnToStore: () -> Unit) {
-        if (!::overlayManager.isInitialized) return
-        val lang = LocaleManager.getLang()
-        val sub = PlayStoreText.t(PlayStoreText.Key.SURGICAL_LOADING, lang).replace("%s", appLabel)
-        val back = PlayStoreText.t(PlayStoreText.Key.SURGICAL_RETURN_STORE, lang)
-        surgicalProgressSeenSince = 0L
-        surgicalFallbackShownAt = 0L
-        surgicalEscapeAttempts = 0
-        surgicalScrollFailures = 0
-        setScrollEventsEnabled(true)
-        overlayManager.showSurgicalLoading(appLabel, sub, back, onReturnToStore)
+    fun startSurgicalMonitoring(
+        targetPackage: String,
+        appLabel: String,
+        aliases: Set<String>,
+        previousAnchoredTitle: String?
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        lastSurgicalEvalAt = 0L
+        lastSurgicalScrollAt = 0L
+        surgicalSessionStartedAtMs = now
+        surgicalAnchoredTitle = null
+        surgicalAnchoredDeveloper = null
+        surgicalAnchoredHeaderTopPx = -1
+        surgicalAnchoredHeaderBottomPx = -1
+        surgicalAnchoredWindowWidthPx = -1
+        surgicalPreviousAnchoredTitle = previousAnchoredTitle
+        surgicalKnownAliases = aliases.ifEmpty {
+            PlayStoreSurgicalPolicy.buildKnownAliases(targetPackage, listOf(appLabel))
+        }
+        surgicalMissingHeaderSinceMs = 0L
+        surgicalUserInteractedBeforeAnchor = false
+        surgicalPromoDismissAttempts = 0
+        setSurgicalEventsEnabled(true)
+        mainHandler.removeCallbacks(surgicalDeferredEvalRunnable)
         mainHandler.removeCallbacks(surgicalTickRunnable)
-        mainHandler.postDelayed(surgicalTickRunnable, 650L)
+        mainHandler.postDelayed(surgicalTickRunnable, 400L)
     }
 
-    fun hideSurgicalOverlay() {
+    fun stopSurgicalMonitoring() {
         stopSurgicalTicker()
-        if (::overlayManager.isInitialized) {
-            overlayManager.hideSurgicalOverlay()
-        }
-        if (captiveOpenedAt == 0L || !flags().captivePortalCoverImages) {
-            setScrollEventsEnabled(false)
-        }
+        setSurgicalEventsEnabled(false)
     }
 
     private fun stopSurgicalTicker() {
         mainHandler.removeCallbacks(surgicalTickRunnable)
-        surgicalProgressSeenSince = 0L
-        surgicalFallbackShownAt = 0L
+        mainHandler.removeCallbacks(surgicalDeferredEvalRunnable)
+        lastSurgicalEvalAt = 0L
+        lastSurgicalScrollAt = 0L
+        surgicalSessionStartedAtMs = 0L
+        surgicalAnchoredTitle = null
+        surgicalAnchoredDeveloper = null
+        surgicalAnchoredHeaderTopPx = -1
+        surgicalAnchoredHeaderBottomPx = -1
+        surgicalAnchoredWindowWidthPx = -1
+        surgicalPreviousAnchoredTitle = null
+        surgicalKnownAliases = emptySet()
+        surgicalMissingHeaderSinceMs = 0L
+        surgicalUserInteractedBeforeAnchor = false
+        surgicalPromoDismissAttempts = 0
     }
 
     private fun realScreenHeightPx(): Int {
@@ -750,25 +783,36 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private var lastObservedKeyguardLocked: Boolean? = null
     @Volatile private var cachedScreenInteractive = true
     @Volatile private var scrollEventsEnabled = false
+    @Volatile private var surgicalEventsEnabled = false
 
     private fun setScrollEventsEnabled(enabled: Boolean) {
         if (scrollEventsEnabled == enabled) return
         scrollEventsEnabled = enabled
+        updateDynamicEventTypes()
+    }
+
+    private fun setSurgicalEventsEnabled(enabled: Boolean) {
+        if (surgicalEventsEnabled == enabled) return
+        surgicalEventsEnabled = enabled
+        updateDynamicEventTypes()
+    }
+
+    private fun updateDynamicEventTypes() {
         try {
             val info = serviceInfo ?: return
-            info.eventTypes = if (enabled) {
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
-                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                    AccessibilityEvent.TYPE_VIEW_SELECTED or
-                    AccessibilityEvent.TYPE_VIEW_SCROLLED
-            } else {
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
-                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                    AccessibilityEvent.TYPE_VIEW_SELECTED
+            var types = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                AccessibilityEvent.TYPE_VIEW_SELECTED
+            if (scrollEventsEnabled || surgicalEventsEnabled) {
+                types = types or AccessibilityEvent.TYPE_VIEW_SCROLLED
             }
+            if (surgicalEventsEnabled) {
+                types = types or AccessibilityEvent.TYPE_VIEW_CLICKED
+            }
+            info.eventTypes = types
             serviceInfo = info
         } catch (e: Exception) {
-            if (VERBOSE) Log.w(TAG, "No se pudo actualizar eventTypes scroll=$enabled: ${e.message}")
+            if (VERBOSE) Log.w(TAG, "No se pudo actualizar eventTypes: ${e.message}")
         }
     }
 
@@ -818,6 +862,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         // TYPE_VIEW_SCROLLED solo se habilita dinámicamente mientras hay un portal cautivo
         // abierto con cobertura de imágenes activa (evita cientos de eventos/min de scroll).
         scrollEventsEnabled = false
+        surgicalEventsEnabled = false
         val info = serviceInfo ?: AccessibilityServiceInfo()
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
                           AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
@@ -910,6 +955,10 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     Log.i(TAG, "Flujo de actualizacion en curso al reconectar: ticker y watcher re-armados para $pkg")
                 }
             }
+            if (PlayStoreSurgicalManager.shouldMonitorOverlay(ctx)) {
+                Log.w(TAG, "Guardia de ficha Play huérfana al reconectar accesibilidad: cerrando (fail-closed).")
+                PlayStoreSurgicalManager.onAccessibilityDisconnected(ctx)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "No se pudo re-armar el flujo de actualizacion al reconectar: ${e.message}")
         }
@@ -956,7 +1005,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             eventType != AccessibilityEvent.TYPE_VIEW_SELECTED &&
-            eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) return
+            eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+            eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return
 
         // Ignorar nuestra propia app (limpiando sesión de portal cautivo si salimos hacia LockSuite/Launcher)
         if (packageName == LOCKSUITE_PKG) {
@@ -965,10 +1015,16 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 originClearedByLauncher = true
                 clearActiveCustomTabWatch()
                 cancelIabRetries()
-                if (PlayStoreSurgicalManager.shouldMonitorOverlay(applicationContext) &&
-                    PlayStoreSurgicalManager.getPhase(applicationContext) != PlayStoreSurgicalPolicy.Phase.LAUNCHING
-                ) {
-                    PlayStoreSurgicalManager.cancel(applicationContext, returnToStore = false)
+                if (PlayStoreSurgicalManager.shouldMonitorOverlay(applicationContext)) {
+                    val phase = PlayStoreSurgicalManager.getPhase(applicationContext)
+                    val elapsed = SystemClock.elapsedRealtime() - surgicalSessionStartedAtMs
+                    if (phase != PlayStoreSurgicalPolicy.Phase.LAUNCHING || elapsed >= 1_500L) {
+                        PlayStoreSurgicalManager.exitPlayStore(
+                            applicationContext,
+                            reason = "Usuario volvió a LockSuite",
+                            returnToStore = false
+                        )
+                    }
                 }
             }
             if (captiveOpenedAt != 0L &&
@@ -1091,51 +1147,106 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             return
         }
 
-        // ── B.157: Ventana Quirúrgica de Google Play (usuario eligió Play o fallback) ──
-        if (!f.playUpdateActive && PlayStoreSurgicalManager.isActive(applicationContext)) {
+        // ── B.164: Guardia de ficha de Google Play (sin overlays, salida inmediata) ──
+        if (!f.playUpdateActive && PlayStoreSurgicalManager.shouldMonitorOverlay(applicationContext)) {
             if (UpdateFlowManager.isKeyguardLocked(applicationContext)) {
                 PlayStoreSurgicalManager.onKeyguardOrScreenOff(applicationContext)
                 return
             }
-            if (PlayStoreSurgicalManager.shouldMonitorOverlay(applicationContext)) {
-                if (eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-                    if (packageName == PKG_PLAY_STORE) {
-                        lastSurgicalEvalAt = 0L
-                        evaluateSurgicalPlayStoreScreen(fromTicker = false)
+            val targetPkg = PlayStoreSurgicalManager.currentPackage(applicationContext)
+            val phase = PlayStoreSurgicalManager.getPhase(applicationContext)
+            val elapsed = SystemClock.elapsedRealtime() - surgicalSessionStartedAtMs
+            when {
+                packageName == PKG_PLAY_STORE -> {
+                    when (eventType) {
+                        AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                            if (surgicalAnchoredTitle == null) {
+                                surgicalUserInteractedBeforeAnchor = true
+                            }
+                            mainHandler.removeCallbacks(surgicalDeferredEvalRunnable)
+                            mainHandler.postDelayed(surgicalDeferredEvalRunnable, 120L)
+                        }
+                        AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                            if (surgicalAnchoredTitle == null) {
+                                surgicalUserInteractedBeforeAnchor = true
+                            }
+                            lastSurgicalScrollAt = SystemClock.elapsedRealtime()
+                            evaluateSurgicalPlayStoreScreen(fromTicker = false, fromScroll = true)
+                        }
+                        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                            lastSurgicalEvalAt = 0L
+                            evaluateSurgicalPlayStoreScreen(fromTicker = false, fromScroll = false)
+                        }
+                        else -> {
+                            evaluateSurgicalPlayStoreScreen(fromTicker = false, fromScroll = false)
+                        }
                     }
                     return
                 }
-                if (packageName == PKG_PLAY_STORE ||
-                    packageName == "com.google.android.gms" ||
-                    packageName == "com.google.android.gsf.login"
-                ) {
-                    evaluateSurgicalPlayStoreScreen(fromTicker = false)
+                packageName == PlayStoreSurgicalPolicy.PKG_GMS ||
+                    packageName == PlayStoreSurgicalPolicy.PKG_GSF_LOGIN -> {
+                    if (eventType != AccessibilityEvent.TYPE_VIEW_CLICKED &&
+                        eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED
+                    ) {
+                        evaluateSurgicalPlayStoreScreen(fromTicker = false, fromScroll = false)
+                    }
                     return
-                } else if (PlayStoreSurgicalManager.getPhase(applicationContext) == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH &&
-                    isBrowserPackage(packageName)
-                ) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                }
+                targetPkg != null && packageName == targetPkg -> {
+                    PlayStoreSurgicalManager.onTargetAppOpened(applicationContext)
                     return
-                } else if (PlayStoreSurgicalManager.getPhase(applicationContext) != PlayStoreSurgicalPolicy.Phase.LAUNCHING &&
-                    isLauncherPackage(packageName) &&
-                    eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                ) {
-                    PlayStoreSurgicalManager.cancel(applicationContext, returnToStore = false)
+                }
+                isLauncherPackage(packageName) -> {
+                    if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                        (phase != PlayStoreSurgicalPolicy.Phase.LAUNCHING || elapsed >= 1_200L)
+                    ) {
+                        PlayStoreSurgicalManager.exitPlayStore(
+                            applicationContext,
+                            reason = "Usuario salió al inicio",
+                            returnToStore = false
+                        )
+                    }
                     return
-                } else if (packageName != LOCKSUITE_PKG &&
+                }
+                isBrowserPackage(packageName) -> {
+                    if (phase == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH) {
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    } else {
+                        PlayStoreSurgicalManager.exitPlayStore(
+                            applicationContext,
+                            reason = "Escape al navegador ($packageName)",
+                            returnToStore = true
+                        )
+                    }
+                    return
+                }
+                packageName != LOCKSUITE_PKG &&
                     packageName != "com.android.systemui" &&
                     packageName != "com.google.android.packageinstaller" &&
                     packageName != "com.android.packageinstaller" &&
-                    !isSystemOrInputPackage(packageName)
-                ) {
-                    val nowEl = SystemClock.elapsedRealtime()
-                    if (nowEl - lastSurgicalRelaunchAt >= 1800L) {
-                        lastSurgicalRelaunchAt = nowEl
-                        PlayStoreSurgicalManager.relaunchListing(applicationContext)
+                    !isSystemOrInputPackage(packageName) -> {
+                    if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                        (phase != PlayStoreSurgicalPolicy.Phase.LAUNCHING || elapsed >= 1_000L)
+                    ) {
+                        val isChooser = packageName == "android" ||
+                            packageName.contains("chooser", ignoreCase = true) ||
+                            packageName.contains("resolver", ignoreCase = true)
+                        PlayStoreSurgicalManager.exitPlayStore(
+                            applicationContext,
+                            reason = "Cambio de app ($packageName)",
+                            returnToStore = isChooser
+                        )
                     }
                     return
                 }
             }
+        }
+
+        // Los clics solo interesan a la guardia de ficha y al reloj de inactividad del portal cautivo.
+        if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            !(f.captivePortalGuard && captiveOpenedAt != 0L)
+        ) {
+            return
         }
 
         // ── Scroll: mantener los recuadros de imágenes pegados al contenido ──
@@ -1181,7 +1292,6 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     "Bloqueo de Play Store por Accesibilidad activo", true
                 )
                 overlayManager.hideBlockingMessageOverlay()
-                overlayManager.hideSurgicalOverlay()
                 if (surgicalHandedOff || com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(applicationContext)) {
                     PlayStoreSurgicalManager.bringStoreToFront(applicationContext)
                 } else {
@@ -1210,7 +1320,6 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                         "Bloqueo de Play Store en ventana múltiple", true
                     )
                     overlayManager.hideBlockingMessageOverlay()
-                    overlayManager.hideSurgicalOverlay()
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     if (!f.updateInProgress && !PlayStoreSurgicalManager.isActive(applicationContext)) {
                         policyManager.restoreInstallRestrictions()
@@ -6552,42 +6661,101 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         captiveCustomTabActive = false
         captiveLastActivityAt = 0L
         captiveValidatedAt = 0L
-        if (!PlayStoreSurgicalManager.shouldMonitorOverlay(applicationContext)) {
-            setScrollEventsEnabled(false)
-        }
+        setScrollEventsEnabled(false)
     }
 
-    private fun evaluateSurgicalPlayStoreScreen(fromTicker: Boolean) {
+    private fun statusBarHeightPx(): Int {
+        if (surgicalStatusBarHeightPx >= 0) return surgicalStatusBarHeightPx
+        val px = try {
+            val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (id > 0) resources.getDimensionPixelSize(id) else 0
+        } catch (_: Exception) {
+            0
+        }
+        surgicalStatusBarHeightPx = px
+        return px
+    }
+
+    private fun inspectSurgicalWindows(realH: Int): Pair<Boolean, Boolean> {
+        var hasOtherAppSplitWindow = false
+        var hasBackingListingWindow = false
+        var focusedVendingHeight = Int.MAX_VALUE
+        var vendingWindowCount = 0
+        try {
+            val winList = windows
+            for (w in winList) {
+                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val wRoot = try { w.root } catch (_: Exception) { null } ?: continue
+                try {
+                    val wPkg = wRoot.packageName?.toString().orEmpty()
+                    if (wPkg == PKG_PLAY_STORE) {
+                        vendingWindowCount++
+                        if (w.isFocused) {
+                            val r = Rect()
+                            w.getBoundsInScreen(r)
+                            if (!r.isEmpty) focusedVendingHeight = r.height()
+                        }
+                    } else if (wPkg != PlayStoreSurgicalPolicy.PKG_GMS &&
+                        wPkg != PlayStoreSurgicalPolicy.PKG_GSF_LOGIN &&
+                        !isSystemOrInputPackage(wPkg) &&
+                        !isLauncherPackage(wPkg)
+                    ) {
+                        hasOtherAppSplitWindow = true
+                    }
+                } finally {
+                    try { wRoot.recycle() } catch (_: Exception) {}
+                }
+            }
+            if (vendingWindowCount >= 2 && focusedVendingHeight < (realH * 0.88f).toInt()) {
+                hasBackingListingWindow = true
+            }
+        } catch (_: Exception) {
+        }
+        return hasOtherAppSplitWindow to hasBackingListingWindow
+    }
+
+    private fun evaluateSurgicalPlayStoreScreen(fromTicker: Boolean, fromScroll: Boolean) {
         val ctx = applicationContext
         if (!PlayStoreSurgicalManager.shouldMonitorOverlay(ctx) || !::overlayManager.isInitialized) return
 
         val now = SystemClock.elapsedRealtime()
-        if (!fromTicker && now - lastSurgicalEvalAt < 180L) return
+        val minGap = if (fromScroll) 90L else 120L
+        if (!fromTicker && now - lastSurgicalEvalAt < minGap) return
         lastSurgicalEvalAt = now
 
         val targetPkg = PlayStoreSurgicalManager.currentPackage(ctx) ?: return
-        val appLabel = PlayStoreSurgicalManager.currentLabel(ctx) ?: targetPkg
-        val lang = LocaleManager.getLang()
-        val backLabel = PlayStoreText.t(PlayStoreText.Key.SURGICAL_RETURN_STORE, lang)
-
-        // If PackageInstaller session already started, hand off immediately to background
-        if (PlayUpdateSessionWatcher.sawSession) {
-            val pct = PlayUpdateSessionWatcher.lastProgress.takeIf { it in 0..100 }
-            PlayStoreSurgicalManager.handoffToBackground(ctx, pct)
-            return
-        }
+        val phase = PlayStoreSurgicalManager.getPhase(ctx)
+        val elapsed = if (surgicalSessionStartedAtMs > 0L) (now - surgicalSessionStartedAtMs).coerceAtLeast(0L) else 0L
 
         val match = findWindowRootForPackages(
-            setOf(PKG_PLAY_STORE, "com.google.android.gms", "com.google.android.gsf.login"),
+            setOf(PKG_PLAY_STORE, PlayStoreSurgicalPolicy.PKG_GMS, PlayStoreSurgicalPolicy.PKG_GSF_LOGIN),
             allowActiveFallback = true
         )
         if (match == null) {
-            // Check if the user deliberately returned to LockSuite Store while launching/viewing
-            val front = rootInActiveWindow
+            val front = try { rootInActiveWindow } catch (_: Exception) { null }
             val frontPkg = front?.packageName?.toString()
             if (front != null) try { front.recycle() } catch (_: Exception) {}
-            if (frontPkg == LOCKSUITE_PKG && surgicalFallbackShownAt > 0L) {
-                PlayStoreSurgicalManager.cancel(ctx, returnToStore = true)
+            if (frontPkg != null) {
+                when {
+                    frontPkg == targetPkg -> PlayStoreSurgicalManager.onTargetAppOpened(ctx)
+                    frontPkg == LOCKSUITE_PKG && (phase != PlayStoreSurgicalPolicy.Phase.LAUNCHING || elapsed >= 1_500L) ->
+                        PlayStoreSurgicalManager.exitPlayStore(ctx, "Usuario volvió a LockSuite", returnToStore = false)
+                    isLauncherPackage(frontPkg) && (phase != PlayStoreSurgicalPolicy.Phase.LAUNCHING || elapsed >= 1_200L) ->
+                        PlayStoreSurgicalManager.exitPlayStore(ctx, "Usuario salió al inicio", returnToStore = false)
+                    isBrowserPackage(frontPkg) -> {
+                        if (phase == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH) {
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                        } else {
+                            PlayStoreSurgicalManager.exitPlayStore(ctx, "Escape al navegador ($frontPkg)", returnToStore = true)
+                        }
+                    }
+                    !isSystemOrInputPackage(frontPkg) &&
+                        frontPkg != "com.android.systemui" &&
+                        frontPkg != "com.google.android.packageinstaller" &&
+                        frontPkg != "com.android.packageinstaller" &&
+                        (phase != PlayStoreSurgicalPolicy.Phase.LAUNCHING || elapsed >= 1_200L) ->
+                        PlayStoreSurgicalManager.exitPlayStore(ctx, "Cambio de app ($frontPkg)", returnToStore = false)
+                }
             }
             return
         }
@@ -6595,38 +6763,68 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val root = match.first
         val windowPkg = root.packageName?.toString() ?: ""
         try {
-            val (screenW, screenH) = playStoreBounds(root)
-            val realH = maxOf(screenH, realScreenHeightPx())
-            val density = resources.displayMetrics.density
+            val winBounds = Rect()
+            root.getBoundsInScreen(winBounds)
+            val realW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+            val realH = realScreenHeightPx().coerceAtLeast(1)
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val (hasSplit, hasBackingListing) = inspectSurgicalWindows(realH)
 
-            val collectedTexts = ArrayList<String>(48)
-            var titleCandidate: String? = null
-            val stack = ArrayDeque<AccessibilityNodeInfo>()
-            val obtained = ArrayList<AccessibilityNodeInfo>(64)
+            val nodes = ArrayList<PlayStoreSurgicalPolicy.NodeSnapshot>(96)
+            val maxNodes = 260
+            val maxDepth = 30
+            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+            val obtained = ArrayList<AccessibilityNodeInfo>(96)
+            val r = Rect()
             try {
-                stack.add(root)
+                stack.add(root to 0)
                 var visited = 0
-                while (stack.isNotEmpty() && visited < 220) {
-                    val n = stack.removeFirst()
+                while (stack.isNotEmpty() && visited < maxNodes) {
+                    val (n, depth) = stack.removeFirst()
                     visited++
-                    val txt = n.text?.toString()?.trim().orEmpty()
-                    val desc = n.contentDescription?.toString()?.trim().orEmpty()
-                    if (txt.isNotEmpty() && txt.length <= 90) collectedTexts.add(txt)
-                    if (desc.isNotEmpty() && desc.length <= 90 && desc != txt) collectedTexts.add(desc)
-                    val vid = n.viewIdResourceName ?: ""
-                    if (titleCandidate == null && txt.length in 2..60 && vid.contains("title", ignoreCase = true)) {
-                        val r = Rect()
+                    try {
                         n.getBoundsInScreen(r)
-                        if (!r.isEmpty && r.top < (realH * 0.42f).toInt()) {
-                            titleCandidate = txt
+                        val txt = n.text?.toString()?.trim().orEmpty()
+                        val desc = n.contentDescription?.toString()?.trim().orEmpty()
+                        val cls = n.className?.toString().orEmpty()
+                        val vid = n.viewIdResourceName.orEmpty()
+                        val isHeading = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            try { n.isHeading } catch (_: Exception) { false }
+                        } else {
+                            false
                         }
-                    }
-                    val cc = n.childCount
-                    for (i in 0 until cc) {
-                        if (obtained.size >= 220) break
-                        val ch = n.getChild(i) ?: continue
-                        obtained.add(ch)
-                        stack.addLast(ch)
+                        val interesting = txt.isNotEmpty() || desc.isNotEmpty() ||
+                            n.isEditable || cls.endsWith("EditText", ignoreCase = true) ||
+                            n.isClickable || n.isScrollable
+                        if (interesting && !r.isEmpty) {
+                            nodes.add(
+                                PlayStoreSurgicalPolicy.NodeSnapshot(
+                                    text = if (txt.length <= 160) txt else txt.substring(0, 160),
+                                    contentDescription = if (desc.length <= 160) desc else desc.substring(0, 160),
+                                    className = cls,
+                                    viewId = vid,
+                                    left = r.left,
+                                    top = r.top,
+                                    right = r.right,
+                                    bottom = r.bottom,
+                                    isClickable = n.isClickable,
+                                    isEditable = n.isEditable,
+                                    isScrollable = n.isScrollable,
+                                    isSelected = n.isSelected,
+                                    isHeading = isHeading
+                                )
+                            )
+                        }
+                        if (depth < maxDepth) {
+                            val cc = n.childCount
+                            for (i in 0 until cc) {
+                                if (obtained.size >= maxNodes) break
+                                val ch = n.getChild(i) ?: continue
+                                obtained.add(ch)
+                                stack.addLast(ch to (depth + 1))
+                            }
+                        }
+                    } catch (_: Exception) {
                     }
                 }
             } finally {
@@ -6635,177 +6833,137 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (windowPkg != PKG_PLAY_STORE) {
-                val signals = PlayStoreSurgicalPolicy.ScreenSignals(
-                    packageName = windowPkg,
-                    allTexts = collectedTexts,
-                    hasTargetActionButton = false,
-                    hasProgressOrCancel = false
-                )
-                if (PlayStoreSurgicalPolicy.classifyScreen(signals) == PlayStoreSurgicalPolicy.ScreenDecision.PASS_THROUGH_AUTH) {
-                    PlayStoreSurgicalManager.setPhase(ctx, PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH)
-                    overlayManager.showSurgicalAuthChip(
-                        hint = PlayStoreText.t(PlayStoreText.Key.SURGICAL_AUTH_HINT, lang),
-                        backLabel = backLabel,
-                        onReturnToStore = { PlayStoreSurgicalManager.cancel(ctx, returnToStore = true) }
-                    )
-                }
-                return
-            }
+            val snapshot = PlayStoreSurgicalPolicy.ScreenSnapshot(
+                packageName = windowPkg,
+                windowLeft = if (!winBounds.isEmpty) winBounds.left else 0,
+                windowTop = if (!winBounds.isEmpty) winBounds.top else 0,
+                windowRight = if (!winBounds.isEmpty) winBounds.right else realW,
+                windowBottom = if (!winBounds.isEmpty) winBounds.bottom else realH,
+                screenWidthPx = realW,
+                screenHeightPx = realH,
+                density = density,
+                statusBarHeightPx = statusBarHeightPx(),
+                nodes = nodes,
+                hasOtherAppSplitWindow = hasSplit,
+                hasBackingListingWindow = hasBackingListing,
+                fromScrollEvent = fromScroll || (now - lastSurgicalScrollAt in 0..250L)
+            )
 
-            val scan = PlayButtonFinder.scan(root, screenW, realH, density)
-            try {
-                val hasDialogs = scan.dialogs.isNotEmpty()
-                val hasActions = scan.actions.isNotEmpty() || scan.opens.isNotEmpty()
-                val hasProgress = (scan.progressInBand || scan.bandProgressPct >= 0) && !hasDialogs
+            val aliases = surgicalKnownAliases.ifEmpty { PlayStoreSurgicalManager.currentAliases(ctx) }
+            val state = PlayStoreSurgicalPolicy.SessionState(
+                targetPackage = targetPkg,
+                knownAliases = aliases,
+                phase = phase,
+                anchoredTitle = surgicalAnchoredTitle,
+                anchoredDeveloper = surgicalAnchoredDeveloper,
+                anchoredHeaderTopPx = surgicalAnchoredHeaderTopPx,
+                anchoredHeaderBottomPx = surgicalAnchoredHeaderBottomPx,
+                anchoredWindowWidthPx = surgicalAnchoredWindowWidthPx,
+                previousAnchoredTitle = surgicalPreviousAnchoredTitle,
+                elapsedSinceLaunchMs = elapsed,
+                missingHeaderSinceMs = surgicalMissingHeaderSinceMs,
+                nowMs = now,
+                userInteractedBeforeAnchor = surgicalUserInteractedBeforeAnchor,
+                promoDismissAttempts = surgicalPromoDismissAttempts
+            )
 
-                // Detect sustained download/progress inside Play listing and hand off
-                if (hasProgress && (scan.bandProgressPct > 0 || (surgicalProgressSeenSince > 0L && now - surgicalProgressSeenSince >= 1300L))) {
-                    val pct = scan.bandProgressPct.takeIf { it in 0..100 }
-                    PlayStoreSurgicalManager.handoffToBackground(ctx, pct)
-                    return
-                }
-                if (hasProgress) {
-                    if (surgicalProgressSeenSince == 0L) surgicalProgressSeenSince = now
-                } else {
-                    surgicalProgressSeenSince = 0L
-                }
-
-                val signals = PlayStoreSurgicalPolicy.ScreenSignals(
-                    packageName = PKG_PLAY_STORE,
-                    allTexts = collectedTexts,
-                    hasTargetActionButton = hasActions || hasDialogs,
-                    hasProgressOrCancel = hasProgress,
-                    targetAppLabel = appLabel,
-                    topTitleText = titleCandidate,
-                    isDialogWindow = hasDialogs
-                )
-
-                when (PlayStoreSurgicalPolicy.classifyScreen(signals)) {
-                    PlayStoreSurgicalPolicy.ScreenDecision.PASS_THROUGH_AUTH -> {
-                        PlayStoreSurgicalManager.setPhase(ctx, PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH)
-                        overlayManager.showSurgicalAuthChip(
-                            hint = PlayStoreText.t(PlayStoreText.Key.SURGICAL_AUTH_HINT, lang),
-                            backLabel = backLabel,
-                            onReturnToStore = { PlayStoreSurgicalManager.cancel(ctx, returnToStore = true) }
-                        )
-                    }
-                    PlayStoreSurgicalPolicy.ScreenDecision.PROMO_DISMISSABLE -> {
-                        val dismiss = scan.dismissals.firstOrNull()
-                        if (dismiss != null) {
-                            dismiss.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        } else if (now - lastSurgicalRelaunchAt >= 1800L) {
-                            lastSurgicalRelaunchAt = now
-                            PlayStoreSurgicalManager.relaunchListing(ctx)
-                        }
-                    }
-                    PlayStoreSurgicalPolicy.ScreenDecision.ESCAPE_REDIRECT -> {
-                        surgicalEscapeAttempts++
-                        overlayManager.showSurgicalLoading(
-                            title = appLabel,
-                            subtitle = PlayStoreText.t(PlayStoreText.Key.SURGICAL_LOADING, lang).replace("%s", appLabel),
-                            backLabel = backLabel,
-                            onReturnToStore = { PlayStoreSurgicalManager.cancel(ctx, returnToStore = true) }
-                        )
-                        if (surgicalEscapeAttempts >= 4) {
-                            PlayStoreSurgicalManager.cancel(ctx, returnToStore = true)
-                        } else if (now - lastSurgicalRelaunchAt >= 1400L) {
-                            lastSurgicalRelaunchAt = now
-                            PlayStoreSurgicalManager.relaunchListing(ctx)
-                        }
-                    }
-                    PlayStoreSurgicalPolicy.ScreenDecision.CURTAIN_TARGET,
-                    PlayStoreSurgicalPolicy.ScreenDecision.WAIT_OR_FALLBACK -> {
-                        surgicalEscapeAttempts = 0
-                        if (!scan.rendered && !hasDialogs && !hasActions && surgicalFallbackShownAt == 0L) {
-                            // Brief grace while listing renders
-                            return
-                        }
+            val result = PlayStoreSurgicalPolicy.evaluateScreen(snapshot, state)
+            when (result.decision) {
+                PlayStoreSurgicalPolicy.ScreenDecision.ALLOW_LISTING -> {
+                    surgicalMissingHeaderSinceMs = 0L
+                    if (result.shouldAnchorNow && !result.observedTitle.isNullOrBlank()) {
+                        surgicalAnchoredTitle = result.observedTitle
+                        surgicalAnchoredDeveloper = result.observedDeveloper
+                        surgicalAnchoredHeaderTopPx = result.observedHeaderTopPx
+                        surgicalAnchoredHeaderBottomPx = result.observedHeaderBottomPx
+                        surgicalAnchoredWindowWidthPx = snapshot.windowWidth
+                        PlayStoreSurgicalManager.recordAnchor(targetPkg, result.observedTitle)
                         PlayStoreSurgicalManager.setPhase(ctx, PlayStoreSurgicalPolicy.Phase.LISTING)
-
-                        val targetBounds: Pair<Int, Int>? = when {
-                            hasDialogs -> {
-                                val rb = Rect()
-                                root.getBoundsInScreen(rb)
-                                if (!rb.isEmpty && rb.height() < (realH * 0.90f).toInt()) {
-                                    rb.top to rb.bottom
-                                } else {
-                                    val minT = scan.dialogs.minOf { it.top }
-                                    val maxB = scan.dialogs.maxOf { it.bottom }
-                                    (minT - (180 * density).toInt()).coerceAtLeast((40 * density).toInt()) to maxB
-                                }
-                            }
-                            scan.actions.isNotEmpty() -> {
-                                val best = scan.actions.first()
-                                best.top to best.bottom
-                            }
-                            scan.opens.isNotEmpty() -> {
-                                val best = scan.opens.first()
-                                best.top to best.bottom
-                            }
-                            scan.progressInBand && scan.progressRectTop >= 0 && scan.progressRectBottom > scan.progressRectTop -> {
-                                scan.progressRectTop to scan.progressRectBottom
-                            }
-                            else -> null
-                        }
-
-                        if (targetBounds == null && surgicalFallbackShownAt == 0L) {
-                            surgicalFallbackShownAt = now
-                        }
-                        val rect = PlayStoreSurgicalPolicy.computeCurtains(
-                            screenHeightPx = realH,
-                            density = density,
-                            targetTopPx = targetBounds?.first,
-                            targetBottomPx = targetBounds?.second,
-                            isDialogWindow = hasDialogs
-                        )
-                        val statusText = if (targetBounds != null) {
-                            PlayStoreText.t(PlayStoreText.Key.SURGICAL_TAP_INSTALL, lang)
-                        } else {
-                            PlayStoreText.t(PlayStoreText.Key.SURGICAL_SEARCHING, lang)
-                        }
-                        val hasScrollable = scan.scrollable != null
-                        overlayManager.showSurgicalCurtains(
-                            topCurtainBottomPx = rect.topCurtainBottomPx,
-                            bottomCurtainTopPx = rect.bottomCurtainTopPx,
-                            realScreenHeightPx = realH,
-                            appTitle = appLabel,
-                            statusLine = statusText,
-                            showScrollBtn = rect.fallbackBarMode && hasScrollable && surgicalScrollFailures < 3,
-                            showRetryBtn = rect.fallbackBarMode,
-                            scrollLabel = PlayStoreText.t(PlayStoreText.Key.SURGICAL_SCROLL_DOWN, lang),
-                            retryLabel = PlayStoreText.t(PlayStoreText.Key.SURGICAL_RETRY, lang),
-                            backLabel = backLabel,
-                            onScroll = {
-                                val sc = findPlayStoreRoot()
-                                if (sc != null) {
-                                    var s: PlayButtonFinder.Result? = null
-                                    try {
-                                        s = PlayButtonFinder.scan(sc, screenW, realH, density)
-                                        val ok = s.scrollable?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
-                                        if (!ok) surgicalScrollFailures++
-                                    } finally {
-                                        try { s?.recycle() } catch (_: Exception) {}
-                                        try { sc.recycle() } catch (_: Exception) {}
-                                    }
-                                }
-                                mainHandler.postDelayed({ evaluateSurgicalPlayStoreScreen(false) }, 350L)
-                            },
-                            onRetry = {
-                                PlayStoreSurgicalManager.relaunchListing(ctx)
-                            },
-                            onReturnToStore = {
-                                PlayStoreSurgicalManager.cancel(ctx, returnToStore = true)
-                            }
-                        )
+                    } else if (phase == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH &&
+                        !surgicalAnchoredTitle.isNullOrBlank()
+                    ) {
+                        PlayStoreSurgicalManager.setPhase(ctx, PlayStoreSurgicalPolicy.Phase.LISTING)
+                    }
+                    if (result.hasDownloadProgress) {
+                        PlayStoreSurgicalManager.noteUiDownloadProgress(ctx, result.detectedProgressPct)
                     }
                 }
-            } finally {
-                scan.recycle()
+                PlayStoreSurgicalPolicy.ScreenDecision.ALLOW_DIALOG,
+                PlayStoreSurgicalPolicy.ScreenDecision.ALLOW_ERROR_SCREEN -> {
+                    surgicalMissingHeaderSinceMs = 0L
+                }
+                PlayStoreSurgicalPolicy.ScreenDecision.PASS_THROUGH_AUTH -> {
+                    surgicalMissingHeaderSinceMs = 0L
+                    PlayStoreSurgicalManager.setPhase(ctx, PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH)
+                }
+                PlayStoreSurgicalPolicy.ScreenDecision.PROMO_DISMISSABLE -> {
+                    surgicalPromoDismissAttempts++
+                    val clicked = clickPromoDismissButton(root, result.dismissButtonText)
+                    if (!clicked && surgicalPromoDismissAttempts >= PlayStoreSurgicalPolicy.MAX_PROMO_DISMISS_ATTEMPTS) {
+                        com.ejemplo.locksuite.diag.DiagLog.i("play-guard", "No se pudo cerrar promo Play ($targetPkg)")
+                        Layer3Audit.anotar(ctx, "play-store", windowPkg, null, "Salida ficha Play: promo no descartada", true)
+                        PlayStoreSurgicalManager.exitPlayStore(ctx, "promo_not_dismissed", returnToStore = true)
+                    }
+                }
+                PlayStoreSurgicalPolicy.ScreenDecision.WAIT_LOADING -> {
+                    if (phase == PlayStoreSurgicalPolicy.Phase.LISTING && surgicalMissingHeaderSinceMs == 0L) {
+                        surgicalMissingHeaderSinceMs = now
+                    }
+                }
+                PlayStoreSurgicalPolicy.ScreenDecision.EXIT_SCROLLED_PAST_HEADER,
+                PlayStoreSurgicalPolicy.ScreenDecision.EXIT_WRONG_APP,
+                PlayStoreSurgicalPolicy.ScreenDecision.EXIT_ESCAPE -> {
+                    com.ejemplo.locksuite.diag.DiagLog.i(
+                        "play-guard",
+                        "Salida ficha Play pkg=$targetPkg decision=${result.decision} reason=${result.reason}"
+                    )
+                    Layer3Audit.anotar(
+                        ctx, "play-store", windowPkg, null,
+                        "Salida ficha Play (${result.decision}): ${result.reason}", true
+                    )
+                    PlayStoreSurgicalManager.exitPlayStore(ctx, result.reason, returnToStore = true)
+                }
             }
         } finally {
             try { root.recycle() } catch (_: Exception) {}
         }
+    }
+
+    private fun clickPromoDismissButton(root: AccessibilityNodeInfo, preferredText: String?): Boolean {
+        val preferredFold = preferredText?.let { PlayStoreSurgicalPolicy.fold(it) }
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        val obtained = ArrayList<AccessibilityNodeInfo>(64)
+        try {
+            stack.add(root)
+            var visited = 0
+            while (stack.isNotEmpty() && visited < 220) {
+                val n = stack.removeFirst()
+                visited++
+                val txt = n.text?.toString()?.trim().orEmpty()
+                val desc = n.contentDescription?.toString()?.trim().orEmpty()
+                val txtFold = PlayStoreSurgicalPolicy.fold(txt)
+                val descFold = PlayStoreSurgicalPolicy.fold(desc)
+                val matchesPreferred = !preferredFold.isNullOrEmpty() && (txtFold == preferredFold || descFold == preferredFold)
+                val matchesAnyDismiss = PlayStoreSurgicalPolicy.isPromoDismissButton(txt) ||
+                    PlayStoreSurgicalPolicy.isPromoDismissButton(desc)
+                if (matchesPreferred || matchesAnyDismiss) {
+                    if (performClickOnNode(n)) return true
+                }
+                val cc = n.childCount
+                for (i in 0 until cc) {
+                    if (obtained.size >= 220) break
+                    val ch = n.getChild(i) ?: continue
+                    obtained.add(ch)
+                    stack.addLast(ch)
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            for (o in obtained) {
+                try { o.recycle() } catch (_: Exception) {}
+            }
+        }
+        return false
     }
 
     override fun onInterrupt() {
@@ -6825,7 +6983,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private fun handleUnbind(intent: Intent?): Boolean {
         com.ejemplo.locksuite.diag.DiagLog.w("a11y", "Servicio de accesibilidad desvinculado (onUnbind)")
-        stopSurgicalTicker()
+        stopSurgicalMonitoring()
         PlayStoreSurgicalManager.onAccessibilityDisconnected(applicationContext)
         setScrollEventsEnabled(false)
         cancelIabRetries()
@@ -6858,7 +7016,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         com.ejemplo.locksuite.diag.DiagLog.w("a11y", "Servicio de accesibilidad destruido (onDestroy)")
         if (instance === this) instance = null
         stopCaptiveWatch()
-        stopSurgicalTicker()
+        stopSurgicalMonitoring()
         PlayStoreSurgicalManager.onAccessibilityDisconnected(applicationContext)
 
         if (keyguardReceiverRegistered) {

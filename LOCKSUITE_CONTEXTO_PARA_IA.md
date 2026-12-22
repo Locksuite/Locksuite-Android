@@ -3617,7 +3617,9 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 
 ---
 
-### B.157 — Selector de origen de descargas (general + por app) y «Ventana Quirúrgica» confinada en Google Play (`15/12/2026`) — implementado, probado en PC (`:app:testDebugUnitTest` + `:app:assembleRelease` + `check_*_sync.py`) y pendiente confirmación en equipo físico
+### B.157 — Selector de origen de descargas (general + por app) y «Ventana Quirúrgica» confinada en Google Play (`15/12/2026`) — **cortinas reemplazadas por `B.164` (`22/12/2026`)**; selector de origen vigente, pendiente confirmación en equipo físico
+
+> **Actualización `22/12/2026`:** el usuario reportó que las cortinas de la Ventana Quirúrgica no servían. El selector de origen de descargas (`PlayStoreDownloadSourcePolicy`) sigue igual; la parte de cortinas opacas/overlays sobre Play Store fue **reemplazada por completo por `B.164`** (ficha completa sin tapar, sin imágenes por DNS y salida inmediata al salir de la ficha o bajar más allá del encabezado).
 
 - **Objetivo y decisiones del dueño (`15/12/2026`):**
   - Mantener la estética y el funcionamiento actual de la Tienda unificada (`PlayStoreActivity`), priorizando por defecto los **servidores directos** (`APKPure → F-Droid → Aptoide → Aurora`, con respaldo a Google Play si falta variante compatible), pero permitiendo al usuario decidir **en forma general** (barra `Servidores (auto)` / `Google Play (segura)`) y **en cada app por separado** (tocando la fila de la app: `Seguir ajuste general`, `Siempre servidores`, `Siempre Google Play`, además de `Buscar actualización en Google Play` para apps ya instaladas).
@@ -3735,20 +3737,54 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 - **WhatsApp Media (2 switches independientes):** `mdm/WhatsAppMediaPolicy.kt` con `whatsappMediaStrictBlocked` (DNS: `mmg.whatsapp.net` / `media*.cdn.whatsapp.net`, deja texto y llamadas) y `whatsappMediaBalancedBlocked` (DNS: `tenor.com`/`giphy.com` + Capa 3 rebota visor de video y selector GIF sin tocar fotos estáticas, PDFs ni audios). Ambos `false` por defecto.
 - **Mercado Libre Clips / Mercado Play:** `mdm/MercadoLibreClipsPolicy.kt` (`mercadoLibreClipsBlocked`, default `true` en `PolicyManager` y perfiles operativos): DNS `play.mercadolibre.*` + Capa 3 por Activity/IDs/tab/frases (nunca bloquea `mlstatic.com`, `www`/`mobile`/`api.mercadolibre.*`, ficha `vip`, buscador editable, carrito ni checkout) + `URLBlocklist` en `ChromePolicy`.
 
+### B.164 — Guardia de ficha de Google Play sin overlays (reemplaza cortinas de `B.157`): ficha entera sin imágenes y salida inmediata al cambiar o bajar (`22/12/2026`) — implementado y verificado en PC (`68 suites / 728 pruebas` + `assembleRelease` + `8/8 check_*_sync.py`); pendiente verificación en equipo físico
+
+- **Causas raíz encontradas en `B.157` («no sirve»):**
+  1. `BlockOverlayManager` dibujaba cortinas opacas y una pantalla negra de carga basada en nodos posicionales de `PlayButtonFinder.scan()`, que en Compose v53+ podían dejar al usuario atrapado en pantalla negra o recortar el elemento equivocado.
+  2. El chequeo de título dependía de `viewIdResourceName` con `"title"` (casi ausente en Compose moderno), por lo que se saltaba el control de identidad; además `titlesLikelyMatch()` tenía bypasses por script Unicode disjunto, palabras vacías (nombres de 1–2 caracteres), stopwords (`google`) y substring (`Stickers for WhatsApp`).
+  3. No había detección de scroll hacia abajo ni del encabezado pegajoso colapsado dentro de la toolbar en Play Store v42–v55+, y `ESCAPE_SECTIONS` contenía `"play protect"` suelto (falso positivo en `"Verified by Play Protect"`).
+  4. Carreras de ciclo de vida: `sawSession` expulsaba al usuario apenas arrancaba la sesión; `onPackageCompleted` interrumpía al usuario cuando `isHandedOff`; `onFinished(false)` dejaba sesiones colgadas 10 min; no había espera/sync síncrona del cache de `KosherVpnService` antes de abrir Play Store; abrir una app ya instalada desde Play relanzaba la ficha encima.
+- **Nuevo diseño implementado:**
+  1. **Cero overlays sobre Google Play (`BlockOverlayManager.kt`, `LockSuiteAccessibilityService.kt`):** eliminados `showSurgicalLoading`, `showSurgicalCurtains`, `showSurgicalAuthChip` y todas las vistas opacas quirúrgicas (se mantienen intactos `RegionOverlayView` de portal cautivo y `showBlockingMessageOverlay` de `UpdateFlowManager`). La ficha se ve completa **sin imágenes ni videos**.
+  2. **Bloqueo DNS multimedia de sesión (`KosherVpnService.kt`, `PlayStoreSurgicalPolicy.kt`):** agregado `KosherVpnService.syncHotPolicyCacheNow()` y `PlayStoreSurgicalPolicy.isExtraSessionMediaDomain()` (`play-lh.ggpht.com`, `lh1..6.googleusercontent.com`, `lh1..6.ggpht.com`, `gp3..6.googleusercontent.com`) solo mientras `cachedSurgicalPlayActive` está activo, manteniendo intacto el contrato de `PlayStoreOpenModePolicy.isBlockedMediaDomain()` y sin tocar hosts de descarga/API (`gvt1..3.com`, `dl.google.com`, `play.google.com`, `android.clients.google.com`).
+  3. **Motor puro de identidad y scroll en dos fases (`PlayStoreSurgicalPolicy.kt` — Kotlin puro sin imports Android):**
+     - `evaluateScreen(snapshot, state)` mide dinámicamente la toolbar, descompone nodos Compose multi-línea (`\n`), detecta escapes duros (pantalla dividida, `EditText`, `>= 2` tabs de navegación, menú `⋮`, subpáginas en toolbar, página de desarrollador incluso si el desarrollador se llama igual que la app, Play Protect de escaneo sin confundir con `"Verified by Play Protect"`).
+     - `buildKnownAliases` + `matchesKnownAlias` (sinónimos ES/EN/HE para apps comunes de Google/kosher, rechazo de clones/complementos como `"Stickers for WhatsApp"`, sin bypass de script disjunto ni stopwords ni nombres cortos de 1–2 caracteres, Levenshtein 1 solo en palabras distintivas `>= 5` chars).
+     - Fase 1 (`LAUNCHING`): ancla al coincidir alias; espera ante flash de la ficha anterior (`STALE_PREVIOUS_APP_GRACE_MS = 3.5s`); fallback localizado solo sin interacción previa y tras `1.5s`.
+     - Fase 2 (`LISTING`): `matchesAnchoredTitle` estricto + salida inmediata (0 ms) si aparece título mini pegajoso colapsado en toolbar, encabezado de cuerpo arriba (`About this app`/`Similar apps`/etc.), solo desarrollador arriba, otra app o `fromScrollEvent` sin header; histéresis de `400 ms` solo ante ausencia pura sin señal positiva.
+     - Excepciones legítimas: diálogos (Wi-Fi, `"Complete account setup"` con `Skip`, falta de espacio, desinstalar, flotantes sobre ficha), pantallas de error (`Item not found`, `No connection`, `Something went wrong`), auth GMS/GSF/Play Sign-In (bloqueando páginas no-auth como `My Activity`), y auto-descarte de promo/sheet (`No thanks` / `Cerrar hoja` / `לא תודה`, hasta 2 intentos).
+  4. **Ciclo de vida y VPN endurecidos (`PlayStoreSurgicalManager.kt`, `LockSuiteAccessibilityService.kt`, `PlayStoreActivity.kt`, `PlayStoreText.kt`):**
+     - Rechaza `NEVER_OFFERED` / `AndroidAutoStubs.PACKAGES`, recolecta alias de `PlayStoreManager` y `AuroraStoreManager`, sincroniza `KosherVpnService` (espera breve hasta `1.2s` si `tun0` todavía no levantó con permiso concedido), lanza con `FLAG_ACTIVITY_CLEAR_TASK` y reintento único si Play estaba oculta/suspendida.
+     - No expulsa al usuario mientras mira el progreso en la ficha; al salir/escapar con descarga activa pasa a `HANDED_OFF` (`HANDED_OFF_NO_SESSION_TIMEOUT_MS = 45s`, limpieza `6s` tras `onFinished(false)`), y si el usuario abre la app objetivo (`Open`), cierra limpio sin volver a la Tienda.
+     - Suscripción dinámica a `TYPE_VIEW_SCROLLED` y `TYPE_VIEW_CLICKED` solo durante el monitoreo activo (sin pisar el portal cautivo) y cierre fail-closed si Accesibilidad se reinicia.
+     - `PlayStoreText.kt` actualizado en ES/EN/HE (quitando menciones a «pantalla tapada» y claves `SURGICAL_*` muertas).
+- **Nota operativa (caché previa de Play Store):** si el dispositivo ya había abierto Play Store con imágenes antes de activar el bloqueo DNS, limpiar una vez únicamente la caché de Play Store para evitar ver miniaturas cacheadas.
+- **Verificación en PC (`22/12/2026`):**
+  - `.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --no-daemon`: `BUILD SUCCESSFUL`, **68 suites / 728 pruebas / 0 fallos / 0 errores / 0 saltadas** (`PlayStoreSurgicalPolicyTest`: **39/39** cubriendo View clásico, Compose sin `viewId`, nodos multi-línea, CAT S22 Flip 2.8", 6.7" con notch, landscape, tablet, RTL hebreo, Hero Banner, collapsing toolbar, clones, stopwords, script disjunto, auth, promos, errores y dominios DNS).
+  - 8/8 chequeos de sincronización (`check_{command,panel_commands,profile,whitelist,store,diag}_sync.py`, `gen_{policies,catalog}_js.py --check`) con exit `0`.
+  - `PlayStoreSurgicalPolicy.kt` mantiene imports exclusivos de stdlib (`java.text.Normalizer`, `java.util.Locale`, `kotlin.math.*`), compatible con `tools/ia_contenedor/typecheck/run_unit_tests.sh`.
+- **Pendiente para confirmar en equipo físico antes de tachar `B.157`/`B.164`:**
+  1. Abrir una ficha desde la Tienda (p. ej. WhatsApp, Waze, Localizador, Traductor y una app localizada/corta) y confirmar que se ve completa, **sin overlays ni cortinas** y **sin imágenes**.
+  2. Bajar despacio (título aún visible → permanece) y seguir bajando hasta ocultar el nombre/logo arriba o aparecer la toolbar pegajosa → confirmar salida inmediata a la Tienda/Home.
+  3. Probar escapes: `Buscar`, menú `⋮` (`Compartir`/`Marcar`), `Acerca de esta app`, `Apps similares`, página de desarrollador (incluida Waze donde dev == app), `Atrás` hacia Home de Play, pantalla dividida y cambiar de app → salida inmediata y Play Store re-bloqueada.
+  4. Probar descarga real en ficha: que NO expulse mientras muestra `%`; si salís a mitad, que termine en segundo plano sin interrumpirte al finalizar; si no hay descarga y salís, que re-bloquee Play al instante; y que `"Abrir"` en app ya instalada abra la app normalmente.
+  5. Confirmar diálogos legítimos (Wi-Fi, `"Complete account setup"` + `Skip`), `"Verified by Play Protect"` sin falsos escapes, promos auto-descartables y flujo de login Google (`PASS_THROUGH_AUTH`) bloqueando `My Activity` y navegador.
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**20/12 — B.160 a B.163 implementados y desplegados en canal BETA (`0.7.24` / código `187`; estable intacto en `0.7.23` / `186`).**
+**22/12 — `B.164`: reemplazada la «Ventana Quirúrgica» con cortinas de `B.157` por Guardia de Ficha sin tapar (sin imágenes + salida inmediata al cambiar o bajar).**
 
 - **Qué se cambió y por qué:**
-  - **`B.160` Canal Beta:** botón discreto «Actualización Beta» con clave `1862` en `LoginActivity`, comando `UPDATE_LOCKSUITE_BETA` (sin PIN), `version-beta.json` / `locksuite-beta.apk` sin caché en Firebase y R2, y `deploy_all.ps1` cambiado a `-Channel beta` por defecto (con `-PromoteBeta -ExpectedVersion "<ver>"` para promover a estable cuando el dueño lo ordene).
-  - **`B.161` Chrome DO:** `ChromePolicy.kt` + `setApplicationRestrictions` en Chrome (SafeSearch, YouTube estricto, sin incógnito, DoH off, `URLBlocklist`/`URLAllowlist` como JSON array strings, y suspensión de Samsung Internet).
-  - **`B.162` HaGeZi R2:** `tools/sync_hagezi_r2.py`, `HageziListsPolicy.kt`, `HageziUpdater.kt` y `AdBlocker.kt` multi-lista (`light`, `doh_bypass`, `nsfw`, `gambling`, `fake`) desde `ota.locksuite.download/hagezi/`.
-  - **`B.163` 3 huecos:** `AssistantBlockPolicy.kt` + `no_assist_content` / `DISALLOW_CONTENT_CAPTURE`, `WhatsAppMediaPolicy.kt` (estricto DNS y equilibrado video/GIF) y `MercadoLibreClipsPolicy.kt` (Capa 3 + DNS `play.mercadolibre.*` + Chrome `URLBlocklist`).
-- **Pendiente en equipo físico:** probar la `0.7.24` (beta) en equipo real (incluyendo botón Beta con clave `1862`, políticas en Chrome, listas HaGeZi descargadas desde R2, bloqueo de Asistente/Circle to Search, WhatsApp Media estricto y equilibrado, y Mercado Libre Clips) junto con los pendientes previos (`B.147`, `B.149`–`B.159`). **Nota de bootstrap:** los equipos en `0.7.23` recién verán el botón Beta cuando tengan instalada la `0.7.24`.
+  - El usuario reportó que las cortinas de Google Play (`B.157`) no servían y pidió mostrar toda la ficha **sin tapar nada y sin imágenes**, saliendo inmediatamente si se abre cualquier otra cosa o si el usuario baja hasta que no se ve el logo/nombre arriba.
+  - Se eliminaron todos los overlays quirúrgicos de `BlockOverlayManager` y `LockSuiteAccessibilityService`, manteniendo intactos portal cautivo y `UpdateFlowManager`.
+  - Se reescribió `PlayStoreSurgicalPolicy.kt` (Kotlin puro) con evaluación geométrica en dos fases (anclaje + verificación estricta), detección de collapsing sticky toolbar, nodos multi-línea Compose, página de desarrollador, clones/stopwords/scripts disjuntos, excepciones legítimas (diálogos, errores, auth, promos) y dominios multimedia extra de sesión en `KosherVpnService.kt`.
+  - Se endureció `PlayStoreSurgicalManager.kt` (sync síncrono de VPN, `FLAG_ACTIVITY_CLEAR_TASK`, alias de catálogo, sin expulsión durante descarga en ficha, handoff limpio sin interrumpir al finalizar, limpieza tras `onFinished(false)` y cierre en `Open` de app instalada) y se actualizaron textos ES/EN/HE en `PlayStoreText.kt`.
+- **Verificación en PC:** `68 suites / 728 pruebas / 0 fallos` (`PlayStoreSurgicalPolicyTest`: `39/39`), `assembleRelease` verde y `8/8` chequeos `tools/check_*_sync.py` / `gen_*_js.py --check` con exit `0`.
+- **Pendiente en equipo físico:** probar la nueva beta en un dispositivo con Google Play siguiendo el checklist de `B.164` (además de los pendientes previos `B.147`, `B.149`–`B.163`). **Sin equipos ADB conectados en esta sesión, ningún ítem `B.*` fue tachado.**
 
 
 

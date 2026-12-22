@@ -8,16 +8,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
+import com.ejemplo.locksuite.mdm.AndroidAutoStubs
 import com.ejemplo.locksuite.mdm.AppUnhideGuard
+import com.ejemplo.locksuite.mdm.PlayStoreCatalog
 import com.ejemplo.locksuite.mdm.PlayStoreManager
 import com.ejemplo.locksuite.mdm.PlayStoreSurgicalPolicy
 import com.ejemplo.locksuite.mdm.PolicyManager
 import com.ejemplo.locksuite.receiver.DeviceAdminReceiver
 import com.ejemplo.locksuite.receiver.PackageReceiver
+import com.ejemplo.locksuite.service.KosherVpnService
 import com.ejemplo.locksuite.service.LockSuiteAccessibilityService
 import com.ejemplo.locksuite.ui.playstore.PlayStoreActivity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,12 +31,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Coordinates the user-triggered "Surgical Window" Google Play flow (B.157).
+ * Coordinates the overlay-free Google Play Store listing guard (B.164, replacing B.157 curtains).
  *
  * Distinct from remote admin [UpdateFlowManager]:
- *  - Only keeps Google Play open while [isActive] (launching/listing/auth or handed-off download).
- *  - Displays top & bottom opaque curtains covering Play Store UI outside the target action button.
- *  - Hands off to background and brings back [PlayStoreActivity] as soon as download/install starts.
+ *  - Shows the full target app listing with zero opaque curtains/overlays (images blocked via DNS).
+ *  - Exits Google Play immediately when the user leaves the listing, opens another screen/app,
+ *    or scrolls past the top app logo/name header.
+ *  - Does NOT yank the user away while watching a download on the listing; if they exit or trigger
+ *    an escape while a download is active, hands off to background so it finishes safely.
  */
 object PlayStoreSurgicalManager {
 
@@ -41,9 +49,12 @@ object PlayStoreSurgicalManager {
     private const val PREF_ACTIVE = "surgical_play_active"
     private const val PREF_PKG = "surgical_play_pkg"
     private const val PREF_LABEL = "surgical_play_label"
+    private const val PREF_ALIASES = "surgical_play_aliases"
     private const val PREF_STARTED_AT = "surgical_play_started_at"
     private const val PREF_LAST_EVENT_AT = "surgical_play_last_event_at"
     private const val PREF_HANDED_OFF = "surgical_play_handed_off"
+    private const val PREF_HANDED_OFF_AT = "surgical_play_handed_off_at"
+    private const val PREF_UI_PROGRESS_AT = "surgical_play_ui_progress_at"
     private const val PREF_PROGRESS = "surgical_play_progress"
     private const val PREF_PHASE = "surgical_play_phase"
     private const val PREF_RECENT_PKG = "surgical_play_recent_pkg"
@@ -52,6 +63,10 @@ object PlayStoreSurgicalManager {
     private const val TIMEOUT_MS = 10L * 60_000L
     private const val PRE_INSTALL_TIMEOUT_MS = 3L * 60_000L
     private const val RECENT_GRACE_MS = 60_000L
+    private const val UI_PROGRESS_RECENCY_MS = 5_000L
+    private const val VPN_WAIT_STEP_MS = 150L
+    private const val VPN_WAIT_MAX_MS = 1_200L
+    private const val UNHIDE_RETRY_DELAY_MS = 350L
     private const val WATCHDOG_REQUEST_CODE = 94157
 
     data class SurgicalState(
@@ -64,8 +79,15 @@ object PlayStoreSurgicalManager {
     )
 
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow(SurgicalState())
     val state: StateFlow<SurgicalState> = _state.asStateFlow()
+
+    @Volatile private var lastAnchoredPkg: String? = null
+    @Volatile private var lastAnchoredTitle: String? = null
+    @Volatile private var sawRealInstallerSession: Boolean = false
+    private var handedOffAbortCheckRunnable: Runnable? = null
+    private var pendingLaunchRunnable: Runnable? = null
 
     @JvmStatic
     fun isActive(context: Context): Boolean = try {
@@ -77,7 +99,7 @@ object PlayStoreSurgicalManager {
     @JvmStatic
     fun mustKeepPlayStoreOpen(context: Context): Boolean = isActive(context)
 
-    /** True only while curtains/monitoring should run over Play Store (not yet handed off). */
+    /** True only while monitoring should run over Play Store (not yet handed off). */
     @JvmStatic
     fun shouldMonitorOverlay(context: Context): Boolean = try {
         val p = PrefsHelper.getMdmPrefs(context.applicationContext)
@@ -108,6 +130,18 @@ object PlayStoreSurgicalManager {
         if (p.getBoolean(PREF_ACTIVE, false)) p.getString(PREF_LABEL, null) else null
     } catch (_: Exception) {
         null
+    }
+
+    @JvmStatic
+    fun currentAliases(context: Context): Set<String> = try {
+        val p = PrefsHelper.getMdmPrefs(context.applicationContext)
+        if (p.getBoolean(PREF_ACTIVE, false)) {
+            p.getStringSet(PREF_ALIASES, emptySet())?.toSet() ?: emptySet()
+        } else {
+            emptySet()
+        }
+    } catch (_: Exception) {
+        emptySet()
     }
 
     @JvmStatic
@@ -145,9 +179,17 @@ object PlayStoreSurgicalManager {
         }
     }
 
-    fun start(context: Context, packageName: String, appLabel: String): String? {
+    fun start(
+        context: Context,
+        packageName: String,
+        appLabel: String,
+        extraAliases: Collection<String> = emptyList()
+    ): String? {
         val ctx = context.applicationContext
         synchronized(lock) {
+            if (packageName in PlayStoreCatalog.NEVER_OFFERED || packageName in AndroidAutoStubs.PACKAGES) {
+                return "Esta aplicación no se puede instalar desde Google Play."
+            }
             if (UpdateFlowManager.hasLiveFlow(ctx)) {
                 return "Ya hay una actualización del administrador en curso."
             }
@@ -178,15 +220,30 @@ object PlayStoreSurgicalManager {
                 return "Desbloqueá la pantalla para continuar."
             }
 
+            cancelPendingRunnablesLocked()
+            sawRealInstallerSession = false
+
+            val rawLabels = LinkedHashSet<String>()
+            if (appLabel.isNotBlank()) rawLabels.add(appLabel)
+            for (alias in extraAliases) {
+                if (alias.isNotBlank()) rawLabels.add(alias)
+            }
+            PlayStoreManager.installedLabel(ctx, packageName)?.let { rawLabels.add(it) }
+            val aliases = PlayStoreSurgicalPolicy.buildKnownAliases(packageName, rawLabels)
+
+            val wasPlayLocked = isPlayStoreHiddenOrSuspended(ctx)
             val now = System.currentTimeMillis()
-            // Commit prefs synchronously BEFORE unhiding Play Store so PackageReceiver sees surgical active.
+            // Commit prefs synchronously BEFORE unhiding Play Store so PackageReceiver & VPN see active session.
             PrefsHelper.getMdmPrefs(ctx).edit()
                 .putBoolean(PREF_ACTIVE, true)
                 .putString(PREF_PKG, packageName)
                 .putString(PREF_LABEL, appLabel)
+                .putStringSet(PREF_ALIASES, aliases)
                 .putLong(PREF_STARTED_AT, now)
                 .putLong(PREF_LAST_EVENT_AT, now)
                 .putBoolean(PREF_HANDED_OFF, false)
+                .putLong(PREF_HANDED_OFF_AT, 0L)
+                .putLong(PREF_UI_PROGRESS_AT, 0L)
                 .putInt(PREF_PROGRESS, -1)
                 .putString(PREF_PHASE, PlayStoreSurgicalPolicy.Phase.LAUNCHING.name)
                 .commit()
@@ -196,23 +253,86 @@ object PlayStoreSurgicalManager {
             UpdateFlowManager.refreshKioskForUpdate(ctx)
             PolicyManager(ctx).refreshInstallRestriction()
             com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(ctx)
+            KosherVpnService.syncHotPolicyCacheNow()
             unlockPlayStore(ctx)
             armWatchdog(ctx)
 
-            val service = LockSuiteAccessibilityService.instance
-            service?.showSurgicalLoading(appLabel) {
-                cancel(ctx, returnToStore = true)
-            }
-
+            val previousTitle = if (lastAnchoredPkg != packageName) lastAnchoredTitle else null
             startSessionWatcher(ctx, packageName)
-            val opened = openStoreListing(ctx, packageName)
-            if (!opened) {
-                finish(ctx, success = false, reason = "No se pudo abrir la ficha en Google Play.", returnToStore = true)
-                return "No se pudo abrir la ficha en Google Play."
+            LockSuiteAccessibilityService.instance?.startSurgicalMonitoring(
+                targetPackage = packageName,
+                appLabel = appLabel,
+                aliases = aliases,
+                previousAnchoredTitle = previousTitle
+            )
+
+            val vpnAlreadyUp = KosherVpnService.isTunnelRunning
+            val vpnPermissionGranted = try {
+                VpnService.prepare(ctx) == null
+            } catch (_: Exception) {
+                false
             }
-            Log.i(TAG, "Sesión quirúrgica iniciada para $packageName ($appLabel)")
+            if (!vpnAlreadyUp && vpnPermissionGranted) {
+                scheduleLaunchAfterVpn(ctx, packageName, wasPlayLocked, waitedMs = 0L)
+            } else {
+                launchListingWithRetry(ctx, packageName, wasPlayLocked, retried = false)
+            }
+            Log.i(TAG, "Guardia de ficha iniciada para $packageName ($appLabel, aliases=${aliases.size}, vpnUp=$vpnAlreadyUp)")
             return null
         }
+    }
+
+    private fun scheduleLaunchAfterVpn(
+        ctx: Context,
+        packageName: String,
+        wasPlayLocked: Boolean,
+        waitedMs: Long
+    ) {
+        val r = Runnable {
+            Safe.guard("surgical.waitVpn") {
+                synchronized(lock) {
+                    if (!shouldMonitorOverlay(ctx) || currentPackage(ctx) != packageName) return@guard
+                    if (KosherVpnService.isTunnelRunning || waitedMs >= VPN_WAIT_MAX_MS) {
+                        KosherVpnService.syncHotPolicyCacheNow()
+                        launchListingWithRetry(ctx, packageName, wasPlayLocked, retried = false)
+                    } else {
+                        scheduleLaunchAfterVpn(ctx, packageName, wasPlayLocked, waitedMs + VPN_WAIT_STEP_MS)
+                    }
+                }
+            }
+        }
+        pendingLaunchRunnable = r
+        mainHandler.postDelayed(r, VPN_WAIT_STEP_MS)
+    }
+
+    private fun launchListingWithRetry(
+        ctx: Context,
+        packageName: String,
+        wasPlayLocked: Boolean,
+        retried: Boolean
+    ) {
+        if (!shouldMonitorOverlay(ctx) || currentPackage(ctx) != packageName) return
+        val opened = openStoreListing(ctx, packageName)
+        if (opened) return
+        if (wasPlayLocked && !retried) {
+            val r = Runnable {
+                Safe.guard("surgical.retryLaunch") {
+                    synchronized(lock) {
+                        launchListingWithRetry(ctx, packageName, wasPlayLocked = true, retried = true)
+                    }
+                }
+            }
+            pendingLaunchRunnable = r
+            mainHandler.postDelayed(r, UNHIDE_RETRY_DELAY_MS)
+        } else {
+            finish(ctx, success = false, reason = "No se pudo abrir la ficha en Google Play.", returnToStore = true)
+        }
+    }
+
+    fun recordAnchor(packageName: String, anchoredTitle: String) {
+        if (packageName.isBlank() || anchoredTitle.isBlank()) return
+        lastAnchoredPkg = packageName
+        lastAnchoredTitle = anchoredTitle
     }
 
     fun setPhase(context: Context, phase: PlayStoreSurgicalPolicy.Phase) {
@@ -243,16 +363,78 @@ object PlayStoreSurgicalManager {
         refreshStateFlow(ctx)
     }
 
-    fun handoffToBackground(context: Context, initialProgress: Int? = null) {
+    fun noteUiDownloadProgress(context: Context, pct: Int?) {
         val ctx = context.applicationContext
+        if (!isActive(ctx)) return
+        val now = System.currentTimeMillis()
+        val edit = PrefsHelper.getMdmPrefs(ctx).edit()
+            .putLong(PREF_UI_PROGRESS_AT, now)
+            .putLong(PREF_LAST_EVENT_AT, now)
+        if (pct != null && pct in 0..100) {
+            edit.putInt(PREF_PROGRESS, pct)
+        }
+        edit.apply()
+        refreshStateFlow(ctx)
+    }
+
+    fun hasActiveDownload(context: Context): Boolean {
+        val ctx = context.applicationContext
+        val pkg = currentPackage(ctx) ?: return false
+        if (PlayUpdateSessionWatcher.hasActiveSessionFor(ctx, pkg)) return true
+        val p = PrefsHelper.getMdmPrefs(ctx)
+        val uiProgressAt = p.getLong(PREF_UI_PROGRESS_AT, 0L)
+        if (uiProgressAt > 0L && (System.currentTimeMillis() - uiProgressAt) in 0..UI_PROGRESS_RECENCY_MS) {
+            return true
+        }
+        if (sawRealInstallerSession && PlayUpdateSessionWatcher.sessionFailedAt == 0L) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Clean exit from Play Store when the user leaves, switches apps, or triggers an escape/scroll.
+     * If a download is actively in progress, hands off to background so it can finish; otherwise
+     * closes the session and immediately re-locks Play Store.
+     */
+    fun exitPlayStore(context: Context, reason: String, returnToStore: Boolean) {
+        val ctx = context.applicationContext
+        synchronized(lock) {
+            if (!isActive(ctx)) return
+            if (hasActiveDownload(ctx)) {
+                val p = PrefsHelper.getMdmPrefs(ctx)
+                val pct = p.getInt(PREF_PROGRESS, -1).takeIf { it in 0..100 }
+                Log.i(TAG, "Salida con descarga activa ($reason): pasando a segundo plano (returnToStore=$returnToStore)")
+                handoffToBackground(ctx, initialProgress = pct, bringToFront = returnToStore)
+            } else {
+                Log.i(TAG, "Salida sin descarga activa ($reason): cerrando y re-bloqueando Play Store")
+                finish(ctx, success = false, reason = reason, returnToStore = returnToStore)
+            }
+        }
+    }
+
+    fun onTargetAppOpened(context: Context) {
+        val ctx = context.applicationContext
+        synchronized(lock) {
+            if (!isActive(ctx)) return
+            Log.i(TAG, "Usuario abrió la app objetivo desde Play Store; cerrando sesión sin volver a la Tienda.")
+            finish(ctx, success = false, reason = "Usuario abrió la app", returnToStore = false)
+        }
+    }
+
+    fun handoffToBackground(context: Context, initialProgress: Int? = null, bringToFront: Boolean = true) {
+        val ctx = context.applicationContext
+        val shouldBringFront: Boolean
         synchronized(lock) {
             val p = PrefsHelper.getMdmPrefs(ctx)
             if (!p.getBoolean(PREF_ACTIVE, false)) return
             val alreadyHandedOff = p.getBoolean(PREF_HANDED_OFF, false)
+            val now = System.currentTimeMillis()
             val edit = p.edit()
                 .putBoolean(PREF_HANDED_OFF, true)
+                .putLong(PREF_HANDED_OFF_AT, if (alreadyHandedOff) p.getLong(PREF_HANDED_OFF_AT, now) else now)
                 .putString(PREF_PHASE, PlayStoreSurgicalPolicy.Phase.HANDED_OFF.name)
-                .putLong(PREF_LAST_EVENT_AT, System.currentTimeMillis())
+                .putLong(PREF_LAST_EVENT_AT, now)
             if (initialProgress != null) {
                 edit.putInt(PREF_PROGRESS, initialProgress.coerceIn(0, 100))
             }
@@ -260,12 +442,14 @@ object PlayStoreSurgicalManager {
             refreshStateFlow(ctx)
 
             LockSuiteAccessibilityService.instance?.invalidateFlagsCache()
-            LockSuiteAccessibilityService.instance?.hideSurgicalOverlay()
-
-            if (!alreadyHandedOff) {
+            LockSuiteAccessibilityService.instance?.stopSurgicalMonitoring()
+            shouldBringFront = bringToFront && !alreadyHandedOff
+            if (shouldBringFront) {
                 Log.i(TAG, "Handoff a segundo plano para ${currentPackage(ctx)}; volviendo a PlayStoreActivity")
-                bringStoreToFront(ctx)
             }
+        }
+        if (shouldBringFront) {
+            bringStoreToFront(ctx)
         }
     }
 
@@ -284,8 +468,9 @@ object PlayStoreSurgicalManager {
         val ctx = context.applicationContext
         synchronized(lock) {
             if (!isTargetPackage(ctx, packageName)) return
-            Log.i(TAG, "✅ Paquete completado en sesión quirúrgica: $packageName")
-            finish(ctx, success = true, reason = null, returnToStore = isHandedOff(ctx) || shouldMonitorOverlay(ctx))
+            val shouldReturn = shouldMonitorOverlay(ctx)
+            Log.i(TAG, "✅ Paquete completado en sesión Play: $packageName (returnToStore=$shouldReturn)")
+            finish(ctx, success = true, reason = null, returnToStore = shouldReturn)
         }
     }
 
@@ -297,8 +482,8 @@ object PlayStoreSurgicalManager {
         val ctx = context.applicationContext
         if (!isActive(ctx)) return
         if (shouldMonitorOverlay(ctx)) {
-            Log.i(TAG, "Pantalla apagada / keyguard activo: cerrando ventana quirúrgica de forma segura.")
-            finish(ctx, success = false, reason = "Pantalla bloqueada", returnToStore = false)
+            Log.i(TAG, "Pantalla apagada / keyguard activo: cerrando guardia de ficha de forma segura.")
+            exitPlayStore(ctx, reason = "Pantalla bloqueada", returnToStore = false)
         }
     }
 
@@ -306,7 +491,7 @@ object PlayStoreSurgicalManager {
         val ctx = context.applicationContext
         if (!isActive(ctx)) return
         if (!isHandedOff(ctx)) {
-            Log.w(TAG, "Accesibilidad desconectada durante ventana quirúrgica: cerrando para no dejar Play Store abierta.")
+            Log.w(TAG, "Accesibilidad desconectada durante guardia de ficha: cerrando para no dejar Play Store abierta.")
             finish(ctx, success = false, reason = "Accesibilidad desconectada", returnToStore = false)
         }
     }
@@ -315,21 +500,34 @@ object PlayStoreSurgicalManager {
         val ctx = context.applicationContext
         val p = PrefsHelper.getMdmPrefs(ctx)
         if (!p.getBoolean(PREF_ACTIVE, false)) return
+        val pkg = p.getString(PREF_PKG, null)
         val now = System.currentTimeMillis()
         val startedAt = p.getLong(PREF_STARTED_AT, 0L)
         val lastEventAt = p.getLong(PREF_LAST_EVENT_AT, 0L)
         val referenceAt = maxOf(startedAt, lastEventAt)
         val phase = p.getString(PREF_PHASE, null)
         val handedOff = p.getBoolean(PREF_HANDED_OFF, false)
+        val handedOffAt = p.getLong(PREF_HANDED_OFF_AT, 0L)
         val idle = if (referenceAt > 0L) now - referenceAt else Long.MAX_VALUE
         val totalAge = if (startedAt > 0L) now - startedAt else Long.MAX_VALUE
+
+        if (handedOff && handedOffAt > 0L &&
+            now - handedOffAt > PlayStoreSurgicalPolicy.HANDED_OFF_NO_SESSION_TIMEOUT_MS &&
+            !sawRealInstallerSession &&
+            (pkg.isNullOrBlank() || !PlayUpdateSessionWatcher.hasActiveSessionFor(ctx, pkg))
+        ) {
+            Log.w(TAG, "Sesión HANDED_OFF sin sesión activa tras ${now - handedOffAt}ms. Cerrando...")
+            finish(ctx, success = false, reason = "Sin sesión activa tras pasar a segundo plano", returnToStore = false)
+            return
+        }
+
         val limit = when {
             handedOff -> TIMEOUT_MS
             phase == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH.name -> 6 * 60_000L
             else -> PRE_INSTALL_TIMEOUT_MS
         }
-        if (idle > limit || totalAge > 10 * 60_000L) {
-            Log.w(TAG, "Sesión quirúrgica expirada (idle=${idle}ms, totalAge=${totalAge}ms, phase=$phase, handedOff=$handedOff). Limpiando...")
+        if (idle > limit || totalAge > TIMEOUT_MS) {
+            Log.w(TAG, "Sesión expirada (idle=${idle}ms, totalAge=${totalAge}ms, phase=$phase, handedOff=$handedOff). Limpiando...")
             finish(ctx, success = false, reason = "Tiempo agotado", returnToStore = false)
         }
     }
@@ -338,7 +536,7 @@ object PlayStoreSurgicalManager {
         val ctx = context.applicationContext
         val p = PrefsHelper.getMdmPrefs(ctx)
         if (!p.getBoolean(PREF_ACTIVE, false)) return
-        Log.i(TAG, "Limpiando sesión quirúrgica huérfana tras reinicio de proceso.")
+        Log.i(TAG, "Limpiando sesión de Play huérfana tras reinicio de proceso.")
         finish(ctx, success = false, reason = "Proceso reiniciado", returnToStore = false)
     }
 
@@ -356,6 +554,9 @@ object PlayStoreSurgicalManager {
         val finishedPkg: String?
         val wasHandedOff: Boolean
         synchronized(lock) {
+            cancelPendingRunnablesLocked()
+            sawRealInstallerSession = false
+
             val p = PrefsHelper.getMdmPrefs(ctx)
             val wasActive = p.getBoolean(PREF_ACTIVE, false)
             finishedPkg = p.getString(PREF_PKG, null)
@@ -365,9 +566,12 @@ object PlayStoreSurgicalManager {
                 .putBoolean(PREF_ACTIVE, false)
                 .remove(PREF_PKG)
                 .remove(PREF_LABEL)
+                .remove(PREF_ALIASES)
                 .remove(PREF_STARTED_AT)
                 .remove(PREF_LAST_EVENT_AT)
                 .putBoolean(PREF_HANDED_OFF, false)
+                .putLong(PREF_HANDED_OFF_AT, 0L)
+                .putLong(PREF_UI_PROGRESS_AT, 0L)
                 .putInt(PREF_PROGRESS, -1)
                 .putString(PREF_PHASE, PlayStoreSurgicalPolicy.Phase.IDLE.name)
 
@@ -378,8 +582,9 @@ object PlayStoreSurgicalManager {
             edit.commit()
             refreshStateFlow(ctx)
 
+            KosherVpnService.syncHotPolicyCacheNow()
             LockSuiteAccessibilityService.instance?.invalidateFlagsCache()
-            LockSuiteAccessibilityService.instance?.hideSurgicalOverlay()
+            LockSuiteAccessibilityService.instance?.stopSurgicalMonitoring()
 
             if (!wasActive && finishedPkg == null) {
                 cancelWatchdog(ctx)
@@ -410,11 +615,11 @@ object PlayStoreSurgicalManager {
                 }
                 UpdateFlowManager.refreshKioskForUpdate(ctx)
             } catch (e: Exception) {
-                Log.w(TAG, "Error restaurando políticas tras sesión quirúrgica: ${e.message}")
+                Log.w(TAG, "Error restaurando políticas tras sesión Play: ${e.message}")
             }
 
             cancelWatchdog(ctx)
-            Log.i(TAG, "Sesión quirúrgica cerrada (pkg=$finishedPkg, success=$success, reason=$reason, wasHandedOff=$wasHandedOff)")
+            Log.i(TAG, "Sesión Play cerrada (pkg=$finishedPkg, success=$success, reason=$reason, wasHandedOff=$wasHandedOff)")
         }
 
         if (returnToStore) {
@@ -431,15 +636,16 @@ object PlayStoreSurgicalManager {
                 owner = "surgical",
                 onProgress = { pct ->
                     if (!isActive(ctx) || !isTargetPackage(ctx, packageName)) return@start
+                    if (pct > 0) sawRealInstallerSession = true
                     updateProgress(ctx, pct)
-                    handoffToBackground(ctx, pct)
                 },
                 onFinished = { ok ->
                     if (!isActive(ctx) || !isTargetPackage(ctx, packageName)) return@start
                     if (ok) {
                         onPackageCompleted(ctx, packageName)
+                    } else if (isHandedOff(ctx)) {
+                        scheduleHandedOffAbortCheck(ctx, packageName)
                     } else {
-                        // Intermediate Play Store session abort isn't always final; let timeout/user retry handle it
                         Log.w(TAG, "Sesión PackageInstaller abortada/intermedia para $packageName")
                     }
                 }
@@ -447,6 +653,45 @@ object PlayStoreSurgicalManager {
         } catch (e: Exception) {
             Log.w(TAG, "No se pudo iniciar PlayUpdateSessionWatcher: ${e.message}")
         }
+    }
+
+    private fun scheduleHandedOffAbortCheck(context: Context, packageName: String) {
+        val ctx = context.applicationContext
+        synchronized(lock) {
+            handedOffAbortCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+            val r = Runnable {
+                Safe.guard("surgical.handedOffAbortCheck") {
+                    if (!isHandedOff(ctx) || currentPackage(ctx) != packageName) return@guard
+                    if (!PlayUpdateSessionWatcher.hasActiveSessionFor(ctx, packageName)) {
+                        Log.w(TAG, "Descarga en segundo plano fallida/cancelada para $packageName; cerrando sesión.")
+                        finish(ctx, success = false, reason = "Descarga cancelada o fallida", returnToStore = false)
+                    }
+                }
+            }
+            handedOffAbortCheckRunnable = r
+            mainHandler.postDelayed(r, PlayStoreSurgicalPolicy.HANDED_OFF_ABORT_GRACE_MS)
+        }
+    }
+
+    private fun cancelPendingRunnablesLocked() {
+        pendingLaunchRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingLaunchRunnable = null
+        handedOffAbortCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+        handedOffAbortCheckRunnable = null
+    }
+
+    private fun isPlayStoreHiddenOrSuspended(context: Context): Boolean = try {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        val admin = ComponentName(context, DeviceAdminReceiver::class.java)
+        val hidden = try { dpm.isApplicationHidden(admin, PKG_PLAY_STORE) } catch (_: Exception) { false }
+        val suspended = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try { dpm.isPackageSuspended(admin, PKG_PLAY_STORE) } catch (_: Exception) { false }
+        } else {
+            false
+        }
+        hidden || suspended
+    } catch (_: Exception) {
+        false
     }
 
     private fun unlockPlayStore(context: Context) {
@@ -464,7 +709,7 @@ object PlayStoreSurgicalManager {
     private fun openStoreListing(context: Context, packageName: String): Boolean {
         return try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 setPackage(PKG_PLAY_STORE)
             }
             context.startActivity(intent)
@@ -494,6 +739,11 @@ object PlayStoreSurgicalManager {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error volviendo a PlayStoreActivity: ${e.message}")
+            try {
+                LockSuiteAccessibilityService.instance?.performGlobalAction(
+                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+                )
+            } catch (_: Exception) { }
         }
     }
 

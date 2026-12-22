@@ -1509,7 +1509,24 @@ class PlayStoreActivity : Activity() {
     }
 
     private fun startSurgicalPlay(packageName: String, label: String) {
-        val error = PlayStoreSurgicalManager.start(applicationContext, packageName, label)
+        val extraAliases = LinkedHashSet<String>()
+        try {
+            PlayStoreManager.installedLabel(applicationContext, packageName)?.let { extraAliases.add(it) }
+        } catch (_: Exception) { }
+        try {
+            PlayStoreManager.listed(applicationContext)
+                .firstOrNull { it.packageName == packageName }
+                ?.label
+                ?.takeIf { it.isNotBlank() }
+                ?.let { extraAliases.add(it) }
+        } catch (_: Exception) { }
+        try {
+            AuroraStoreManager.packages(applicationContext)[packageName]
+                ?.title
+                ?.takeIf { it.isNotBlank() }
+                ?.let { extraAliases.add(it) }
+        } catch (_: Exception) { }
+        val error = PlayStoreSurgicalManager.start(applicationContext, packageName, label, extraAliases)
         if (error != null) {
             Toast.makeText(this, error, Toast.LENGTH_LONG).show()
         }

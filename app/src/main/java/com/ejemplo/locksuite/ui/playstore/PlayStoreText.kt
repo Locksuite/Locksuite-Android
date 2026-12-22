@@ -79,15 +79,7 @@ object PlayStoreText {
         APP_SOURCE_PLAY,
         CHECK_UPDATE_PLAY,
         TAG_SOURCE_PLAY,
-        TAG_SOURCE_SERVERS,
-        SURGICAL_LOADING,
-        SURGICAL_TAP_INSTALL,
-        SURGICAL_SEARCHING,
-        SURGICAL_RETRY,
-        SURGICAL_RETURN_STORE,
-        SURGICAL_SCROLL_DOWN,
-        SURGICAL_AUTH_HINT,
-        SURGICAL_CANCEL_FAILED
+        TAG_SOURCE_SERVERS
     }
 
     const val LANG_ES = "es"
@@ -138,14 +130,14 @@ object PlayStoreText {
         Key.SEARCH_HINT -> "Buscar aplicación…"
         Key.VIA_GOOGLE_PLAY -> "Por Google Play"
         Key.PLAY_FALLBACK_TITLE -> "Descargar desde Google Play"
-        Key.PLAY_FALLBACK_BODY -> "Esta app no está disponible en los servidores directos ahora, así que se descargará desde Google Play con la pantalla tapada mientras dura el proceso.\n\nRecordá que es necesario tener una cuenta de Google iniciada en el celular."
+        Key.PLAY_FALLBACK_BODY -> "Esta app no está disponible en los servidores directos ahora, así que se abrirá solo su ficha en Google Play (sin imágenes). Se cierra automáticamente si salís de la ficha o bajás más allá del encabezado.\n\nRecordá que es necesario tener una cuenta de Google iniciada en el celular."
         Key.PLAY_FALLBACK_NO_ACCOUNT -> "⚠ No detectamos ninguna cuenta de Google iniciada en este celular. Sin una cuenta, Google Play no va a poder descargar ni actualizar la app."
         Key.PLAY_FALLBACK_ACCOUNT_BLOCKED -> "⚠ Este equipo tiene bloqueado agregar cuentas desde Ajustes. Pedile ayuda al administrador si Play pide sesión."
         Key.PLAY_FALLBACK_CONTINUE -> "Continuar con Google Play"
         Key.PLAY_FALLBACK_ADD_ACCOUNT -> "Agregar cuenta Google"
         Key.CANCEL -> "Cancelar"
         Key.SILENT_FAILED_TITLE -> "No se pudo descargar directo"
-        Key.SILENT_FAILED_PLAY_PROMPT -> "¿Querés descargarla desde Google Play? Se cubrirá la pantalla mientras dura y requiere una cuenta de Google en el celular."
+        Key.SILENT_FAILED_PLAY_PROMPT -> "¿Querés abrir su ficha en Google Play (sin imágenes)? Se cierra sola si salís o bajás más allá del encabezado y requiere una cuenta de Google en el celular."
         Key.OK -> "Entendido"
         Key.OPEN_FAILED -> "No se pudo abrir la app."
         Key.WIDGET_LABEL -> "Tienda"
@@ -181,14 +173,6 @@ object PlayStoreText {
         Key.CHECK_UPDATE_PLAY -> "Buscar actualización en Google Play"
         Key.TAG_SOURCE_PLAY -> "Vía Google Play"
         Key.TAG_SOURCE_SERVERS -> "Vía servidores"
-        Key.SURGICAL_LOADING -> "Abriendo ficha segura de %s…"
-        Key.SURGICAL_TAP_INSTALL -> "Tocá Instalar o Actualizar arriba"
-        Key.SURGICAL_SEARCHING -> "Buscando el botón de instalación…"
-        Key.SURGICAL_RETRY -> "Reintentar"
-        Key.SURGICAL_RETURN_STORE -> "Volver a la Tienda"
-        Key.SURGICAL_SCROLL_DOWN -> "Bajar"
-        Key.SURGICAL_AUTH_HINT -> "Iniciá sesión con tu cuenta de Google para continuar"
-        Key.SURGICAL_CANCEL_FAILED -> "Instalación cancelada"
     }
 
     private fun english(key: Key): String = when (key) {
@@ -218,14 +202,14 @@ object PlayStoreText {
         Key.SEARCH_HINT -> "Search app…"
         Key.VIA_GOOGLE_PLAY -> "Via Google Play"
         Key.PLAY_FALLBACK_TITLE -> "Download from Google Play"
-        Key.PLAY_FALLBACK_BODY -> "This app is not currently available from direct servers, so it will download from Google Play with the screen covered while it runs.\n\nA signed-in Google account on the device is required."
+        Key.PLAY_FALLBACK_BODY -> "This app is not currently available from direct servers, so only its Google Play page will open (without images). It closes automatically if you leave the page or scroll past the app header.\n\nA signed-in Google account on the device is required."
         Key.PLAY_FALLBACK_NO_ACCOUNT -> "⚠ No Google account was found on this device. Google Play cannot download or update without an account."
         Key.PLAY_FALLBACK_ACCOUNT_BLOCKED -> "⚠ Adding accounts is restricted on this device. Contact your administrator if Play asks to sign in."
         Key.PLAY_FALLBACK_CONTINUE -> "Continue with Google Play"
         Key.PLAY_FALLBACK_ADD_ACCOUNT -> "Add Google account"
         Key.CANCEL -> "Cancel"
         Key.SILENT_FAILED_TITLE -> "Direct download failed"
-        Key.SILENT_FAILED_PLAY_PROMPT -> "Do you want to download it via Google Play? The screen will stay covered and a Google account is required."
+        Key.SILENT_FAILED_PLAY_PROMPT -> "Do you want to open its Google Play page (no images)? It closes automatically if you leave or scroll past the header and requires a Google account."
         Key.OK -> "OK"
         Key.OPEN_FAILED -> "Could not open the app."
         Key.WIDGET_LABEL -> "Store"
@@ -261,14 +245,6 @@ object PlayStoreText {
         Key.CHECK_UPDATE_PLAY -> "Check update in Google Play"
         Key.TAG_SOURCE_PLAY -> "From Google Play"
         Key.TAG_SOURCE_SERVERS -> "From servers"
-        Key.SURGICAL_LOADING -> "Opening safe page for %s…"
-        Key.SURGICAL_TAP_INSTALL -> "Tap Install or Update above"
-        Key.SURGICAL_SEARCHING -> "Looking for install button…"
-        Key.SURGICAL_RETRY -> "Retry"
-        Key.SURGICAL_RETURN_STORE -> "Back to Store"
-        Key.SURGICAL_SCROLL_DOWN -> "Scroll"
-        Key.SURGICAL_AUTH_HINT -> "Sign in to your Google account to continue"
-        Key.SURGICAL_CANCEL_FAILED -> "Installation cancelled"
     }
 
     private fun hebrew(key: Key): String = when (key) {
@@ -298,14 +274,14 @@ object PlayStoreText {
         Key.SEARCH_HINT -> "חיפוש אפליקציה…"
         Key.VIA_GOOGLE_PLAY -> "דרך Google Play"
         Key.PLAY_FALLBACK_TITLE -> "הורדה מ-Google Play"
-        Key.PLAY_FALLBACK_BODY -> "אפליקציה זו אינה זמינה כרגע בשרתים הישירים, ולכן תורד דרך Google Play כשהמסך מכוסה בזמן התהליך.\n\nנדרש חשבון Google מחובר במכשיר."
+        Key.PLAY_FALLBACK_BODY -> "אפליקציה זו אינה זמינה כרגע בשרתים הישירים, ולכן ייפתח רק דף האפליקציה ב-Google Play (ללא תמונות). הדף ייסגר אוטומטית אם תצא ממנו או תגלול מתחת לכותרת.\n\nנדרש חשבון Google מחובר במכשיר."
         Key.PLAY_FALLBACK_NO_ACCOUNT -> "⚠ לא זוהה חשבון Google במכשיר זה. ללא חשבון, Google Play לא יוכל להוריד או לעדכן."
         Key.PLAY_FALLBACK_ACCOUNT_BLOCKED -> "⚠ הוספת חשבונות חסומה במכשיר זה. פנה למנהל אם תתבקש כניסה."
         Key.PLAY_FALLBACK_CONTINUE -> "המשך דרך Google Play"
         Key.PLAY_FALLBACK_ADD_ACCOUNT -> "הוסף חשבון Google"
         Key.CANCEL -> "ביטול"
         Key.SILENT_FAILED_TITLE -> "ההורדה הישירה נכשלה"
-        Key.SILENT_FAILED_PLAY_PROMPT -> "האם להמשיך להורדה דרך Google Play? המסך יכוסה בזמן ההורדה ונדרש חשבון Google במכשיר."
+        Key.SILENT_FAILED_PLAY_PROMPT -> "האם לפתוח את דף האפליקציה ב-Google Play (ללא תמונות)? הדף ייסגר אוטומטית אם תצא או תגלול מתחת לכותרת ונדרש חשבון Google במכשיר."
         Key.OK -> "הבנתי"
         Key.OPEN_FAILED -> "לא ניתן לפתוח את האפליקציה."
         Key.WIDGET_LABEL -> "חנות"
@@ -341,13 +317,5 @@ object PlayStoreText {
         Key.CHECK_UPDATE_PLAY -> "בדוק עדכון ב-Google Play"
         Key.TAG_SOURCE_PLAY -> "דרך Google Play"
         Key.TAG_SOURCE_SERVERS -> "דרך שרתים"
-        Key.SURGICAL_LOADING -> "פותח דף מאובטח עבור %s…"
-        Key.SURGICAL_TAP_INSTALL -> "לחץ על התקנה או עדכון למעלה"
-        Key.SURGICAL_SEARCHING -> "מחפש את כפתור ההתקנה…"
-        Key.SURGICAL_RETRY -> "נסה שוב"
-        Key.SURGICAL_RETURN_STORE -> "חזרה לחנות"
-        Key.SURGICAL_SCROLL_DOWN -> "גלול"
-        Key.SURGICAL_AUTH_HINT -> "התחבר לחשבון Google שלך כדי להמשיך"
-        Key.SURGICAL_CANCEL_FAILED -> "ההתקנה בוטלה"
     }
 }
