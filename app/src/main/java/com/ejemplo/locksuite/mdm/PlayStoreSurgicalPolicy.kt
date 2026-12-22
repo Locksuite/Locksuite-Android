@@ -364,15 +364,29 @@ object PlayStoreSurgicalPolicy {
         "featured"
     )
 
+    private val PRODUCT_QUALIFIERS = setOf(
+        "business", "kids", "go", "tv", "wear", "studio", "beta", "canary",
+        "driver", "partner", "merchant", "seller", "admin"
+    )
+
     private val DIALOG_PHRASES = listOf(
         "download over wi-fi", "descargar por wi-fi", "solo por wi-fi",
         "wait for wi-fi", "esperar a tener wi-fi", "download now", "descargar ahora",
-        "mobile data", "datos moviles", "large app", "aplicacion grande",
+        "use mobile data to download", "usar datos moviles para descargar",
+        "when wi-fi is available", "cuando haya wi-fi",
         "complete account setup", "completar la configuracion",
         "not enough space", "no hay suficiente espacio", "free up space", "liberar espacio",
-        "uninstall this app", "desinstalar esta app", "להסיר את האפליקציה",
-        "install on more devices", "instalar en mas dispositivos", "התקנה במכשירים נוספים",
-        "הורדה באמצעות wi-fi", "נתונים ניידים", "אין מספיק מקום"
+        "uninstall this app", "desinstalar esta app", "do you want to uninstall",
+        "quieres desinstalar", "להסיר את האפליקציה",
+        "הורדה באמצעות wi-fi", "אין מספיק מקום"
+    )
+
+    private val DIALOG_ACTION_BUTTONS = setOf(
+        "ok", "aceptar", "accept", "skip", "omitir",
+        "continue", "continuar", "cancel", "cancelar",
+        "uninstall", "desinstalar", "download now", "descargar ahora",
+        "wait for wi-fi", "esperar a tener wi-fi", "free up space", "liberar espacio",
+        "got it", "entendido", "אישור", "דלג", "המשך", "ביטול", "הסרה"
     )
 
     private val ERROR_SCREEN_PHRASES = listOf(
@@ -438,7 +452,12 @@ object PlayStoreSurgicalPolicy {
         "navigate up", "back", "atras", "search", "buscar", "more options", "mas opciones",
         "cancel", "cancelar", "ביטול", "ok", "got it", "entendido", "skip", "omitir", "דלג",
         "try again", "volver a intentar", "reintentar", "retry",
-        "available on more devices", "disponible en mas dispositivos"
+        "available on more devices", "disponible en mas dispositivos",
+        "install on more devices", "instalar en mas dispositivos", "התקנה במכשירים נוספים",
+        "editor's choice", "government", "gobierno",
+        "official government app", "app oficial del gobierno",
+        "teacher approved", "aprobada por profesores",
+        "top free", "trending"
     )
 
     private val METRICS_REGEX = Regex(
@@ -536,15 +555,19 @@ object PlayStoreSurgicalPolicy {
         PACKAGE_SYNONYMS[cleanPkg]?.let { out.addAll(it) }
 
         val foldedLabels = out.map { fold(it) }.toSet()
+        val hasProductQualifier = foldedLabels.any { lbl ->
+            tokenize(lbl, dropStopwords = false).any { it in PRODUCT_QUALIFIERS }
+        }
         for (group in NAME_SYNONYMS) {
             val foldedGroup = group.map { fold(it) }.toSet()
-            if (foldedLabels.any { lbl -> lbl in foldedGroup || foldedGroup.any { g -> g.length >= 4 && lbl.contains(g) } }) {
+            if (foldedLabels.any { lbl -> lbl in foldedGroup }) {
                 out.addAll(group)
             }
         }
 
-        // Distinctive package segments (avoid generic vendor/suffix segments)
-        if (cleanPkg.contains('.')) {
+        // Distinctive package segments (avoid generic vendor/suffix segments, and skip bare base
+        // segment when the app is a qualified variant like "WhatsApp Business" / "Uber Driver")
+        if (!hasProductQualifier && cleanPkg.contains('.')) {
             val parts = cleanPkg.split('.')
             for (part in parts) {
                 val p = part.trim()
@@ -625,11 +648,13 @@ object PlayStoreSurgicalPolicy {
                 }
                 if (allAliasFound) return true
 
-                // Allow observed subtitle-less exact match when observed is shorter and all obs tokens are in alias
+                // Allow observed subtitle-less exact match when observed is shorter and all obs tokens are in alias,
+                // EXCEPT when the alias carries a product variant qualifier (e.g. "WhatsApp Business" vs "WhatsApp").
+                val missingQualifier = aliasDistinct.any { it in PRODUCT_QUALIFIERS && it !in obsDistinct }
                 val allObsFound = obsDistinct.all { ot ->
                     aliasDistinct.any { at -> tokenMatches(ot, at) }
                 }
-                if (allObsFound && obsDistinct.size >= 1 && obsDistinct.all { it.length >= 4 }) {
+                if (!missingQualifier && allObsFound && obsDistinct.size >= 1 && obsDistinct.all { it.length >= 4 }) {
                     return true
                 }
             }
@@ -797,7 +822,10 @@ object PlayStoreSurgicalPolicy {
         }
 
         // 9. Legitimate confirmation dialogs
-        if (hasDialogPhrase || (isFloatingMenu && !isPromoSheet)) {
+        val hasDialogButton = allLines.any { it.folded in DIALOG_ACTION_BUTTONS }
+        if ((isFloatingMenu && !isPromoSheet) ||
+            (hasDialogPhrase && !hasListingMetrics && hasDialogButton)
+        ) {
             return EvaluationResult(ScreenDecision.ALLOW_DIALOG, "confirmation_dialog")
         }
 

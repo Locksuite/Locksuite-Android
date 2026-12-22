@@ -693,4 +693,52 @@ class PlayStoreSurgicalPolicyTest {
         assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("googleusercontent.com"))
         assertFalse(PlayStoreSurgicalPolicy.isExtraSessionMediaDomain("ggpht.com"))
     }
+
+    @Test
+    fun installOnMoreDevicesOnListingDoesNotSuppressScrollGuard() {
+        val listing = standardScreen(
+            listingNodes(
+                "WhatsApp Messenger",
+                extraNodes = listOf(node(text = "Install on more devices", topDp = 310f, bottomDp = 336f))
+            )
+        )
+        val anchorRes = PlayStoreSurgicalPolicy.evaluateScreen(listing, launchState())
+        assertEquals(ScreenDecision.ALLOW_LISTING, anchorRes.decision)
+        assertTrue(anchorRes.shouldAnchorNow)
+
+        val scrolled = standardScreen(
+            toolbarNodes(stickyTitle = "WhatsApp Messenger") + listOf(
+                node(text = "Install on more devices", topDp = 120f, bottomDp = 146f),
+                node(text = "About this app", topDp = 170f, bottomDp = 196f)
+            )
+        )
+        assertEquals(
+            ScreenDecision.EXIT_SCROLLED_PAST_HEADER,
+            PlayStoreSurgicalPolicy.evaluateScreen(scrolled, anchoredState()).decision
+        )
+    }
+
+    @Test
+    fun mobileDataInAppDescriptionDoesNotTriggerDialog() {
+        val carrier = standardScreen(
+            listingNodes(
+                "Mi Claro",
+                developer = "Claro Argentina",
+                extraNodes = listOf(node(text = "Controlá tus datos móviles", topDp = 300f, bottomDp = 326f))
+            )
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(carrier, launchState("com.clarocolombia.miclaro", "Mi Claro"))
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
+    }
+
+    @Test
+    fun productQualifierPreventsWhatsAppBusinessMatchingPlainWhatsApp() {
+        val waBusinessAliases = PlayStoreSurgicalPolicy.buildKnownAliases("com.whatsapp.w4b", listOf("WhatsApp Business"))
+        assertFalse(PlayStoreSurgicalPolicy.matchesKnownAlias("WhatsApp", waBusinessAliases))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("WhatsApp Business", waBusinessAliases))
+
+        val bwAliases = PlayStoreSurgicalPolicy.buildKnownAliases("com.x8bit.bitwarden", listOf("Bitwarden"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Bitwarden Password Manager", bwAliases))
+    }
 }
