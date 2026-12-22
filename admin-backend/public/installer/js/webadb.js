@@ -34,6 +34,10 @@
 		throw new Error("Unsupported transport: " + transport);
 	};
 
+	Adb.openExisting = function(device) {
+		return Adb.WebUSB.Transport.openDevice(device);
+	};
+
 	Adb.WebUSB = {};
 
 	Adb.WebUSB.Transport = function(device) {
@@ -52,6 +56,12 @@
 		return navigator.usb.requestDevice({ filters: filters })
 			.then(device => device.open()
 				.then(() => new Adb.WebUSB.Transport(device)));
+	};
+
+	Adb.WebUSB.Transport.openDevice = function(device) {
+		if (!device) return Promise.reject(new Error("No USB device provided"));
+		const openPromise = device.opened ? Promise.resolve() : device.open();
+		return openPromise.then(() => new Adb.WebUSB.Transport(device));
 	};
 
 	Adb.WebUSB.Transport.prototype.close = function() {

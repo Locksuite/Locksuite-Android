@@ -12,6 +12,10 @@ export const CONFIG = {
     APK_FETCH_TIMEOUT_MS: 8000,
     ADB_DEFAULT_TIMEOUT_MS: 15000,
     ADB_HEARTBEAT_INTERVAL_MS: 4000,
+    ON_DEVICE_SNAPSHOT_PATH: "/data/local/tmp/.locksuite_authgate",
+    REBOOT_RECONNECT_TIMEOUT_MS: 120000,
+    BOOT_COMPLETE_TIMEOUT_MS: 120000,
+    SCREEN_UNLOCK_TIMEOUT_MS: 90000,
     APK_FALLBACK_URLS: [
         "../locksuite-latest.apk",
         "../LockSuite_MDM.apk",
@@ -29,6 +33,18 @@ export const PROTECTED_PACKAGES = [
     'com.google.android.setupwizard',
     'com.android.phone',
     'com.android.providers.telephony',
+    'com.android.shell',
+    'com.android.providers.settings',
+    'com.android.providers.contacts',
+    'com.google.android.webview',
+    'com.android.webview',
+    'com.samsung.android.kgclient',
+    'com.sec.enterprise.knox.cloudmdm.smdms',
+    'com.xiaomi.account',
+    'com.xiaomi.finddevice',
+    'com.miui.securitycenter',
+    'com.google.android.inputmethod.latin',
+    'com.samsung.android.honeyboard',
     CONFIG.TARGET_PACKAGE               
 ];
 
@@ -98,6 +114,7 @@ export const ADB_ERRORS = {
     "device not found": "המכשיר לא זוהה. חברו את המכשיר מחדש.",
     "closed": "ערוץ התקשורת עם המכשיר נסגר.",
     "there are already some accounts": "שגיאה: נמצאו חשבונות פעילים במכשיר. חובה להסירם לפני ההתקנה.",
+    "already several users": "שגיאה: קיימים משתמשים משניים במכשיר (למשל Dual Messenger / תיקייה מאובטחת). יש להסירם תחילה.",
     "already a device owner": "שגיאה: כבר קיים מנהל מכשיר (Device Owner). יש לבצע איפוס יצרן.",
     "java.lang.IllegalStateException": "שגיאה קריטית (IllegalStateException). חלה תקלה בעת הגדרת ניהול המכשיר.",
     "java.lang.SecurityException": "מערכת Android חסמה את הפקודה מטעמי אבטחה או היעדר הרשאות.",

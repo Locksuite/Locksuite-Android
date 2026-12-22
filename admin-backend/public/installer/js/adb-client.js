@@ -1,6 +1,7 @@
-import { appState, restoreSessionState } from './state.js';
+import { appState, restoreSessionState, saveSessionState } from './state.js';
 import { log, showToast, updateStatusBadge, notifyDeviceDisconnected, notifyDevicePluggedIn, hideDisconnectAlert } from './ui.js';
 import { ADB_ERRORS, CONFIG } from './config.js';
+import { VALID_PKG_RE, isDeviceUnlockedFromDumps } from './bypass-logic.js';
 
 // Helper to wait
 export const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -93,6 +94,12 @@ export function handleDeviceDisconnect(reason = "המכשיר נותק מהמח�
     appState.lastDisconnectReason = reason;
 
     log(`אזהרה: ${reason}. התקשורת הופסקה.`, 'warn');
+
+    if (appState.awaitingReboot) {
+        updateStatusBadge('adb-status', '<span class="material-symbols-rounded spin-icon">sync</span> ממתין לאתחול...', '');
+        return;
+    }
+
     updateStatusBadge('adb-status', '<span class="material-symbols-rounded">link_off</span> מנותק', 'error');
 
     // Update ADB page buttons if visible
@@ -126,6 +133,11 @@ export async function connectAdb() {
         );
 
         if (appState.adbInstance) {
+            const usbDev = appState.webUsbInstance?.device;
+            appState.deviceSerial = usbDev?.serialNumber || "";
+            appState.deviceVendorId = usbDev?.vendorId ?? null;
+            appState.deviceProductId = usbDev?.productId ?? null;
+
             await checkDeviceIntegrity();
 
             let model = "Generic Android";
@@ -155,10 +167,11 @@ export async function connectAdb() {
             showToast(`מחובר בהצלחה: ${model}`);
             log(`המכשיר חובר בהצלחה (${model})`, 'success');
 
-            const restoredCount = restoreSessionState();
+            const restoredLocal = restoreSessionState();
+            const restoredCount = appState.disabledPackages.length || restoredLocal;
             if (restoredCount > 0) {
                 const box = document.getElementById('emergency-restore-box');
-                if (box) box.style.display = 'block';
+                if (box) box.style.display = 'flex';
                 log(`אזהרה: זוהו ${restoredCount} רכיבים שהושבתו בהפעלה קודמת. ניתן לשחזרם באמצעות כפתור השחזור.`, 'warn');
             }
         }
@@ -367,10 +380,57 @@ export async function checkDeviceIntegrity() {
             }
         }
 
-        if (appState.sdkVersion >= 34) { 
-            log(`זוהה Android 14+ (SDK ${appState.sdkVersion}). השבתת חשבונות אוטומטית חסומה לפי מדיניות Google.`, 'warn');
+        try {
+            const relOut = await executeAdbCommand("getprop ro.build.version.release", "בדיקת גרסת שחרור", true);
+            appState.androidRelease = (relOut || "").trim();
+        } catch (relErr) {
+            appState.androidRelease = "";
+        }
+
+        try {
+            const mfrOut = await executeAdbCommand("getprop ro.product.manufacturer", "בדיקת יצרן המכשיר", true);
+            appState.deviceManufacturer = (mfrOut || "").trim();
+        } catch (mfrErr) {
+            appState.deviceManufacturer = "";
+        }
+
+        if (!appState.sdkVersion && appState.androidRelease) {
+            const relNum = parseInt(appState.androidRelease, 10);
+            if (relNum >= 16) appState.sdkVersion = 36;
+            else if (relNum === 15) appState.sdkVersion = 35;
+            else if (relNum === 14) appState.sdkVersion = 34;
+            else if (relNum === 13) appState.sdkVersion = 33;
+            else if (relNum === 12) appState.sdkVersion = 31;
+            else if (relNum === 11) appState.sdkVersion = 30;
+            else appState.sdkVersion = 29;
+        }
+
+        if (appState.sdkVersion >= 34) {
+            log(`זוהה Android ${appState.androidRelease || '14+'} (SDK ${appState.sdkVersion}). זמין מצב התקנה ללא הסרת חשבונות (כולל אתחול רענון אוטומטי במידת הצורך).`, 'info');
         } else {
-            log(`גרסת מערכת זוהתה: SDK ${appState.sdkVersion}`, 'info');
+            log(`גרסת מערכת זוהתה: Android ${appState.androidRelease || ''} (SDK ${appState.sdkVersion})`, 'info');
+        }
+
+        // Check on-device authgate recovery snapshot (merges with localStorage)
+        try {
+            const snapRes = await executeAdbShellRaw(
+                `cat ${CONFIG.ON_DEVICE_SNAPSHOT_PATH} 2>/dev/null || true`,
+                "בדיקת גיבוי רכיבים",
+                true,
+                8000
+            );
+            const snapPkgs = (snapRes.output || '')
+                .split(/\r?\n/)
+                .map(s => s.trim())
+                .filter(p => VALID_PKG_RE.test(p));
+            if (snapPkgs.length > 0) {
+                const merged = new Set([...(appState.disabledPackages || []), ...snapPkgs]);
+                appState.disabledPackages = Array.from(merged);
+                saveSessionState();
+                log(`זוהו ${snapPkgs.length} רכיבים בקובץ שחזור במכשיר.`, 'warn');
+            }
+        } catch (snapErr) {
+            console.warn("On-device snapshot check warning:", snapErr);
         }
         
         // Root check
@@ -494,6 +554,344 @@ export async function executeAdbCommand(command, description, silent = false, ti
     const task = commandQueue.then(execute, execute);
     commandQueue = task.catch(() => {});
     return task;
+}
+
+/**
+ * Execute ADB shell command returning raw output without throwing on Android
+ * Exception / Error / Failure stdout lines. Still throws on USB disconnect / timeout.
+ */
+export async function executeAdbShellRaw(command, description, silent = true, timeoutMs = CONFIG.ADB_DEFAULT_TIMEOUT_MS || 15000) {
+    if (!appState.adbInstance) {
+        throw new Error("ADB לא מחובר. יש לחבר את המכשיר מחדש.");
+    }
+
+    const execute = async () => {
+        if (!appState.adbInstance) {
+            throw new Error("ADB לא מחובר. יש לחבר את המכשיר מחדש.");
+        }
+
+        if (!silent) {
+            log(`$ adb shell ${command}`, 'cmd');
+        }
+
+        appState.isExecutingCommand = true;
+
+        try {
+            const shellPromise = (async () => {
+                let shell;
+                let openAttempts = 0;
+                const maxOpenAttempts = 3;
+
+                while (openAttempts < maxOpenAttempts) {
+                    openAttempts++;
+                    try {
+                        shell = await appState.adbInstance.shell(command);
+                        break;
+                    } catch (openErr) {
+                        const isTransientOpenFailure = (openErr.message || '').includes('Open failed');
+                        if (isTransientOpenFailure && openAttempts < maxOpenAttempts) {
+                            await wait(350);
+                            continue;
+                        }
+                        throw openErr;
+                    }
+                }
+
+                return await readAll(shell);
+            })();
+
+            const response = await withTimeout(
+                shellPromise,
+                timeoutMs,
+                `פסק זמן בביצוע הפקודה: ${description || command} (המכשיר לא השיב תוך ${timeoutMs / 1000} שניות)`
+            );
+
+            const trimmed = (response || '').trim();
+            if (!silent && trimmed) {
+                log(trimmed, 'stdout');
+            }
+            return { output: response || '', trimmed };
+        } catch (e) {
+            const rawMsg = e.message || String(e);
+            const lowerMsg = rawMsg.toLowerCase();
+            if (
+                lowerMsg.includes('claim') ||
+                lowerMsg.includes('networkerror') ||
+                lowerMsg.includes('transfer') ||
+                lowerMsg.includes('lost') ||
+                lowerMsg.includes('not found') ||
+                lowerMsg.includes('closed')
+            ) {
+                handleDeviceDisconnect("התקשורת עם המכשיר נותקה");
+            }
+            if (!silent) log(`שגיאה: ${rawMsg}`, 'error');
+            throw e;
+        } finally {
+            appState.isExecutingCommand = false;
+        }
+    };
+
+    const task = commandQueue.then(execute, execute);
+    commandQueue = task.catch(() => {});
+    return task;
+}
+
+let pendingManualReconnectResolver = null;
+
+/**
+ * Triggered from a user click ("חבר מחדש לאחר אתחול") during post-reboot wait.
+ */
+export async function connectManuallyForReboot() {
+    try {
+        const transport = await Adb.open("WebUSB");
+        if (pendingManualReconnectResolver) {
+            pendingManualReconnectResolver(transport);
+            return true;
+        }
+        // Fallback if no active wait loop is running: connect normally
+        appState.webUsbInstance = transport;
+        appState.adbInstance = await withTimeout(
+            transport.connectAdb("host::"),
+            25000,
+            "המכשיר לא אישר את החיבור בזמן."
+        );
+        if (appState.adbInstance) {
+            appState.adbConnected = true;
+            appState.lastDisconnectReason = null;
+            if (hideDisconnectAlert) hideDisconnectAlert();
+            updateStatusBadge('adb-status', `<span class="material-symbols-rounded">link</span> מחובר: ${appState.deviceModel || 'Android'}`, 'success');
+            return true;
+        }
+    } catch (e) {
+        log(`שגיאה בחיבור ידני לאחר אתחול: ${e.message || e}`, 'warn');
+        showToast("שגיאה בחיבור: " + (e.message || 'נסו שוב'));
+    }
+    return false;
+}
+
+/**
+ * Issue reboot command to connected device (with shell fallback) and close USB handle.
+ */
+export async function rebootDevice() {
+    const adb = appState.adbInstance;
+    const usb = appState.webUsbInstance;
+    let rebootSent = false;
+
+    if (adb && typeof adb.reboot === 'function') {
+        try {
+            await withTimeout(adb.reboot(""), 5000, "reboot timeout");
+            rebootSent = true;
+        } catch (err) {
+            console.warn("adb.reboot() warning (falling back to shell if still connected):", err);
+        }
+    }
+
+    if (!rebootSent && appState.adbInstance) {
+        try {
+            await executeAdbShellRaw("svc power reboot || reboot", "אתחול מכשיר", true, 5000);
+        } catch (shellErr) {
+            // Expected if USB pipe drops immediately as device restarts
+            console.warn("shell reboot ended (may be expected):", shellErr);
+        }
+    }
+
+    try {
+        if (usb && typeof usb.close === 'function') {
+            usb.close();
+        }
+    } catch (closeErr) {
+        console.warn("USB close after reboot warning:", closeErr);
+    }
+
+    appState.adbConnected = false;
+    appState.adbInstance = null;
+    appState.webUsbInstance = null;
+}
+
+function hasAdbUsbInterface(device) {
+    if (!device || !device.configurations) return false;
+    for (const conf of device.configurations) {
+        for (const intf of (conf.interfaces || [])) {
+            for (const alt of (intf.alternates || [])) {
+                if (alt.interfaceClass === 255 && alt.interfaceSubclass === 66 && alt.interfaceProtocol === 1) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+export async function findMatchingUsbDevice() {
+    if (typeof navigator === 'undefined' || !('usb' in navigator) || typeof navigator.usb.getDevices !== 'function') {
+        return null;
+    }
+    try {
+        const devices = await navigator.usb.getDevices();
+        if (!devices || devices.length === 0) return null;
+
+        if (appState.deviceSerial) {
+            const bySerial = devices.find(d => d.serialNumber && d.serialNumber === appState.deviceSerial);
+            if (bySerial) return bySerial;
+        }
+        if (appState.deviceVendorId != null && appState.deviceProductId != null) {
+            const byVidPid = devices.find(d =>
+                d.vendorId === appState.deviceVendorId && d.productId === appState.deviceProductId
+            );
+            if (byVidPid) return byVidPid;
+        }
+        const byInterface = devices.find(d => hasAdbUsbInterface(d));
+        return byInterface || null;
+    } catch (e) {
+        console.warn("getDevices error:", e);
+        return null;
+    }
+}
+
+/**
+ * Wait for the rebooted Android device to reappear over WebUSB and reconnect ADB.
+ */
+export async function waitForUsbReconnectAndConnect({
+    timeoutMs = CONFIG.REBOOT_RECONNECT_TIMEOUT_MS || 120000,
+    onStatus = null,
+    signal = null
+} = {}) {
+    if (typeof navigator === 'undefined' || !('usb' in navigator)) {
+        return false;
+    }
+
+    const deadline = Date.now() + timeoutMs;
+    let manualTransport = null;
+
+    const onConnect = () => {
+        if (onStatus) onStatus("זוהה חיבור USB מהמכשיר, מתחבר ל-ADB...");
+    };
+    navigator.usb.addEventListener('connect', onConnect);
+
+    pendingManualReconnectResolver = (transport) => {
+        manualTransport = transport;
+    };
+
+    try {
+        while (Date.now() < deadline) {
+            if (signal && signal.aborted) {
+                return false;
+            }
+
+            let transport = manualTransport;
+            manualTransport = null;
+
+            if (!transport) {
+                const usbDev = await findMatchingUsbDevice();
+                if (usbDev) {
+                    try {
+                        transport = await Adb.openExisting(usbDev);
+                    } catch (openErr) {
+                        console.warn("Auto-open USB device retry:", openErr.message || openErr);
+                        transport = null;
+                    }
+                }
+            }
+
+            if (transport) {
+                try {
+                    if (onStatus) onStatus("מאמת חיבור ADB לאחר אתחול...");
+                    const adb = await withTimeout(
+                        transport.connectAdb("host::"),
+                        25000,
+                        "פסק זמן באימות ADB לאחר אתחול"
+                    );
+                    if (adb) {
+                        const dev = transport.device;
+                        appState.webUsbInstance = transport;
+                        appState.adbInstance = adb;
+                        appState.adbConnected = true;
+                        appState.lastDisconnectReason = null;
+                        if (dev?.serialNumber) appState.deviceSerial = dev.serialNumber;
+                        if (dev?.vendorId != null) appState.deviceVendorId = dev.vendorId;
+                        if (dev?.productId != null) appState.deviceProductId = dev.productId;
+                        updateStatusBadge('adb-status', `<span class="material-symbols-rounded">link</span> מחובר: ${appState.deviceModel || 'Android'}`, 'success');
+                        if (hideDisconnectAlert) hideDisconnectAlert();
+                        log("חיבור ADB חודש בהצלחה לאחר האתחול!", 'success');
+                        return true;
+                    }
+                } catch (connErr) {
+                    console.warn("ADB reconnect attempt failed, retrying:", connErr.message || connErr);
+                    try { transport.close?.(); } catch (_) { }
+                }
+            }
+
+            const secsLeft = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+            if (onStatus) onStatus(`ממתין לחיבור המכשיר מחדש... (${secsLeft} שניות נותרו)`);
+            await wait(2500);
+        }
+        return false;
+    } finally {
+        pendingManualReconnectResolver = null;
+        navigator.usb.removeEventListener('connect', onConnect);
+    }
+}
+
+/**
+ * Poll sys.boot_completed until Android finishes booting.
+ */
+export async function waitForBootCompleted(
+    timeoutMs = CONFIG.BOOT_COMPLETE_TIMEOUT_MS || 120000,
+    onStatus = null,
+    signal = null
+) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (signal && signal.aborted) return false;
+        if (!appState.adbInstance) {
+            await wait(2000);
+            continue;
+        }
+        try {
+            const res = await executeAdbShellRaw("getprop sys.boot_completed", "בדיקת סיום אתחול", true, 8000);
+            if (res.trimmed === '1') {
+                return true;
+            }
+        } catch (err) {
+            console.warn("Boot check retry:", err.message || err);
+        }
+        const secsLeft = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+        if (onStatus) onStatus(`המכשיר עולה מחדש... (${secsLeft} שניות נותרו)`);
+        await wait(2500);
+    }
+    return false;
+}
+
+/**
+ * Poll dumpsys window + dumpsys user until user unlocks screen after reboot
+ * (critical so ACTION_BOOT_COMPLETED fires and DPMS recalculates accounts).
+ */
+export async function waitForScreenUnlock(
+    timeoutMs = CONFIG.SCREEN_UNLOCK_TIMEOUT_MS || 90000,
+    onStatus = null,
+    signal = null
+) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (signal && signal.aborted) return false;
+        if (!appState.adbInstance) {
+            await wait(2000);
+            continue;
+        }
+        try {
+            const winRes = await executeAdbShellRaw("dumpsys window", "בדיקת נעילת מסך", true, 10000);
+            const usrRes = await executeAdbShellRaw("dumpsys user", "בדיקת פתיחת משתמש", true, 10000);
+            if (isDeviceUnlockedFromDumps(winRes.output, usrRes.output)) {
+                return true;
+            }
+        } catch (err) {
+            console.warn("Unlock check retry:", err.message || err);
+        }
+        const secsLeft = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+        if (onStatus) onStatus(`אנא פתחו את נעילת המסך במכשיר כדי להמשיך... (${secsLeft} שניות נותרו)`);
+        await wait(2000);
+    }
+    return false;
 }
 
 // Stream Reader with chunk timeout support and clean teardown

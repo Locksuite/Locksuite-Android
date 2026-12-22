@@ -223,7 +223,7 @@ export function initStepper() {
     }
 }
 
-export function navigateTo(pageId, stepIndex) {
+export function navigateTo(pageId, stepIndex, options = {}) {
     // Skip update logic
     if (!CONFIG.ENABLE_WEB_UPDATE && pageId === 'page-update') {
         pageId = 'page-install';
@@ -250,8 +250,10 @@ export function navigateTo(pageId, stepIndex) {
     });
 
     // Auto-run actions
-    if (pageId === 'page-accounts' && window.checkAccounts) window.checkAccounts();
-    if (pageId === 'page-install' && window.runInstallation) setTimeout(window.runInstallation, 600);
+    if (!options.skipAutoRun) {
+        if (pageId === 'page-accounts' && window.checkAccounts) window.checkAccounts();
+        if (pageId === 'page-install' && window.runInstallation) setTimeout(window.runInstallation, 600);
+    }
 
     // Update phone panel guide / video according to current activity
     updatePhoneGuide(pageId);

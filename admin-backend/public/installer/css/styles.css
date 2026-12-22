@@ -4157,3 +4157,297 @@ body.light-theme .rescue-text span {
         transform: translateY(0);
     }
 }
+
+/* --- Android 14/15/16 Level 3 Reboot Wait Card --- */
+.reboot-wait-card {
+    background: var(--md-sys-color-surface-variant, #1E3E62);
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    border-radius: 16px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+    animation: fadeInSlideDown 0.3s ease;
+}
+
+.reboot-steps-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.reboot-step-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--md-sys-color-on-surface-variant, #CAC4D0);
+    border: 1px solid transparent;
+}
+
+.reboot-step-pill .material-symbols-rounded {
+    font-size: 16px;
+}
+
+.reboot-step-pill.active {
+    background: rgba(56, 189, 248, 0.18);
+    color: var(--md-sys-color-secondary, #38BDF8);
+    border-color: rgba(56, 189, 248, 0.5);
+}
+
+.reboot-step-pill.done {
+    background: rgba(46, 204, 113, 0.16);
+    color: #81C995;
+    border-color: rgba(46, 204, 113, 0.4);
+}
+
+.reboot-wait-body {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.reboot-main-icon {
+    font-size: 32px;
+    color: var(--md-sys-color-secondary, #38BDF8);
+    flex-shrink: 0;
+}
+
+.reboot-wait-text strong {
+    display: block;
+    font-size: 1rem;
+    color: var(--md-sys-color-on-surface, #E6E1E5);
+    margin-bottom: 4px;
+}
+
+.reboot-wait-text p {
+    margin: 0;
+    font-size: 0.86rem;
+    color: var(--md-sys-color-on-surface-variant, #CAC4D0);
+    line-height: 1.45;
+}
+
+.reboot-wait-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+    justify-content: flex-end;
+}
+
+/* --- Secondary Users Warning Card --- */
+.secondary-users-card {
+    background: rgba(231, 76, 60, 0.1);
+    border: 1px solid rgba(231, 76, 60, 0.4);
+    border-radius: 16px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+}
+
+.secondary-users-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.secondary-users-header > .material-symbols-rounded {
+    color: var(--md-sys-color-error, #E74C3C);
+    font-size: 24px;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.secondary-users-header strong {
+    display: block;
+    color: var(--md-sys-color-on-surface, #E6E1E5);
+    font-size: 0.96rem;
+}
+
+.secondary-users-sub {
+    font-size: 0.84rem;
+    color: var(--md-sys-color-on-surface-variant, #CAC4D0);
+    margin-top: 2px;
+}
+
+.secondary-users-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.secondary-user-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    background: rgba(0, 0, 0, 0.18);
+    border-radius: 12px;
+}
+
+.secondary-user-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.secondary-user-info .material-symbols-rounded {
+    color: var(--md-sys-color-error, #E74C3C);
+    font-size: 20px;
+    flex-shrink: 0;
+}
+
+.secondary-user-info strong {
+    display: block;
+    font-size: 0.9rem;
+    color: var(--md-sys-color-on-surface, #E6E1E5);
+}
+
+.secondary-user-meta {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--md-sys-color-on-surface-variant, #CAC4D0);
+}
+
+.btn-sm {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 0.82rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+/* --- Bypass Modal Android 14/15 Notice & Unbypassable Warning --- */
+.bypass-sdk14-box {
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin: 12px 0;
+    font-size: 0.86rem;
+    line-height: 1.45;
+}
+
+.bypass-sdk14-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--md-sys-color-secondary, #38BDF8);
+    margin-bottom: 6px;
+}
+
+.bypass-sdk14-header .material-symbols-rounded {
+    font-size: 20px;
+}
+
+.bypass-sdk14-box p {
+    margin: 0 0 10px 0;
+    color: var(--md-sys-color-on-surface, #E6E1E5);
+}
+
+.bypass-reboot-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-weight: 500;
+    color: var(--md-sys-color-on-surface, #E6E1E5);
+    user-select: none;
+}
+
+.bypass-reboot-toggle input[type="checkbox"] {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--md-sys-color-primary, #F1C40F);
+    cursor: pointer;
+}
+
+.bypass-unbypassable-box {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    background: rgba(241, 196, 15, 0.12);
+    border: 1px solid rgba(241, 196, 15, 0.4);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin: 10px 0;
+    font-size: 0.84rem;
+    line-height: 1.4;
+    color: var(--md-sys-color-on-surface, #E6E1E5);
+}
+
+.bypass-unbypassable-box .material-symbols-rounded {
+    color: var(--md-sys-color-primary, #F1C40F);
+    font-size: 20px;
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+/* Light Theme Overrides */
+[data-theme="light"] .reboot-wait-card,
+body.light-theme .reboot-wait-card {
+    background: #F0F9FF;
+    border-color: rgba(2, 132, 199, 0.35);
+}
+
+[data-theme="light"] .reboot-step-pill,
+body.light-theme .reboot-step-pill {
+    background: rgba(2, 132, 199, 0.06);
+    color: #475569;
+}
+
+[data-theme="light"] .reboot-step-pill.active,
+body.light-theme .reboot-step-pill.active {
+    background: #E0F2FE;
+    color: #0369A1;
+    border-color: rgba(2, 132, 199, 0.45);
+}
+
+[data-theme="light"] .reboot-step-pill.done,
+body.light-theme .reboot-step-pill.done {
+    background: #DCFCE7;
+    color: #166534;
+    border-color: rgba(22, 163, 74, 0.4);
+}
+
+[data-theme="light"] .reboot-main-icon,
+body.light-theme .reboot-main-icon {
+    color: #0284C7;
+}
+
+[data-theme="light"] .secondary-users-card,
+body.light-theme .secondary-users-card {
+    background: #FEF2F2;
+    border-color: rgba(220, 38, 38, 0.35);
+}
+
+[data-theme="light"] .secondary-user-row,
+body.light-theme .secondary-user-row {
+    background: #FFFFFF;
+    border: 1px solid rgba(220, 38, 38, 0.15);
+}
+
+[data-theme="light"] .bypass-sdk14-box,
+body.light-theme .bypass-sdk14-box {
+    background: #F0F9FF;
+    border-color: rgba(2, 132, 199, 0.3);
+}
+
+[data-theme="light"] .bypass-sdk14-header,
+body.light-theme .bypass-sdk14-header {
+    color: #0369A1;
+}
+
+[data-theme="light"] .bypass-unbypassable-box,
+body.light-theme .bypass-unbypassable-box {
+    background: #FFFBEB;
+    border-color: rgba(217, 119, 6, 0.35);
+    color: #1B1B1B;
+}

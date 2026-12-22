@@ -16,7 +16,7 @@
         rel="stylesheet" />
 
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="css/styles.css?v=2.1.0">
 
     <!-- Anti-flash Theme Init -->
     <script>
@@ -32,9 +32,6 @@
             } catch (e) { }
         })();
     </script>
-
-    <!-- WebADB Library -->
-    <script src="js/webadb.js"></script>
 </head>
 
 <body class="welcome-mode">
@@ -90,6 +87,9 @@
                     </div>
                 </div>
                 <div class="rescue-actions">
+                    <button id="btn-resume-post-reboot" class="btn btn-rescue-action" style="display: none;" onclick="resumePostRebootInstall()">
+                        <span class="material-symbols-rounded">play_arrow</span> המשך לאחר אתחול
+                    </button>
                     <button class="btn btn-tonal btn-rescue-action" onclick="emergencyRestoreAccounts()">
                         <span class="material-symbols-rounded">settings_backup_restore</span> שחזר רכיבים כעת
                     </button>
@@ -204,6 +204,9 @@
                     </div>
                 </div>
 
+                <!-- Secondary Users Warning Container -->
+                <div id="secondary-users-box" style="display: none;"></div>
+
                 <!-- Account List Container -->
                 <div id="account-list"></div>
 
@@ -249,6 +252,9 @@
                                 כל חשבון פעיל (Google, Samsung וכו') והקישו "הסר חשבון"
                             </div>
                             <div class="manual-action-row">
+                                <button class="btn btn-tonal" type="button" onclick="openDeviceAccountSettings()">
+                                    <span class="material-symbols-rounded">settings</span> פתח הגדרות חשבונות במכשיר
+                                </button>
                                 <button class="btn btn-tonal" onclick="checkAccounts()">
                                     <span class="material-symbols-rounded">refresh</span> בדוק שוב לאחר ההסרה
                                 </button>
@@ -443,6 +449,39 @@
                     </div>
                 </div>
 
+                <!-- Post-Reboot Automatic Continuation Card (Level 3) -->
+                <div id="reboot-wait-card" class="reboot-wait-card" style="display: none;">
+                    <div class="reboot-steps-row">
+                        <div id="reboot-step-1" class="reboot-step-pill active">
+                            <span class="material-symbols-rounded">restart_alt</span>
+                            <span>1. אתחול וחיבור</span>
+                        </div>
+                        <div id="reboot-step-2" class="reboot-step-pill">
+                            <span class="material-symbols-rounded">lock_open</span>
+                            <span>2. פתיחת מסך</span>
+                        </div>
+                        <div id="reboot-step-3" class="reboot-step-pill">
+                            <span class="material-symbols-rounded">verified_user</span>
+                            <span>3. הפעלה ושחזור</span>
+                        </div>
+                    </div>
+                    <div class="reboot-wait-body">
+                        <span class="material-symbols-rounded spin-icon reboot-main-icon">sync</span>
+                        <div class="reboot-wait-text">
+                            <strong id="reboot-wait-title">שלב 3: מאתחל את המכשיר...</strong>
+                            <p id="reboot-wait-desc">השאירו את כבל ה-USB מחובר. החיבור יחודש אוטומטית לאחר עליית המערכת.</p>
+                        </div>
+                    </div>
+                    <div class="reboot-wait-actions">
+                        <button id="btn-manual-reconnect-reboot" class="btn" type="button" style="display: none;" onclick="triggerManualRebootReconnect()">
+                            <span class="material-symbols-rounded">usb</span> חבר מחדש לאחר אתחול
+                        </button>
+                        <button id="btn-cancel-reboot-flow" class="btn btn-tonal" type="button" onclick="cancelRebootFlow()">
+                            <span class="material-symbols-rounded">close</span> ביטול
+                        </button>
+                    </div>
+                </div>
+
                 <!-- Installation Failure / Recovery Container -->
                 <div id="install-error-box" class="install-error-card" style="display: none;">
                     <div class="install-error-header">
@@ -617,10 +656,25 @@
                 <div class="modal-alert-box">
                     <span class="material-symbols-rounded">security</span>
                     <div>
-                        <strong>הנתונים שלכם שמורים:</strong> הסיסמאות, הקבצים וההודעות יישארו במכשיר. לא מתבצעת מחיקת
-                        מידע.
+                        <strong>הנתונים שלכם שמורים:</strong> הסיסמאות, הקבצים, ההודעות והצ'אטים (כולל WhatsApp) יישארו במכשיר. לא מתבצעת מחיקת מידע.
                     </div>
                 </div>
+
+                <div id="bypass-sdk14-notice" class="bypass-sdk14-box" style="display: none;">
+                    <div class="bypass-sdk14-header">
+                        <span class="material-symbols-rounded">restart_alt</span>
+                        <strong>מכשיר Android 14/15 זוהה — אתחול קצר אוטומטי במידת הצורך</strong>
+                    </div>
+                    <p>
+                        ב-Android 14+, מערכת ההפעלה שומרת את רשימת החשבונות בזיכרון המטמון עד לאתחול. התהליך מתקין קודם את LockSuite, משבית זמנית את שירותי האימות, ואם נדרש מבצע אתחול קצר ומחזיר את כל הרכיבים אוטומטית מיד בסיום.
+                    </p>
+                    <label class="bypass-reboot-toggle">
+                        <input type="checkbox" id="chk-allow-auto-reboot" checked>
+                        <span>אפשר אתחול קצר אוטומטי של המכשיר (שלב 3)</span>
+                    </label>
+                </div>
+
+                <div id="bypass-unbypassable-warning" class="bypass-unbypassable-box" style="display: none;"></div>
 
                 <div class="modal-section-title">רכיבים שיושבתו זמנית לצורך ההתקנה:</div>
                 <div id="bypass-package-preview" class="bypass-preview-box">
@@ -658,8 +712,7 @@
             </div>
             <div class="modal-body">
                 <p class="modal-lead">
-                    בגרסאות אנדרואיד 14 ומעלה (SDK 34+), גוגל חסמה לחלוטין את היכולת להשבית רכיבי מערכת וחשבונות דרך
-                    ADB.
+                    בגרסאות Android 14 ומעלה (SDK 34+), מערכת ההפעלה שומרת את רשימת החשבונות בזיכרון המטמון עד לאתחול. ניתן להשתמש במצב ההתקנה ללא הסרת חשבונות (כולל אתחול קצר אוטומטי), או להסיר את החשבונות ידנית בהגדרות המכשיר (במיוחד עבור חשבון Xiaomi Mi או פרופיל עבודה).
                 </p>
                 <div class="modal-instruction-card">
                     <h4>כיצד להסיר את החשבונות כעת:</h4>
@@ -775,8 +828,8 @@
     <!-- Snackbar for Notifications -->
     <div id="snackbar"></div>
 
-    <script src="js/webadb.js?v=2.0.4"></script>
-    <script type="module" src="js/main.js?v=2.0.4"></script>
+    <script src="js/webadb.js?v=2.1.0"></script>
+    <script type="module" src="js/main.js?v=2.1.0"></script>
 
 </body>
 

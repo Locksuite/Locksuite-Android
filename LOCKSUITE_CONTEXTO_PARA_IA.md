@@ -3770,21 +3770,44 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   4. Probar descarga real en ficha: que NO expulse mientras muestra `%`; si salís a mitad, que termine en segundo plano sin interrumpirte al finalizar; si no hay descarga y salís, que re-bloquee Play al instante; y que `"Abrir"` en app ya instalada abra la app normalmente.
   5. Confirmar diálogos legítimos (Wi-Fi, `"Complete account setup"` + `Skip`), `"Verified by Play Protect"` sin falsos escapes, promos auto-descartables y flujo de login Google (`PASS_THROUGH_AUTH`) bloqueando `My Activity` y navegador.
 
+### B.165 — Bypass automático de cuentas en Android 14/15/16 en el instalador web (`admin-backend/public/installer/`), tras auditoría real de `DO Studio` y código fuente AOSP 13–16 (`22/12/2026`) — implementado y verificado en PC (`11/11` pruebas unitarias); pendiente verificación en equipo físico
+
+- **Causa raíz real en Android 14+ (verificada en AOSP `android-13.0.0_r1` → `android-16.0.0_r1`):**
+  - El instalador viejo (`accounts.js` / `index.html`) bloqueaba `sdkVersion >= 34` afirmando que Google prohibió `pm disable-user`. En realidad, **`PackageManagerService.setEnabledSettings()` en AOSP 14/15/16 todavía permite a `SHELL_UID`** alternar paquetes completos no protegidos entre `ENABLED` y `DISABLED_USER`.
+  - Además, en **`AccountManagerService.validateAccountsInternal()`**, deshabilitar un paquete con `pm disable-user` conserva `ApplicationInfo.FLAG_INSTALLED`, por lo que las cuentas **no se borran** de `accounts_de.db`/`accounts_ce.db` (CVE-2024-43086 solo purga si cambia el UID del autenticador).
+  - **Lo que sí cambió en Android 14** (`DevicePolicyManagerService.setDeviceOwner()`): pasó de leer `AccountManager.getAccounts()` de forma síncrona a leer un mapa cacheado **`mHasIncompatibleAccounts`**, recalculado solo en `ACTION_BOOT_COMPLETED` o `LOGIN_ACCOUNTS_CHANGED_ACTION` (`<protected-broadcast>`). Como `pm disable-user` no borra cuentas, no se emite ese broadcast y `dpm set-device-owner` falla con `already some accounts` hasta reiniciar con los autenticadores deshabilitados y desbloquear la pantalla.
+- **Auditoría de `DO Studio` (qué funciona y qué errores se corrigieron en LockSuite):**
+  - *Funciona en AOSP 14–16:* instalar APK antes de deshabilitar; chequeo de usuarios secundarios (`pm list users`); cascada Nivel 1 (directo) → Nivel 2 (`pm disable-user --user 0`) → Nivel 3 (reinicio + desbloqueo de pantalla + reintento `dpm set-device-owner` + `pm enable`); y *append* en `enabled_accessibility_services`.
+  - *Errores/limitaciones de `DO Studio` corregidos en LockSuite:*
+    1. `DO Studio` protege `com.whatsapp`/`com.whatsapp.w4b` en `BASE_PROTECTED_PACKAGES` (para su debloater), así que falla en cualquier equipo con WhatsApp logueado. LockSuite usa solo `pm disable-user --user 0` (jamás `pm uninstall`), preservando chats y datos.
+    2. `DO Studio` usa un mapa estático incompleto; LockSuite combina `dumpsys account` + `cmd package query-services -a android.accounts.AccountAuthenticator` + `ACCOUNT_PKG_MAP`, filtrado a paquetes habilitados (`pm list packages --user 0 -e`).
+    3. `DO Studio` ejecuta `dpm set-device-owner` una sola vez tras desbloquear (carrera asíncrona con `CalculateHasIncompatibleAccountsTask`); LockSuite espera `3.5s` y reintenta hasta `6` veces cada `3s` ante `accounts_present`.
+    4. Si el OEM protege el paquete de una cuenta activa (`SecurityException`), LockSuite detecta el bloqueo y aborta **antes** de reiniciar en vano.
+    5. Continuidad WebUSB (`Adb.openExisting` + `navigator.usb.getDevices()` + evento `'connect'` + botón manual y banner de reanudación) + snapshot doble (`localStorage` + `/data/local/tmp/.locksuite_authgate`) + restauración verificada contra `pm list packages --user 0 -d`.
+- **Archivos modificados:**
+  - `admin-backend/public/installer/js/bypass-logic.js` (nuevo módulo puro sin DOM/WebUSB), `webadb.js` (`Adb.openExisting`), `config.js` (paquetes protegidos incl. `com.xiaomi.account`, `com.xiaomi.finddevice`, teclados, Knox/KG), `state.js` (`mdm_post_reboot_state` con TTL 30 min), `adb-client.js` (`executeAdbShellRaw`, `rebootDevice`, reconexión WebUSB, `waitForBootCompleted`, `waitForScreenUnlock`), `accounts.js` (detección/remoción de usuarios secundarios, `query-services`, snapshot en dispositivo, bypass habilitado en SDK ≥ 34, `restoreAccounts` verificado, `xiaomi` marcado `canBypass: false`), `installer.js` (cascada 1→2→3, `resumeAfterReboot`, `mergeAccessibilityServices`, `escapeHtml`), `ui.js` (`skipAutoRun`), `main.js`, `index.html` (`?v=2.1.0`, quitado `<script webadb.js>` duplicado), `css/styles.css` (dark + light M3), `tools/test_installer_bypass.js`.
+- **Verificación en PC (`22/12/2026`):** `node --check` OK en los 10 `.js`; `node tools/test_installer_bypass.js` (**11/11 PASS**); `check_command_sync.py`, `check_panel_commands.py` y `test_functions_index.js` (`39` pruebas) exit `0`.
+- **Pendiente para confirmar en equipo físico antes de tachar `B.165`:**
+  1. Probar en Android 14 y Android 15 (idealmente Samsung One UI + AOSP/Motorola) con cuentas Google, Samsung y WhatsApp activas: confirmar APK instalado antes de deshabilitar, cascada Nivel 2 → Nivel 3 (reinicio + reconexión WebUSB + desbloqueo de pantalla), `Device Owner` activo y **todas** las apps/cuentas/chats intactos tras `pm enable --user 0`.
+  2. Probar en un equipo con `Dual Messenger` / `Secure Folder` / `Work Profile` que se detectan y bloquean antes de deshabilitar nada.
+  3. Probar en Xiaomi con Cuenta Mi o `ProtectedPackages` que avisa sin reiniciar en vano.
+  4. Probar recargar la pestaña tras el reinicio y verificar el banner con «המשך לאחר אתחול» y «שחזר רכיבים כעת».
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**22/12 — `B.164`: reemplazada la «Ventana Quirúrgica» con cortinas de `B.157` por Guardia de Ficha sin tapar (sin imágenes + salida inmediata al cambiar o bajar).**
+**22/12 — `B.165`: implementado el flujo automático de bypass de cuentas para Android 14/15/16 en el instalador web (`/installer/`), basado en auditoría de `DO Studio` y código fuente AOSP 13–16.**
 
 - **Qué se cambió y por qué:**
-  - El usuario reportó que las cortinas de Google Play (`B.157`) no servían y pidió mostrar toda la ficha **sin tapar nada y sin imágenes**, saliendo inmediatamente si se abre cualquier otra cosa o si el usuario baja hasta que no se ve el logo/nombre arriba.
-  - Se eliminaron todos los overlays quirúrgicos de `BlockOverlayManager` y `LockSuiteAccessibilityService`, manteniendo intactos portal cautivo y `UpdateFlowManager`.
-  - Se reescribió `PlayStoreSurgicalPolicy.kt` (Kotlin puro) con evaluación geométrica en dos fases (anclaje + verificación estricta), detección de collapsing sticky toolbar, nodos multi-línea Compose, página de desarrollador, clones/stopwords/scripts disjuntos, excepciones legítimas (diálogos, errores, auth, promos) y dominios multimedia extra de sesión en `KosherVpnService.kt`.
-  - Se endureció `PlayStoreSurgicalManager.kt` (sync síncrono de VPN, `FLAG_ACTIVITY_CLEAR_TASK`, alias de catálogo, sin expulsión durante descarga en ficha, handoff limpio sin interrumpir al finalizar, limpieza tras `onFinished(false)` y cierre en `Open` de app instalada) y se actualizaron textos ES/EN/HE en `PlayStoreText.kt`.
-- **Verificación en PC:** `68 suites / 731 pruebas / 0 fallos` (`PlayStoreSurgicalPolicyTest`: `42/42`), `assembleRelease` verde y `8/8` chequeos `tools/check_*_sync.py` / `gen_*_js.py --check` con exit `0`.
-- **Pendiente en equipo físico:** probar la nueva beta en un dispositivo con Google Play siguiendo el checklist de `B.164` (además de los pendientes previos `B.147`, `B.149`–`B.163`). **Sin equipos ADB conectados en esta sesión, ningún ítem `B.*` fue tachado.**
+  - El instalador web bloqueaba Android 14+ por la creencia errónea de que Google había bloqueado `pm disable-user`. Se verificó en AOSP `android-13.0.0_r1`–`16.0.0_r1` que `pm disable-user --user 0` sigue permitido para `SHELL_UID` y conserva las cuentas (`FLAG_INSTALLED`); lo que cambió en Android 14 es que `DPMS.setDeviceOwner()` lee el caché `mHasIncompatibleAccounts`, que solo se recalcula en `ACTION_BOOT_COMPLETED` / `LOGIN_ACCOUNTS_CHANGED_ACTION`.
+  - Se auditó `DO Studio` y se implementó su cascada de 3 niveles **corrigiendo sus fallos**: WhatsApp sí se incluye (solo `pm disable-user`, nunca `pm uninstall`), descubrimiento dinámico con `cmd package query-services`, filtro a paquetes habilitados, detección y gestión de usuarios secundarios, protección de `com.xiaomi.account`/teclados/sistema, espera post-desbloqueo con reintentos ante la carrera de `CalculateHasIncompatibleAccountsTask`, aborto previo al reinicio si el OEM bloquea un autenticador activo, reconexión WebUSB automática/manual (`Adb.openExisting`), snapshot doble (`localStorage` + `/data/local/tmp/.locksuite_authgate`), restauración verificada y *append* de accesibilidad.
+  - Se agregó el módulo puro `bypass-logic.js` y su batería `tools/test_installer_bypass.js`.
+- **Verificación en PC:** `node --check` en los 10 `.js`, `test_installer_bypass.js` (**11/11 PASS**), `check_command_sync.py`, `check_panel_commands.py` y `test_functions_index.js` (`39` pruebas) en verde. No se modificó código Android/Kotlin ni APK (no requiere bump de `versionCode`).
+- **Despliegue web y respaldos:** desplegando Firebase Hosting, espejo Cloudflare Panel R2 (`panel.locksuite.download`), push doble (GitHub + GitLab) y respaldo R2/local.
+- **Pendiente en equipo físico:** probar `B.165` en equipos reales Android 14 y 15 (sin equipos ADB conectados en esta sesión; ningún ítem `B.*` fue tachado).
 
 
 

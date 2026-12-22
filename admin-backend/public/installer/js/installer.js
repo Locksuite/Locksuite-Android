@@ -1,9 +1,26 @@
 // js/installer.js
-import { appState } from './state.js';
+import { appState, savePostRebootState, clearPostRebootState } from './state.js';
 import { CONFIG } from './config.js';
-import { executeAdbCommand, wait, checkDeviceMdmAndPackageStatus } from './adb-client.js';
+import {
+    executeAdbCommand,
+    executeAdbShellRaw,
+    wait,
+    checkDeviceMdmAndPackageStatus,
+    rebootDevice,
+    waitForUsbReconnectAndConnect,
+    waitForBootCompleted,
+    waitForScreenUnlock
+} from './adb-client.js';
 import { log, showToast, updateProgress, navigateTo, resetMilestones, updateMilestone, setInstallHeroState, clearConsoleLog, setPhonePanelState } from './ui.js';
-import { restoreAccounts } from './accounts.js';
+import { restoreAccounts, disableAuthenticatorsForInstall, getSecondaryUsers } from './accounts.js';
+import {
+    escapeHtml,
+    classifyDpmError,
+    shouldAttemptLevel3Reboot,
+    mergeAccessibilityServices
+} from './bypass-logic.js';
+
+let activeRebootAbort = null;
 
 let apkBlob = null;
 let foundRelease = null;
@@ -295,6 +312,51 @@ export function resetApkBlob() {
     foundRelease = null;
 }
 
+function showRebootWaitUI(phase, title, desc, showReconnectBtn = false) {
+    const card = document.getElementById('reboot-wait-card');
+    const titleEl = document.getElementById('reboot-wait-title');
+    const descEl = document.getElementById('reboot-wait-desc');
+    const reconnectBtn = document.getElementById('btn-manual-reconnect-reboot');
+
+    if (card) card.style.display = 'block';
+    if (titleEl && title) titleEl.textContent = title;
+    if (descEl && desc) descEl.textContent = desc;
+    if (reconnectBtn) reconnectBtn.style.display = showReconnectBtn ? 'inline-flex' : 'none';
+
+    for (let i = 1; i <= 3; i++) {
+        const pill = document.getElementById(`reboot-step-${i}`);
+        if (!pill) continue;
+        pill.classList.remove('active', 'done');
+        if (i < phase) pill.classList.add('done');
+        else if (i === phase) pill.classList.add('active');
+    }
+}
+
+function hideRebootWaitUI() {
+    const card = document.getElementById('reboot-wait-card');
+    if (card) card.style.display = 'none';
+}
+
+export async function cancelRebootFlow() {
+    if (activeRebootAbort) {
+        activeRebootAbort.abort();
+        activeRebootAbort = null;
+    }
+    appState.awaitingReboot = false;
+    appState.bypassMode = false;
+    clearPostRebootState();
+    hideRebootWaitUI();
+    showToast("תהליך האתחול בוטל");
+    log("תהליך האתחול בוטל על ידי המשתמש.", 'warn');
+
+    if (appState.adbConnected && appState.disabledPackages.length > 0) {
+        await restoreAccounts();
+    }
+    if (typeof window !== 'undefined' && window.updateRescueBanner) {
+        window.updateRescueBanner();
+    }
+}
+
 /**
  * Display structured failure information and recovery actions in the UI
  */
@@ -310,16 +372,28 @@ function showInstallationFailureUI(errorMessage) {
 
     const lowerMsg = (errorMessage || '').toLowerCase();
 
-    if (lowerMsg.includes('there are already some accounts') || lowerMsg.includes('חשבונות פעילים') || lowerMsg.includes('accounts:')) {
+    if (lowerMsg.includes('משתמשים משניים') || lowerMsg.includes('already several users') || lowerMsg.includes('non-system user')) {
+        if (errorTitle) errorTitle.innerText = "קיימים משתמשים משניים במכשיר";
+        if (errorDesc) {
+            errorDesc.innerHTML = `Android חוסמת הגדרת מנהל מכשיר כל עוד קיימים משתמשים נוספים (כגון Dual Messenger, תיקייה מאובטחת, פרופיל עבודה או מרחב פרטי).<br><strong>חזרו למסך החשבונות כדי להסיר את המשתמשים המשניים ונסו שוב.</strong>`;
+        }
+        if (btnBackAcc) btnBackAcc.style.display = 'inline-flex';
+    } else if (lowerMsg.includes('חסמה השבתה') || lowerMsg.includes('מוגנת על ידי היצרן') || lowerMsg.includes('oem')) {
+        if (errorTitle) errorTitle.innerText = "יצרן המכשיר חסם השבתת חשבון";
+        if (errorDesc) {
+            errorDesc.innerHTML = `${escapeHtml(errorMessage)}<br><strong>יש להסיר את החשבון החוסם ידנית בהגדרות המכשיר ולאחר מכן לנסות שוב.</strong>`;
+        }
+        if (btnBackAcc) btnBackAcc.style.display = 'inline-flex';
+    } else if (lowerMsg.includes('there are already some accounts') || lowerMsg.includes('חשבונות פעילים') || lowerMsg.includes('accounts:')) {
         if (errorTitle) errorTitle.innerText = "נמצאו חשבונות פעילים במכשיר";
         if (errorDesc) {
-            errorDesc.innerHTML = `הגדרת הניהול נכשלה כי קיימים במכשיר חשבונות פעילים (כגון גוגל, סמסונג, וואטסאפ או רשתות חברתיות).<br><strong>יש להסיר את כל החשבונות בהגדרות המכשיר ולאחר מכן לנסות שוב.</strong>`;
+            errorDesc.innerHTML = `הגדרת הניהול נכשלה כי קיימים במכשיר חשבונות פעילים (כגון גוגל, סמסונג, וואטסאפ או רשתות חברתיות).<br><strong>יש להפעיל מצב עקיפה או להסיר את החשבונות בהגדרות המכשיר ולאחר מכן לנסות שוב.</strong>`;
         }
         if (btnBackAcc) btnBackAcc.style.display = 'inline-flex';
     } else if (lowerMsg.includes('already a device owner') || lowerMsg.includes('קיים מנהל מכשיר') || lowerMsg.includes('trying to set the device owner') || lowerMsg.includes('איפוס יצרן')) {
         if (errorTitle) errorTitle.innerText = "קיים כבר מנהל מכשיר במערכת";
         if (errorDesc) {
-            const mdmName = appState.activeMdmPackage ? ` (<b>${appState.activeMdmPackage}</b>)` : '';
+            const mdmName = appState.activeMdmPackage ? ` (<b>${escapeHtml(appState.activeMdmPackage)}</b>)` : '';
             errorDesc.innerHTML = `המכשיר כבר מנוהל על ידי אפליקציית ניהול אחרת${mdmName}.<br>Android חוסמת הגדרת מנהל נוסף. <strong>נדרש לבצע איפוס יצרן (Factory Reset) למכשיר על מנת להגדירו מחדש.</strong>`;
         }
         if (btnBackAcc) btnBackAcc.style.display = 'none';
@@ -362,85 +436,123 @@ function showInstallationFailureUI(errorMessage) {
     } else {
         if (errorTitle) {
             errorTitle.textContent = "שגיאה במהלך ההתקנה";
-            errorTitle.innerText = "שגיאה במהלך ההתקנה";
         }
         if (errorDesc) {
             errorDesc.textContent = errorMessage || "חלה תקלה במהלך תהליך ההתקנה וההגדרה.";
-            errorDesc.innerHTML = errorMessage || "חלה תקלה במהלך תהליך ההתקנה וההגדרה.";
-            errorDesc.innerText = errorMessage || "חלה תקלה במהלך תהליך ההתקנה וההגדרה.";
         }
         if (btnBackAcc) btnBackAcc.style.display = 'none';
     }
 }
 
 /**
- * Resiliently set device owner with component discovery, format variations, and registration retry
+ * Resiliently set device owner with component discovery, format variations, and registration retry.
+ * Returns { ok, code, raw }.
  */
-export async function setDeviceOwnerWithRetry(pkg = CONFIG.TARGET_PACKAGE, admin = CONFIG.DEVICE_ADMIN) {
+export async function setDeviceOwnerWithRetry(
+    pkg = CONFIG.TARGET_PACKAGE,
+    admin = CONFIG.DEVICE_ADMIN,
+    { maxAttempts = 6, retryOnAccounts = false, retryDelayMs = 2000 } = {}
+) {
     log("מגדיר ניהול מכשיר...", 'info');
-    
-    // Normalize admin component names
+
     const shortAdmin = admin.startsWith('.') ? admin : `.${admin}`;
     const fullAdminClass = admin.startsWith('.') ? `${pkg}${admin}` : admin;
-    
+
     const candidateCommands = [
         `dpm set-device-owner ${pkg}/${shortAdmin}`,
         `dpm set-device-owner --user 0 ${pkg}/${shortAdmin}`,
         `dpm set-device-owner ${pkg}/${fullAdminClass}`,
-        `dpm set-device-owner --user 0 ${pkg}/${fullAdminClass}`,
-        `dpm set-device-owner --user current ${pkg}/${shortAdmin}`
+        `dpm set-device-owner --user 0 ${pkg}/${fullAdminClass}`
     ];
 
-    const maxAttempts = 6;
-    let lastError = null;
+    let lastCode = 'unknown';
+    let lastRaw = '';
 
-    // Stabilization pause to let PackageManager finish component indexing
-    await wait(1500);
+    await wait(1000);
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        // Try candidate command formats
+        let shouldRetryAfterLoop = false;
+
         for (const cmd of candidateCommands) {
-            try {
-                const res = await executeAdbCommand(cmd, "הגדרת מנהל מכשיר", true);
-                if (res.toLowerCase().includes("success") || res.includes("set to package") || res.includes("device owner set")) {
-                    log("מנהל המכשיר הוגדר בהצלחה!", 'success');
-                    return true;
+            const res = await executeAdbShellRaw(cmd, "הגדרת מנהל מכשיר", true, 30000);
+            const raw = res.trimmed || '';
+            const code = classifyDpmError(raw);
+            lastCode = code;
+            lastRaw = raw;
+
+            if (code === 'success') {
+                log("מנהל המכשיר הוגדר בהצלחה!", 'success');
+                return { ok: true, code: 'success', raw };
+            }
+
+            if (code === 'owner_already_set') {
+                // Verify whether it's already us
+                if (raw.toLowerCase().includes(pkg.toLowerCase())) {
+                    log("LockSuite כבר מוגדר כמנהל המכשיר.", 'success');
+                    return { ok: true, code: 'owner_already_set', raw };
                 }
-            } catch (err) {
-                lastError = err;
-                const errLower = (err.message || '').toLowerCase();
-                
-                // If it failed because of active accounts or already device owner, abort immediately
-                if (errLower.includes('already some accounts') || errLower.includes('already a device owner') || errLower.includes('trying to set')) {
-                    throw err;
+                return { ok: false, code, raw };
+            }
+
+            if (code === 'multiple_users') {
+                return { ok: false, code, raw };
+            }
+
+            if (code === 'accounts_present') {
+                if (retryOnAccounts && attempt < maxAttempts) {
+                    shouldRetryAfterLoop = true;
+                    break;
                 }
-                // If unknown admin, component might still be registering in background
-                if (errLower.includes('unknown admin') || errLower.includes('illegalargumentexception')) {
-                    continue;
-                }
+                return { ok: false, code, raw };
+            }
+
+            if (code === 'unknown_admin') {
+                shouldRetryAfterLoop = true;
+                continue;
             }
         }
 
-        if (attempt < maxAttempts) {
-            log(`ממתין להשלמת רישום רכיב הניהול במערכת (ניסיון ${attempt}/${maxAttempts})...`, 'info');
-            await wait(2000);
+        if (shouldRetryAfterLoop && attempt < maxAttempts) {
+            if (lastCode === 'accounts_present') {
+                log(`ממתין לסיום עדכון רשימת החשבונות לאחר אתחול (ניסיון ${attempt}/${maxAttempts})...`, 'info');
+            } else {
+                log(`ממתין להשלמת רישום רכיב הניהול במערכת (ניסיון ${attempt}/${maxAttempts})...`, 'info');
+            }
+            await wait(retryDelayMs);
+        } else {
+            break;
         }
     }
 
-    throw lastError || new Error(`הגדרת מנהל המכשיר נכשלה: רכיב הניהול (${pkg}/${shortAdmin}) לא זוהה על ידי המערכת.`);
+    return { ok: false, code: lastCode, raw: lastRaw };
 }
 
 /**
- * Grant all runtime, system, and AppOp privileges required by the application
- * (Secure settings, Usage stats, Write settings, Notifications, Camera, Package installer, Battery whitelist, etc.)
+ * Grant all runtime, system, and AppOp privileges required by the application.
+ * Appends LockSuite accessibility service without overwriting existing enabled services.
  */
 export async function grantAllAppPermissions(pkg = CONFIG.TARGET_PACKAGE) {
     log("מעניק הרשאות מערכת וגישה מורחבת...", 'info');
 
+    const a11yTarget = CONFIG.ACCESSIBILITY_SERVICE || `${pkg}/com.ejemplo.locksuite.service.LockSuiteAccessibilityService`;
+    let mergedA11y = a11yTarget;
+    try {
+        const curA11y = await executeAdbShellRaw(
+            "settings get secure enabled_accessibility_services",
+            "קריאת שירותי נגישות קיימים",
+            true,
+            8000
+        );
+        mergedA11y = mergeAccessibilityServices(curA11y.trimmed, a11yTarget);
+    } catch (err) {
+        console.warn("Could not read current accessibility services, using target only:", err);
+    }
+
     const permissionTasks = [
-        // 0. Accessibility Service & Restricted Settings (Crucial for LockSuite)
+        // 0. Accessibility Service & Restricted Settings (appends without wiping existing services)
+        { cmd: `appops set ${pkg} 10008 allow`, desc: "הרשאת AppOp 10008 (restricted settings legacy)" },
         { cmd: `appops set ${pkg} ACCESS_RESTRICTED_SETTINGS allow`, desc: "הרשאת גישה להגדרות מוגבלות (ACCESS_RESTRICTED_SETTINGS)" },
-        { cmd: `settings put secure enabled_accessibility_services ${CONFIG.ACCESSIBILITY_SERVICE || `${pkg}/com.ejemplo.locksuite.service.LockSuiteAccessibilityService`}`, desc: "הפעלת שירות נגישות (enabled_accessibility_services)" },
+        { cmd: `settings put secure enabled_accessibility_services "${mergedA11y}"`, desc: "הפעלת שירות נגישות (enabled_accessibility_services)" },
         { cmd: `settings put secure accessibility_enabled 1`, desc: "הפעלת נגישות ראשית (accessibility_enabled = 1)" },
 
         // 1. System & Secure Settings
@@ -482,13 +594,31 @@ export async function grantAllAppPermissions(pkg = CONFIG.TARGET_PACKAGE) {
         try {
             await executeAdbCommand(task.cmd, task.desc, true);
         } catch (err) {
-            // Non-fatal if unsupported on specific Android version or OEM ROM (e.g. POST_NOTIFICATIONS on Android < 13)
             console.warn(`Permission grant skipped/failed (${task.desc}):`, err.message || err);
         }
     }
 }
 
-export async function runInstallation() {
+function buildDpmFailureMessage(code, raw) {
+    if (code === 'multiple_users') {
+        return "זוהו משתמשים משניים במכשיר (Dual Messenger / תיקייה מאובטחת / פרופיל עבודה). יש להסירם תחילה.";
+    }
+    if (code === 'accounts_present') {
+        return "קיימים חשבונות פעילים במכשיר שלא ניתן היה לעקוף אוטומטית. הסירו אותם ידנית בהגדרות המכשיר ונסו שוב.";
+    }
+    if (code === 'unknown_admin') {
+        return `רכיב הניהול לא זוהה על ידי המערכת (${raw || 'unknown admin'}).`;
+    }
+    if (code === 'owner_already_set') {
+        return "כבר קיים מנהל מכשיר אחר במערכת. נדרש איפוס יצרן (Factory Reset).";
+    }
+    if (code === 'security_restriction') {
+        return `מערכת Android או היצרן חסמו את הגדרת מנהל המכשיר: ${raw || 'SecurityException'}`;
+    }
+    return `הגדרת מנהל המכשיר נכשלה: ${raw || code}`;
+}
+
+export async function runInstallation({ resumeAfterReboot = false } = {}) {
     if (!appState.adbConnected) return showToast("המכשיר אינו מחובר");
     const btn = document.getElementById('btn-install-start');
     if (btn) btn.disabled = true;
@@ -499,12 +629,12 @@ export async function runInstallation() {
         btnNewDevice.disabled = true;
     }
 
-    // Clean console and state on every fresh flash
+    hideRebootWaitUI();
     clearConsoleLog();
     resetMilestones();
     updateMilestone(1, 'active');
-    setInstallHeroState('running', "מתחיל בדיקות מקדימות...", "בודק תקינות חיבור ומנהל מכשיר", 5);
-    setPhonePanelState('installing', { title: "מתחיל בדיקות מקדימות...", desc: "בודק תקינות חיבור ומנהל מכשיר", progress: 0.05 });
+    setInstallHeroState('running', resumeAfterReboot ? "ממשיך התקנה לאחר אתחול..." : "מתחיל בדיקות מקדימות...", "בודק תקינות חיבור ומנהל מכשיר", 5);
+    setPhonePanelState('installing', { title: resumeAfterReboot ? "ממשיך לאחר אתחול..." : "מתחיל בדיקות מקדימות...", desc: "בודק תקינות חיבור ומנהל מכשיר", progress: 0.05 });
     updateProgress(0.05);
 
     const manualBox = document.getElementById('manual-apk-box');
@@ -513,147 +643,348 @@ export async function runInstallation() {
     const errorBox = document.getElementById('install-error-box');
     if (errorBox) errorBox.style.display = 'none';
 
-    let isApkInstalled = false;
+    let isApkInstalled = resumeAfterReboot;
     let currentPhase = 1;
+    let leftAwaitingReconnect = false;
 
     try {
-        // 1. Pre-checks: Dynamic check of device owner, foreign MDMs, and A-Bloq status
-        currentPhase = 1;
-        log("בודק מנהל מכשיר ותקינות מקדימה...", 'info');
-        const mdmStatus = await checkDeviceMdmAndPackageStatus(CONFIG.TARGET_PACKAGE);
-
-        if (mdmStatus.isOtherMdmActive && mdmStatus.activeMdmPackage && mdmStatus.activeMdmPackage !== 'null') {
-            const foreignPkg = mdmStatus.activeMdmPackage || "לא מזוהה";
-            throw new Error(`קיים מנהל מכשיר (MDM) אחר על המכשיר (${foreignPkg}). מערכת Android אינה מאפשרת הגדרת מנהל נוסף ללא איפוס יצרן (Factory Reset).`);
-        }
-
-        if (mdmStatus.isLockSuiteDeviceOwner) {
-            log("LockSuite כבר מותקן ומוגדר כמנהל המכשיר (Device Owner) בהצלחה!", 'success');
-            // Mark pre-check done
-            updateMilestone(1, 'done');
-            updateProgress(0.50);
-
-            // Skip redundant download/push/dpm set-device-owner to prevent duplicate owner crash
-            log("מאמת ומעניק הרשאות מערכת...", 'info');
+        if (resumeAfterReboot) {
+            log("ממשיך תהליך התקנה לאחר אתחול המכשיר...", 'info');
+            const mdmStatus = await checkDeviceMdmAndPackageStatus(CONFIG.TARGET_PACKAGE);
+            if (!mdmStatus.isLockSuiteInstalled && !mdmStatus.isLockSuiteDeviceOwner) {
+                clearPostRebootState();
+                throw new Error("לא נמצאה התקנה קודמת של LockSuite במכשיר. יש להתחיל את ההתקנה מחדש.");
+            }
+            [1, 2, 3, 4].forEach(i => updateMilestone(i, 'done'));
+            isApkInstalled = true;
+            currentPhase = 5;
             updateMilestone(5, 'active');
-            setInstallHeroState('running', "מאמת הרשאות מערכת...", "מוודא הרשאות ניהול מאובטחות", 70);
-            updateProgress(0.70);
-            await grantAllAppPermissions(CONFIG.TARGET_PACKAGE);
-            updateMilestone(5, 'done');
+            updateProgress(0.80);
 
-            // Launch Watchdog + App (auto-activates VPN, Accessibility & permissions)
-            updateMilestone(6, 'active');
-            setInstallHeroState('running', "מפעיל שירותי הגנה והאפליקציה...", "מפעיל Watchdog, VPN ונגישות במכשיר", 90);
-            updateProgress(0.90);
-            log("מפעיל שירותי הגנה ו-LockSuite...", 'info');
-            try {
-                await executeAdbCommand(`am start-foreground-service -n ${CONFIG.TARGET_PACKAGE}/.service.WatchdogForegroundService || am startservice -n ${CONFIG.TARGET_PACKAGE}/.service.WatchdogForegroundService`, "הפעלת שירות Watchdog", true);
-            } catch (svcErr) {
-                console.warn("Watchdog start warning:", svcErr);
+            activeRebootAbort = new AbortController();
+            showRebootWaitUI(2, "ממתין לסיום האתחול ולפתיחת המסך...", "וודאו שהמכשיר דולק ופתחו את נעילת המסך כדי להשלים את ההתקנה.");
+            setInstallHeroState('running', "ממתין לסיום אתחול ופתיחת מסך...", "המכשיר משלים את רענון רשימת החשבונות", 82);
+
+            const booted = await waitForBootCompleted(
+                CONFIG.BOOT_COMPLETE_TIMEOUT_MS,
+                (msg) => showRebootWaitUI(2, "ממתין לסיום אתחול המכשיר...", msg),
+                activeRebootAbort.signal
+            );
+            if (!booted) {
+                throw new Error("פסק זמן בהמתנה לסיום אתחול המכשיר.");
             }
-            await executeAdbCommand(`am start -n ${CONFIG.TARGET_PACKAGE}/.ui.auth.LoginActivity`, "הפעלת אפליקציה");
-            updateMilestone(6, 'done');
 
-            // Complete intermediate milestones
-            [2, 3, 4].forEach(i => updateMilestone(i, 'done'));
-
-            updateProgress(1.0);
-            setInstallHeroState('success', "LockSuite כבר מותקן ומוגדר כמנהל המכשיר!", "LockSuite פעיל ומוכן לשימוש.", 100);
-            log("ההתקנה וההגדרה הושלמו בהצלחה!", 'success');
-            showToast("LockSuite כבר מוגדר ופעיל!");
-
-            if (btnNewDevice) {
-                btnNewDevice.style.display = 'inline-flex';
-                btnNewDevice.disabled = false;
+            const unlocked = await waitForScreenUnlock(
+                CONFIG.SCREEN_UNLOCK_TIMEOUT_MS,
+                (msg) => showRebootWaitUI(2, "פתחו את נעילת המסך במכשיר", msg),
+                activeRebootAbort.signal
+            );
+            if (!unlocked) {
+                throw new Error("המסך לא נפתח בזמן. אנא פתחו את נעילת המסך ולחצו 'המשך לאחר אתחול'.");
             }
-            setPhonePanelState('success');
-            return;
-        }
 
-        if (mdmStatus.isLockSuiteInstalled) {
-            log("LockSuite מותקן במכשיר. ממשיך בהגדרת ניהול המכשיר (Device Owner)...", 'info');
-        }
+            showRebootWaitUI(3, "משלים את הגדרת LockSuite...", "ממתין לעדכון שירות החשבונות של Android...");
+            setInstallHeroState('running', "משלים הגדרת Device Owner...", "ממתין 3.5 שניות לעדכון מערכת Android", 85);
+            await wait(3500);
 
-        updateMilestone(1, 'done');
+            const res = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
+                maxAttempts: 6,
+                retryOnAccounts: true,
+                retryDelayMs: 3000
+            });
 
-        // 2. Load APK (10% - 35%)
-        currentPhase = 2;
-        updateMilestone(2, 'active');
-        setInstallHeroState('running', "מוריד את קובץ ההתקנה...", "טוען ומאמת את חבילת ההתקנה", 15);
+            hideRebootWaitUI();
+            activeRebootAbort = null;
+            appState.awaitingReboot = false;
+            clearPostRebootState();
 
-        if (!apkBlob) {
-            log("מתחיל בטעינת קובץ ההתקנה...", 'info');
-            let lastReportedPercent = -1;
-            await fetchApkBlobWithFallbacks((received, total, sourceName) => {
-                if (total > 0) {
-                    const ratio = received / total;
-                    const overallProgress = 0.10 + ratio * 0.25;
-                    updateProgress(overallProgress);
-                    const percent = Math.round(ratio * 100);
-                    setInstallHeroState('running', `מוריד קובץ מ-${sourceName}...`, `${formatBytes(received)} / ${formatBytes(total)} (${percent}%)`, overallProgress * 100);
-                    if (percent % 25 === 0 && percent !== lastReportedPercent) {
-                        lastReportedPercent = percent;
-                        log(`מוריד: ${formatBytes(received)} / ${formatBytes(total)} (${percent}%)`, 'info');
+            // Always restore disabled authenticators immediately after DO attempt
+            await restoreAccounts();
+
+            if (!res.ok) {
+                throw new Error(buildDpmFailureMessage(res.code, res.raw));
+            }
+        } else {
+            // 1. Pre-checks: Dynamic check of device owner, foreign MDMs, and secondary users
+            currentPhase = 1;
+            log("בודק מנהל מכשיר, משתמשים משניים ותקינות מקדימה...", 'info');
+            const mdmStatus = await checkDeviceMdmAndPackageStatus(CONFIG.TARGET_PACKAGE);
+
+            if (mdmStatus.isOtherMdmActive && mdmStatus.activeMdmPackage && mdmStatus.activeMdmPackage !== 'null') {
+                const foreignPkg = mdmStatus.activeMdmPackage || "לא מזוהה";
+                throw new Error(`קיים מנהל מכשיר (MDM) אחר על המכשיר (${foreignPkg}). מערכת Android אינה מאפשרת הגדרת מנהל נוסף ללא איפוס יצרן (Factory Reset).`);
+            }
+
+            if (mdmStatus.isLockSuiteDeviceOwner) {
+                log("LockSuite כבר מותקן ומוגדר כמנהל המכשיר (Device Owner) בהצלחה!", 'success');
+                updateMilestone(1, 'done');
+                updateProgress(0.50);
+
+                log("מאמת ומעניק הרשאות מערכת...", 'info');
+                updateMilestone(5, 'active');
+                setInstallHeroState('running', "מאמת הרשאות מערכת...", "מוודא הרשאות ניהול מאובטחות", 70);
+                updateProgress(0.70);
+                await grantAllAppPermissions(CONFIG.TARGET_PACKAGE);
+                updateMilestone(5, 'done');
+
+                updateMilestone(6, 'active');
+                setInstallHeroState('running', "מפעיל שירותי הגנה והאפליקציה...", "מפעיל Watchdog, VPN ונגישות במכשיר", 90);
+                updateProgress(0.90);
+                log("מפעיל שירותי הגנה ו-LockSuite...", 'info');
+                try {
+                    await executeAdbCommand(`am start-foreground-service -n ${CONFIG.TARGET_PACKAGE}/.service.WatchdogForegroundService || am startservice -n ${CONFIG.TARGET_PACKAGE}/.service.WatchdogForegroundService`, "הפעלת שירות Watchdog", true);
+                } catch (svcErr) {
+                    console.warn("Watchdog start warning:", svcErr);
+                }
+                await executeAdbCommand(`am start -n ${CONFIG.TARGET_PACKAGE}/.ui.auth.LoginActivity`, "הפעלת אפליקציה");
+                updateMilestone(6, 'done');
+
+                [2, 3, 4].forEach(i => updateMilestone(i, 'done'));
+                updateProgress(1.0);
+                setInstallHeroState('success', "LockSuite כבר מותקן ומוגדר כמנהל המכשיר!", "LockSuite פעיל ומוכן לשימוש.", 100);
+                log("ההתקנה וההגדרה הושלמו בהצלחה!", 'success');
+                showToast("LockSuite כבר מוגדר ופעיל!");
+
+                if (btnNewDevice) {
+                    btnNewDevice.style.display = 'inline-flex';
+                    btnNewDevice.disabled = false;
+                }
+                setPhonePanelState('success');
+                return;
+            }
+
+            // Secondary users block Device Owner regardless of accounts
+            const secondaryUsers = await getSecondaryUsers();
+            if (secondaryUsers.length > 0) {
+                const ids = secondaryUsers.map(u => `${u.id}${u.name ? ` (${u.name})` : ''}`).join(', ');
+                throw new Error(`זוהו משתמשים משניים במכשיר (${ids}). יש לחזור למסך חשבונות ולהסירם תחילה.`);
+            }
+
+            if (mdmStatus.isLockSuiteInstalled) {
+                log("LockSuite מותקן במכשיר. ממשיך בהגדרת ניהול המכשיר (Device Owner)...", 'info');
+            }
+
+            updateMilestone(1, 'done');
+
+            // 2. Load APK (10% - 35%) — accounts/services are still untouched here
+            currentPhase = 2;
+            updateMilestone(2, 'active');
+            setInstallHeroState('running', "מוריד את קובץ ההתקנה...", "טוען ומאמת את חבילת ההתקנה", 15);
+
+            if (!apkBlob) {
+                log("מתחיל בטעינת קובץ ההתקנה...", 'info');
+                let lastReportedPercent = -1;
+                await fetchApkBlobWithFallbacks((received, total, sourceName) => {
+                    if (total > 0) {
+                        const ratio = received / total;
+                        const overallProgress = 0.10 + ratio * 0.25;
+                        updateProgress(overallProgress);
+                        const percent = Math.round(ratio * 100);
+                        setInstallHeroState('running', `מוריד קובץ מ-${sourceName}...`, `${formatBytes(received)} / ${formatBytes(total)} (${percent}%)`, overallProgress * 100);
+                        if (percent % 25 === 0 && percent !== lastReportedPercent) {
+                            lastReportedPercent = percent;
+                            log(`מוריד: ${formatBytes(received)} / ${formatBytes(total)} (${percent}%)`, 'info');
+                        }
+                    } else {
+                        updateProgress(0.20);
                     }
-                } else {
-                    updateProgress(0.20);
-                }
+                });
+            }
+
+            updateMilestone(2, 'done');
+            updateProgress(0.35);
+
+            // 3. Push APK to Device (35% - 65%)
+            currentPhase = 3;
+            updateMilestone(3, 'active');
+            setInstallHeroState('running', "מעביר את הקובץ למכשיר...", "מעביר את קובץ ההתקנה אל המכשיר", 35);
+            log("מעביר קובץ התקנה למכשיר...", 'info');
+
+            try {
+                const sync = await appState.adbInstance.sync();
+                const file = new File([apkBlob], "app.apk");
+                await sync.push(file, "/data/local/tmp/app.apk", 0o644, (s, t) => {
+                    if (t > 0) {
+                        const ratio = s / t;
+                        const overallProgress = 0.35 + ratio * 0.30;
+                        updateProgress(overallProgress);
+                        setInstallHeroState('running', "מעביר קובץ למכשיר...", `${formatBytes(s)} / ${formatBytes(t)} (${Math.round(ratio * 100)}%)`, overallProgress * 100);
+                    }
+                });
+                await sync.quit();
+            } catch (syncErr) {
+                throw new Error(`שגיאה בהעברת הקובץ למכשיר: ${syncErr.message || 'העברת הנתונים נפסקה'}`);
+            }
+
+            updateMilestone(3, 'done');
+            await wait(1000);
+
+            // 4. Install APK (65% - 80%)
+            currentPhase = 4;
+            updateMilestone(4, 'active');
+            setInstallHeroState('running', "מתקין את LockSuite במכשיר...", "מבצע התקנה", 65);
+            updateProgress(0.65);
+
+            log("מתקין את LockSuite במכשיר...", 'info');
+            const installResult = await executeAdbCommand(`pm install -r -g "/data/local/tmp/app.apk"`, "התקנת אפליקציה");
+            if (installResult.toLowerCase().includes('failure') || installResult.toLowerCase().includes('error')) {
+                throw new Error("התקנת האפליקציה נכשלה: " + installResult.trim());
+            }
+            isApkInstalled = true;
+            updateMilestone(4, 'done');
+            await wait(1000);
+
+            // 5. Set Device Owner (3-Level Cascade) & Grant Permissions (80% - 95%)
+            currentPhase = 5;
+            updateMilestone(5, 'active');
+            setInstallHeroState('running', "מגדיר ניהול ראשי (שלב 1/3)...", "מנסה הפעלת Device Owner ישירות", 80);
+            updateProgress(0.80);
+
+            // Level 1: Direct activation
+            let doRes = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
+                maxAttempts: 6,
+                retryOnAccounts: false
             });
-        }
 
-        updateMilestone(2, 'done');
-        updateProgress(0.35);
+            if (doRes.ok) {
+                log("Device Owner הופעל בהצלחה (שלב 1 — ישיר)!", 'success');
+            } else if (doRes.code === 'accounts_present' && appState.bypassMode) {
+                // Level 2: Temporarily hide authenticators (preserving all data) and retry
+                log("זוהו חשבונות פעילים. שלב 2: משבית זמנית שירותי אימות (ללא מחיקת נתונים)...", 'warn');
+                setInstallHeroState('running', "משבית זמנית שירותי אימות (שלב 2/3)...", "הנתונים והחשבונות אינם נמחקים", 82);
 
-        // 3. Push APK to Device (35% - 65%)
-        currentPhase = 3;
-        updateMilestone(3, 'active');
-        setInstallHeroState('running', "מעביר את הקובץ למכשיר...", "מעביר את קובץ ההתקנה אל המכשיר", 35);
-        log("מעביר קובץ התקנה למכשיר...", 'info');
+                const disableOutcome = await disableAuthenticatorsForInstall((idx, total, pkg) => {
+                    setInstallHeroState('running', `משבית זמנית (${idx}/${total})...`, pkg, 82);
+                });
 
-        try {
-            const sync = await appState.adbInstance.sync();
-            const file = new File([apkBlob], "app.apk");
-            await sync.push(file, "/data/local/tmp/app.apk", 0o644, (s, t) => {
-                if (t > 0) {
-                    const ratio = s / t;
-                    const overallProgress = 0.35 + ratio * 0.30;
-                    updateProgress(overallProgress);
-                    setInstallHeroState('running', "מעביר קובץ למכשיר...", `${formatBytes(s)} / ${formatBytes(t)} (${Math.round(ratio * 100)}%)`, overallProgress * 100);
+                log(`הושבתו ${disableOutcome.disabled.length} רכיבים זמנית (דולגו/נחסמו: ${disableOutcome.skipped.length}).`, 'info');
+                await wait(1500);
+
+                if (disableOutcome.disabled.length > 0) {
+                    doRes = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
+                        maxAttempts: 2,
+                        retryOnAccounts: false
+                    });
                 }
-            });
-            await sync.quit();
-        } catch (syncErr) {
-            throw new Error(`שגיאה בהעברת הקובץ למכשיר: ${syncErr.message || 'העברת הנתונים נפסקה'}`);
+
+                if (doRes.ok) {
+                    log("Device Owner הופעל בהצלחה (שלב 2 — ללא אתחול)!", 'success');
+                } else if (doRes.code === 'accounts_present') {
+                    // Level 3: Check whether reboot cache refresh should run (Android 14/15/16)
+                    const decision = shouldAttemptLevel3Reboot({
+                        sdkVersion: appState.sdkVersion,
+                        allowAutoReboot: appState.allowAutoReboot,
+                        dpmErrorCode: doRes.code,
+                        disabledPackages: disableOutcome.disabled,
+                        skippedPackages: disableOutcome.skipped,
+                        activeAccountPackages: disableOutcome.plan.activeAccountPackages
+                    });
+
+                    if (!decision.shouldReboot) {
+                        await restoreAccounts();
+                        if (decision.reason === 'active_authenticator_blocked_by_oem') {
+                            throw new Error(`מערכת היצרן (OEM) חסמה השבתה של רכיב חשבון פעיל: ${decision.blockingSkipped.join(', ')}.`);
+                        }
+                        if (decision.reason === 'reboot_disabled_by_user') {
+                            throw new Error("Android 14+ שומרת את החשבונות בזיכרון המטמון עד לאתחול המכשיר. הפעילו את האפשרות לאתחול אוטומטי או הסירו חשבונות ידנית.");
+                        }
+                        if (decision.reason === 'nothing_disabled') {
+                            throw new Error("לא ניתן היה להשבית אף שירות אימות במכשיר (המערכת חסמה השבתה).");
+                        }
+                        throw new Error(buildDpmFailureMessage(doRes.code, doRes.raw));
+                    }
+
+                    // Execute Level 3 Reboot + Reconnect + Boot + Unlock + Retry DO
+                    log("החשבונות עדיין שמורים במטמון של Android 14/15. שלב 3: מאתחל את המכשיר לרענון המטמון...", 'warn');
+                    appState.awaitingReboot = true;
+                    savePostRebootState({ isApkInstalled: true });
+                    activeRebootAbort = new AbortController();
+
+                    showRebootWaitUI(
+                        1,
+                        "שלב 3: מאתחל את המכשיר...",
+                        "המכשיר יופעל מחדש כעת. השאירו את כבל ה-USB מחובר. החיבור יחודש אוטומטית.",
+                        true
+                    );
+                    setInstallHeroState('running', "מאתחל מכשיר לרענון חשבונות (שלב 3/3)...", "השאירו את כבל ה-USB מחובר", 83);
+
+                    await rebootDevice();
+                    await wait(5000);
+
+                    const reconnected = await waitForUsbReconnectAndConnect({
+                        timeoutMs: CONFIG.REBOOT_RECONNECT_TIMEOUT_MS,
+                        onStatus: (msg) => showRebootWaitUI(1, "ממתין לחיבור המכשיר לאחר אתחול...", msg, true),
+                        signal: activeRebootAbort.signal
+                    });
+
+                    if (!reconnected) {
+                        if (activeRebootAbort?.signal?.aborted) {
+                            return;
+                        }
+                        leftAwaitingReconnect = true;
+                        log("המכשיר לא חזר להתחבר בזמן. מצב השחזור וההמשך נשמר — חברו את ה-USB ולחצו 'המשך לאחר אתחול' או 'שחזר רכיבים כעת'.", 'warn');
+                        showRebootWaitUI(
+                            1,
+                            "המכשיר לא התחבר אוטומטית",
+                            "נתקו וחברו את כבל ה-USB (ופתחו את נעילת המסך), ואז לחצו 'חבר מחדש לאחר אתחול' או חזרו לכאן ולחצו 'המשך לאחר אתחול'.",
+                            true
+                        );
+                        setInstallHeroState('error', "ממתין לחיבור מחדש לאחר אתחול", "אל תדאגו — לחצו 'חבר מחדש לאחר אתחול' או 'שחזר רכיבים כעת'.", 83);
+                        if (typeof window !== 'undefined' && window.updateRescueBanner) {
+                            window.updateRescueBanner();
+                        }
+                        return;
+                    }
+
+                    showRebootWaitUI(2, "המכשיר התחבר! ממתין לסיום עליית המערכת...", "וודאו שהמסך דולק.");
+                    const booted = await waitForBootCompleted(
+                        CONFIG.BOOT_COMPLETE_TIMEOUT_MS,
+                        (msg) => showRebootWaitUI(2, "ממתין לסיום אתחול המכשיר...", msg),
+                        activeRebootAbort.signal
+                    );
+                    if (!booted) {
+                        if (activeRebootAbort?.signal?.aborted) return;
+                        throw new Error("פסק זמן בהמתנה לסיום אתחול המכשיר.");
+                    }
+
+                    const unlocked = await waitForScreenUnlock(
+                        CONFIG.SCREEN_UNLOCK_TIMEOUT_MS,
+                        (msg) => showRebootWaitUI(2, "אנא פתחו את נעילת המסך במכשיר", msg),
+                        activeRebootAbort.signal
+                    );
+                    if (!unlocked) {
+                        if (activeRebootAbort?.signal?.aborted) return;
+                        throw new Error("המסך נשאר נעול זמן רב מדי. פתחו את המסך ולחצו 'המשך לאחר אתחול' בבאנר למעלה.");
+                    }
+
+                    showRebootWaitUI(3, "משלים הפעלת Device Owner...", "ממתין לעדכון רשימת החשבונות ב-Android לאחר פתיחת המסך...");
+                    setInstallHeroState('running', "ממתין לעדכון Android לאחר אתחול...", "מנסה הפעלת Device Owner", 86);
+                    await wait(3500);
+
+                    doRes = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
+                        maxAttempts: 6,
+                        retryOnAccounts: true,
+                        retryDelayMs: 3000
+                    });
+
+                    hideRebootWaitUI();
+                    activeRebootAbort = null;
+                    appState.awaitingReboot = false;
+                    clearPostRebootState();
+
+                    // Always restore immediately after Level 3 attempt
+                    await restoreAccounts();
+
+                    if (doRes.ok) {
+                        log("Device Owner הופעל בהצלחה (שלב 3 — לאחר אתחול)!", 'success');
+                    }
+                }
+            }
+
+            if (!doRes.ok) {
+                throw new Error(buildDpmFailureMessage(doRes.code, doRes.raw));
+            }
         }
-
-        updateMilestone(3, 'done');
-        await wait(1000);
-
-        // 4. Install APK (65% - 80%)
-        currentPhase = 4;
-        updateMilestone(4, 'active');
-        setInstallHeroState('running', "מתקין את LockSuite במכשיר...", "מבצע התקנה", 65);
-        updateProgress(0.65);
-
-        log("מתקין את LockSuite במכשיר...", 'info');
-        const installResult = await executeAdbCommand(`pm install -r -g "/data/local/tmp/app.apk"`, "התקנת אפליקציה");
-        
-        // Anti-quiet failure: check if install succeeded
-        if (installResult.toLowerCase().includes('failure') || installResult.toLowerCase().includes('error')) {
-            throw new Error("התקנת האפליקציה נכשלה: " + installResult.trim());
-        }
-        isApkInstalled = true;
-
-        updateMilestone(4, 'done');
-        await wait(1500);
-
-        // 5. Set Device Owner & Grant Permissions (80% - 95%)
-        currentPhase = 5;
-        updateMilestone(5, 'active');
-        setInstallHeroState('running', "מגדיר ניהול ראשי והרשאות...", "מפעיל הרשאות ניהול מאובטחות במערכת", 80);
-        updateProgress(0.80);
-
-        await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN);
 
         // Anti-Quiet-Failure: Deep verify device owner status
         log("מאמת הגדרת מנהל מכשיר...", 'info');
@@ -668,6 +999,12 @@ export async function runInstallation() {
             }
             console.warn("Device policy verification warning:", verifyErr);
         }
+
+        // Ensure all temporarily disabled packages are re-enabled before launching app
+        if (appState.disabledPackages.length > 0) {
+            await restoreAccounts();
+        }
+
         updateProgress(0.90);
         await grantAllAppPermissions(CONFIG.TARGET_PACKAGE);
         updateMilestone(5, 'done');
@@ -692,16 +1029,20 @@ export async function runInstallation() {
         log("ההתקנה וההגדרה הושלמו בהצלחה!", 'success');
         showToast("ההתקנה הסתיימה בהצלחה!");
 
-        // Show and enable "Install on another device" button only on success
         if (btnNewDevice) {
             btnNewDevice.style.display = 'inline-flex';
             btnNewDevice.disabled = false;
         }
-
-        // Show Success Screen on phone frame
         setPhonePanelState('success');
 
     } catch (e) {
+        if (leftAwaitingReconnect) {
+            return;
+        }
+        hideRebootWaitUI();
+        activeRebootAbort = null;
+        appState.awaitingReboot = false;
+
         log(`שגיאה בתהליך: ${e.message}`, 'error');
         showToast("ההתקנה נכשלה");
 
@@ -716,23 +1057,29 @@ export async function runInstallation() {
         setInstallHeroState('error', "ההתקנה נכשלה", e.message || "חלה תקלה במהלך תהליך ההתקנה.", undefined);
         setPhonePanelState('error', { desc: e.message || "חלה תקלה במהלך תהליך ההתקנה." });
 
-        // Rollback unmanaged state & restore disabled packages
-        await rollbackInstallation(isApkInstalled);
+        // Rollback unmanaged state & restore disabled packages only when connected and not waiting for reboot
+        if (appState.adbConnected && !appState.postRebootPending) {
+            await rollbackInstallation(isApkInstalled);
+        }
 
-        // Display guided failure feedback
         showInstallationFailureUI(e.message);
 
-        // Only display the manual fallback file selector if APK retrieval itself failed
         const isApkError = e.message.includes('APK') || e.message.includes('קובץ') || e.message.includes('הורד') || e.message.includes('רשת');
         if (!apkBlob && isApkError && manualBox) {
             manualBox.style.display = 'block';
         }
     } finally {
-        // Ensure any remaining disabled packages are restored
-        if (appState.disabledPackages.length > 0) {
-            await restoreAccounts();
+        if (!leftAwaitingReconnect && !appState.awaitingReboot) {
+            activeRebootAbort = null;
+            appState.bypassMode = false;
+            if (appState.adbConnected && appState.disabledPackages.length > 0) {
+                await restoreAccounts();
+            }
         }
         if (btn) btn.disabled = false;
+        if (typeof window !== 'undefined' && window.updateRescueBanner) {
+            window.updateRescueBanner();
+        }
     }
 }
 

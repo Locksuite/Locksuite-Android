@@ -18,27 +18,45 @@ import {
     toggleTheme,
     setTheme
 } from './ui.js';
-import { connectAdb, initUsbConnectionDaemon } from './adb-client.js';
-import { checkAccounts, runAccountBypass, restoreAccounts, getBypassPreview } from './accounts.js';
-import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob } from './installer.js?v=2.0.3';
-import { appState, restoreSessionState } from './state.js';
+import { connectAdb, initUsbConnectionDaemon, connectManuallyForReboot } from './adb-client.js';
+import { checkAccounts, runAccountBypass, restoreAccounts, getBypassPreview, removeSecondaryUser, openDeviceAccountSettings } from './accounts.js';
+import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.1.0';
+import { appState, restoreSessionState, loadPostRebootState } from './state.js';
+import { escapeHtml } from './bypass-logic.js';
 
 // --- Rescue Banner Management ---
 export function updateRescueBanner() {
     const banner = document.getElementById('emergency-restore-box') || document.getElementById('global-rescue-banner');
     const titleEl = document.getElementById('rescue-banner-title');
     const descEl = document.getElementById('rescue-banner-desc');
+    const resumeBtn = document.getElementById('btn-resume-post-reboot');
     
     // Check which page is currently active
     const activePage = document.querySelector('.page.active')?.id;
-    const isApplicablePage = !activePage || activePage === 'page-adb' || activePage === 'page-accounts';
+    const isApplicablePage = !activePage
+        || activePage === 'page-adb'
+        || activePage === 'page-accounts'
+        || (activePage === 'page-install' && !appState.awaitingReboot);
 
+    const postReboot = loadPostRebootState();
+    const hasPostReboot = Boolean(postReboot && postReboot.pending);
     const count = appState.disabledPackages ? appState.disabledPackages.length : 0;
-    if (count > 0 && banner && isApplicablePage) {
+
+    if ((count > 0 || hasPostReboot) && banner && isApplicablePage) {
         banner.style.display = 'flex';
-        if (titleEl) titleEl.textContent = `זוהו ${count} רכיבי מערכת מושבתים במכשיר`;
-        if (descEl) descEl.textContent = `נמצאו חבילות שהושבתו זמנית (${appState.disabledPackages.join(', ')}). ניתן לשחזרן בלחיצת כפתור.`;
+        if (resumeBtn) resumeBtn.style.display = hasPostReboot ? 'inline-flex' : 'none';
+        if (hasPostReboot && count > 0) {
+            if (titleEl) titleEl.textContent = `התקנה ממתינה להמשך לאחר אתחול (${count} רכיבים מושבתים)`;
+            if (descEl) descEl.textContent = `ניתן להשלים את ההתקנה כעת או לשחזר את כל הרכיבים המושבתים בלחיצת כפתור.`;
+        } else if (hasPostReboot) {
+            if (titleEl) titleEl.textContent = `זוהתה התקנה שנקטעה לפני אתחול`;
+            if (descEl) descEl.textContent = `חברו את המכשיר ולחצו "המשך לאחר אתחול" כדי לסיים את הגדרת LockSuite.`;
+        } else {
+            if (titleEl) titleEl.textContent = `זוהו ${count} רכיבי מערכת מושבתים במכשיר`;
+            if (descEl) descEl.textContent = `נמצאו חבילות שהושבתו זמנית (${appState.disabledPackages.join(', ')}). ניתן לשחזרן בלחיצת כפתור.`;
+        }
     } else if (banner) {
+        if (resumeBtn) resumeBtn.style.display = 'none';
         banner.style.display = 'none';
     }
 }
@@ -48,7 +66,18 @@ window.updateRescueBanner = updateRescueBanner;
 window.openBypassModal = async () => {
     const modal = document.getElementById('modal-bypass-confirm');
     const previewBox = document.getElementById('bypass-package-preview');
+    const sdk14Notice = document.getElementById('bypass-sdk14-notice');
+    const rebootChk = document.getElementById('chk-allow-auto-reboot');
+    const unbypassableBox = document.getElementById('bypass-unbypassable-warning');
     if (!modal) return;
+
+    const isSdk14 = (appState.sdkVersion || 0) >= 34;
+    if (sdk14Notice) sdk14Notice.style.display = isSdk14 ? 'block' : 'none';
+    if (rebootChk) rebootChk.checked = appState.allowAutoReboot !== false;
+    if (unbypassableBox) {
+        unbypassableBox.style.display = 'none';
+        unbypassableBox.innerHTML = '';
+    }
 
     modal.classList.add('active');
     if (previewBox) {
@@ -64,13 +93,20 @@ window.openBypassModal = async () => {
 
     try {
         const preview = await getBypassPreview();
+        if (unbypassableBox && preview.unbypassableAccounts && preview.unbypassableAccounts.length > 0) {
+            const items = preview.unbypassableAccounts
+                .map(a => `${escapeHtml(a.name)} (${escapeHtml(a.type)})`)
+                .join(', ');
+            unbypassableBox.style.display = 'block';
+            unbypassableBox.innerHTML = `<span class="material-symbols-rounded">warning</span><div><strong>חשבונות שדורשים הסרה ידנית:</strong> ${items}.<br>חשבונות Xiaomi Mi או פרופילי עבודה אינם מושבתים אוטומטית מטעמי בטיחות.</div>`;
+        }
         if (previewBox) {
             if (preview.packages.length === 0) {
-                previewBox.innerHTML = '<div style="color: #A5D6A7; padding: 4px 0;">לא נמצאו רכיבים הדורשים השבתה מיוחדת.</div>';
+                previewBox.innerHTML = '<div style="color: #A5D6A7; padding: 4px 0;">לא נמצאו רכיבים שניתן להשבית אוטומטית.</div>';
             } else {
                 let html = '';
                 preview.packages.forEach(pkg => {
-                    html += `<div class="preview-pkg-item"><span class="material-symbols-rounded">check</span> ${pkg}</div>`;
+                    html += `<div class="preview-pkg-item"><span class="material-symbols-rounded">check</span> ${escapeHtml(pkg)}</div>`;
                 });
                 previewBox.innerHTML = html;
             }
@@ -106,20 +142,59 @@ window.handleBypassTriggerClick = (event) => {
     if (event && typeof event.stopPropagation === 'function') {
         event.stopPropagation();
     }
-    // Android 14+ (SDK >= 34) constraint
-    if ((appState.sdkVersion || 0) >= 34) {
-        window.openAndroid14Modal();
-    } else {
-        window.openBypassModal();
-    }
+    // Now available on ALL Android versions including 14/15/16 (3-level cascade)
+    window.openBypassModal();
 };
 // Backward compatibility alias
 window.toggleBypassWarning = window.handleBypassTriggerClick;
 
 window.executeBypassFromModal = async () => {
+    const rebootChk = document.getElementById('chk-allow-auto-reboot');
+    appState.allowAutoReboot = rebootChk ? Boolean(rebootChk.checked) : true;
+    appState.bypassMode = true;
+    appState.accountsClean = true;
     window.closeBypassModal();
     await runAccountBypass();
     updateRescueBanner();
+};
+
+window.resumePostRebootInstall = async () => {
+    if (!appState.adbConnected) {
+        await connectAdb();
+        if (!appState.adbConnected) {
+            showToast("יש לחבר את המכשיר תחילה");
+            return;
+        }
+    }
+    navigateTo('page-install', 3, { skipAutoRun: true });
+    setTimeout(() => runInstallation({ resumeAfterReboot: true }), 150);
+};
+
+window.triggerManualRebootReconnect = async () => {
+    await connectManuallyForReboot();
+};
+
+window.cancelRebootFlow = cancelRebootFlow;
+window.openDeviceAccountSettings = openDeviceAccountSettings;
+
+window.removeSecondaryUserPrompt = async (userId) => {
+    const id = parseInt(userId, 10);
+    if (isNaN(id) || id <= 0) return;
+    const user = (appState.secondaryUsers || []).find(u => u.id === id);
+    const label = user?.name ? `${user.name} (ID ${id})` : `משתמש ${id}`;
+    const okConfirm = window.confirm(`האם להסיר את המשתמש המשני "${label}"?\nנתונים בתוך המשתמש המשני (למשל WhatsApp כפול ב-Dual Messenger) עלולים להימחק.`);
+    if (!okConfirm) return;
+
+    showToast(`מסיר משתמש ${id}...`);
+    const res = await removeSecondaryUser(id);
+    if (res.ok) {
+        showToast(`המשתמש ${id} הוסר בהצלחה`);
+        log(`המשתמש המשני ${id} הוסר בהצלחה.`, 'success');
+    } else {
+        showToast("שגיאה בהסרת המשתמש");
+        log(`שגיאה בהסרת משתמש ${id}: ${res.output}`, 'error');
+    }
+    await checkAccounts();
 };
 
 window.emergencyRestoreAccounts = async () => {
@@ -136,8 +211,8 @@ window.emergencyRestoreAccounts = async () => {
 };
 
 // 1. ATTACH TO WINDOW IMMEDIATELY
-window.navigateTo = (pageId, stepIndex) => {
-    navigateTo(pageId, stepIndex);
+window.navigateTo = (pageId, stepIndex, options) => {
+    navigateTo(pageId, stepIndex, options);
     updateRescueBanner();
 };
 window.toggleVideo = toggleVideo;

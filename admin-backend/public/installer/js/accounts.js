@@ -1,7 +1,16 @@
 import { appState, saveSessionState, clearSessionState, restoreSessionState } from './state.js';
-import { executeAdbCommand, wait, checkDeviceMdmAndPackageStatus } from './adb-client.js';
+import { executeAdbCommand, executeAdbShellRaw, wait, checkDeviceMdmAndPackageStatus } from './adb-client.js';
 import { log, showToast, updateStatusBadge, navigateTo } from './ui.js';
-import { PROTECTED_PACKAGES, KNOWN_OFFENDERS, ACCOUNT_PKG_MAP } from './config.js';
+import { CONFIG, PROTECTED_PACKAGES, KNOWN_OFFENDERS, ACCOUNT_PKG_MAP } from './config.js';
+import {
+    VALID_PKG_RE,
+    escapeHtml,
+    parseUsersOutput,
+    parseQueryServicesPackages,
+    parsePackageListOutput,
+    resolvePackageForAccountType,
+    buildBypassPlan
+} from './bypass-logic.js';
 
 // --- Modern Standard CDN-Delivered Brand Logos & Material 3 System ---
 function brandLogo(cdnUrl, fallbackM3Icon, altText, fallbackClass = '') {
@@ -134,9 +143,9 @@ export function getAccountVisuals(type) {
         return { label: 'Telegram', brandName: 'חשבון Telegram', html: ICONS.telegram, class: 'acc-telegram', canBypass: true };
     }
 
-    // Xiaomi / MIUI
+    // Xiaomi / MIUI (requires manual sign-out to avoid Find Device lock)
     if (t.includes('xiaomi') || t.includes('miui')) {
-        return { label: 'Xiaomi', brandName: 'חשבון Xiaomi Mi', html: ICONS.xiaomi, class: 'acc-xiaomi', canBypass: true };
+        return { label: 'Xiaomi', brandName: 'חשבון Xiaomi Mi', html: ICONS.xiaomi, class: 'acc-xiaomi', canBypass: false };
     }
 
     // Meta / Facebook / Messenger
@@ -396,126 +405,249 @@ export function parseAuthenticatorMapping(dumpsysOutput) {
  * Get Set of all installed packages on device
  */
 export async function getInstalledPackages() {
-    const set = new Set();
     try {
-        const out = await executeAdbCommand("pm list packages", "Get Installed Packages", true);
-        const lines = out.split(/\r?\n/);
-        for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed.startsWith("package:")) {
-                set.add(trimmed.substring(8).trim());
-            }
-        }
+        const res = await executeAdbShellRaw("pm list packages", "Get Installed Packages", true);
+        return parsePackageListOutput(res.output);
     } catch (e) {
         console.warn("Failed to get installed packages:", e);
+        return new Set();
     }
-    return set;
+}
+
+/**
+ * Get Set of currently enabled packages for user 0
+ */
+export async function getEnabledPackages() {
+    try {
+        const res = await executeAdbShellRaw("pm list packages --user 0 -e", "Get Enabled Packages", true);
+        return parsePackageListOutput(res.output);
+    } catch (e) {
+        console.warn("Failed to get enabled packages:", e);
+        return new Set();
+    }
+}
+
+/**
+ * Discover all packages registering an android.accounts.AccountAuthenticator service
+ */
+export async function getAuthenticatorServicePackages() {
+    try {
+        const res = await executeAdbShellRaw(
+            "cmd package query-services -a android.accounts.AccountAuthenticator 2>/dev/null || true",
+            "Query AccountAuthenticator Services",
+            true
+        );
+        return parseQueryServicesPackages(res.output);
+    } catch (e) {
+        console.warn("Failed to query AccountAuthenticator services:", e);
+        return [];
+    }
+}
+
+/**
+ * List secondary users (Dual Messenger, Secure Folder, Work Profile, Private Space, etc.)
+ */
+export async function getSecondaryUsers() {
+    try {
+        const res = await executeAdbShellRaw("pm list users", "בדיקת משתמשים משניים", true);
+        const parsed = parseUsersOutput(res.output);
+        appState.secondaryUsers = parsed.secondaryUsers;
+        return parsed.secondaryUsers;
+    } catch (e) {
+        console.warn("Failed to list users:", e);
+        return [];
+    }
+}
+
+/**
+ * Remove a secondary user by numeric ID (> 0)
+ */
+export async function removeSecondaryUser(userId) {
+    const id = parseInt(userId, 10);
+    if (isNaN(id) || id <= 0) {
+        return { ok: false, output: "מזהה משתמש לא תקין" };
+    }
+    const res = await executeAdbShellRaw(`pm remove-user ${id}`, `הסרת משתמש משני ${id}`, false, 20000);
+    const low = (res.output || '').toLowerCase();
+    const ok = low.includes('success') && !low.includes('error') && !low.includes('exception');
+    return { ok, output: res.trimmed || '' };
+}
+
+/**
+ * Open Android Account / Sync settings screen on the connected device
+ */
+export async function openDeviceAccountSettings() {
+    try {
+        await executeAdbShellRaw("am start -a android.settings.SYNC_SETTINGS", "פתיחת הגדרות חשבונות", false, 10000);
+        showToast("נפתח מסך החשבונות במכשיר");
+    } catch (e) {
+        showToast("לא ניתן לפתוח את הגדרות החשבונות");
+    }
+}
+
+// --- On-device authgate snapshot helpers ---
+
+export async function readDeviceSnapshot() {
+    try {
+        const res = await executeAdbShellRaw(
+            `cat ${CONFIG.ON_DEVICE_SNAPSHOT_PATH} 2>/dev/null || true`,
+            "קריאת קובץ שחזור במכשיר",
+            true,
+            8000
+        );
+        return (res.output || '')
+            .split(/\r?\n/)
+            .map(s => s.trim())
+            .filter(p => VALID_PKG_RE.test(p));
+    } catch (e) {
+        console.warn("readDeviceSnapshot warning:", e);
+        return [];
+    }
+}
+
+export async function writeDeviceSnapshot(pkgs) {
+    const safe = Array.from(new Set((pkgs || []).filter(p => typeof p === 'string' && VALID_PKG_RE.test(p))));
+    if (safe.length === 0) {
+        await removeDeviceSnapshot();
+        return;
+    }
+    try {
+        const args = safe.map(p => `'${p}'`).join(' ');
+        await executeAdbShellRaw(
+            `printf '%s\\n' ${args} > '${CONFIG.ON_DEVICE_SNAPSHOT_PATH}'`,
+            "שמירת קובץ שחזור במכשיר",
+            true,
+            8000
+        );
+    } catch (e) {
+        console.warn("writeDeviceSnapshot warning:", e);
+    }
+}
+
+export async function removeDeviceSnapshot() {
+    try {
+        await executeAdbShellRaw(
+            `rm -f '${CONFIG.ON_DEVICE_SNAPSHOT_PATH}'`,
+            "ניקוי קובץ שחזור במכשיר",
+            true,
+            8000
+        );
+    } catch (e) {
+        console.warn("removeDeviceSnapshot warning:", e);
+    }
 }
 
 /**
  * Resolve the backing package for an account type using multi-tier strategies
  */
 export function resolvePackageForAccount(accountType, authMap, installedPackages) {
-    if (!accountType) return null;
-
-    // 1. Dynamic authenticator map from dumpsys
-    if (authMap.has(accountType)) {
-        const pkg = authMap.get(accountType);
-        if (installedPackages.size === 0 || installedPackages.has(pkg)) {
-            return pkg;
-        }
-    }
-
-    // 2. Curated mapping
-    if (ACCOUNT_PKG_MAP[accountType]) {
-        const pkg = ACCOUNT_PKG_MAP[accountType];
-        if (installedPackages.size === 0 || installedPackages.has(pkg)) {
-            return pkg;
-        }
-    }
-
-    // 3. Direct match: account type is itself an installed package
-    if (installedPackages.has(accountType)) {
-        return accountType;
-    }
-
-    // 4. Stem matching: Check if account type starts with an installed package (e.g. com.outfit7.talkingtomgoldrun.account -> com.outfit7.talkingtomgoldrun)
-    for (const pkg of installedPackages) {
-        if (accountType === pkg || accountType.startsWith(pkg + '.')) {
-            return pkg;
-        }
-    }
-
-    // 5. Strip common suffixes (.account, .sync, .login, .auth, .provider) and test
-    const stripped = accountType.replace(/\.(account|sync|login|auth|provider|exchange|pop3|legacyimap)$/i, '');
-    if (installedPackages.has(stripped)) {
-        return stripped;
-    }
-
-    // 6. Substring match across packages
-    for (const pkg of installedPackages) {
-        if (pkg.startsWith(stripped)) {
-            return pkg;
-        }
-    }
-
-    // Fallback: if accountType looks like a package (contains dots)
-    if (accountType.includes('.')) {
-        return accountType;
-    }
-
-    return null;
+    return resolvePackageForAccountType(accountType, authMap, installedPackages, ACCOUNT_PKG_MAP);
 }
 
 /**
- * Computes preview information for bypass modal
+ * Computes preview information for bypass modal using live query-services + dumpsys
  */
 export async function getBypassPreview() {
     const rawDump = await getAccountDump();
     const activeAccounts = parseActiveAccounts(rawDump);
+    const isSdk14 = (appState.sdkVersion || 0) >= 34;
+
     if (activeAccounts.length === 0) {
-        return { accounts: [], packages: [], isBlockedSdk14: (appState.sdkVersion || 0) >= 34 };
+        return {
+            accounts: [],
+            packages: [],
+            activeAccountPackages: [],
+            unbypassableAccounts: [],
+            unresolvedAccounts: [],
+            hasXiaomiAccount: false,
+            isXiaomiDevice: /xiaomi|redmi|poco/i.test(appState.deviceManufacturer || ''),
+            isSdk14,
+            isBlockedSdk14: false
+        };
     }
 
-    const installedPackages = await getInstalledPackages();
+    const [installedPackages, enabledPackages, queryServicePackages] = await Promise.all([
+        getInstalledPackages(),
+        getEnabledPackages(),
+        getAuthenticatorServicePackages()
+    ]);
     const authMap = parseAuthenticatorMapping(rawDump);
-    const packagesToDisable = new Set();
-    let hasGoogleAccount = false;
-    let hasSamsungAccount = false;
 
-    for (const acc of activeAccounts) {
-        if (acc.type.toLowerCase().includes('google')) hasGoogleAccount = true;
-        if (acc.type.toLowerCase().includes('samsung') || acc.type.toLowerCase().includes('osp')) hasSamsungAccount = true;
-
-        const pkg = resolvePackageForAccount(acc.type, authMap, installedPackages);
-        if (pkg && !PROTECTED_PACKAGES.some(p => pkg === p || pkg.startsWith(p + '.'))) {
-            packagesToDisable.add(pkg);
-        }
-    }
-
-    if (hasGoogleAccount) {
-        ['com.google.android.gms', 'com.google.android.gsf', 'com.google.android.apps.tachyon', 'com.google.android.gm'].forEach(p => {
-            if (installedPackages.has(p) && !PROTECTED_PACKAGES.includes(p)) packagesToDisable.add(p);
-        });
-    }
-
-    if (hasSamsungAccount) {
-        ['com.samsung.android.mobileservice', 'com.osp.app.signin', 'com.samsung.android.scloud', 'com.samsung.android.authfw', 'com.samsung.android.coreapps'].forEach(p => {
-            if (installedPackages.has(p) && !PROTECTED_PACKAGES.includes(p)) packagesToDisable.add(p);
-        });
-    }
-
-    for (const off of KNOWN_OFFENDERS) {
-        if (installedPackages.has(off) && !PROTECTED_PACKAGES.includes(off)) {
-            packagesToDisable.add(off);
-        }
-    }
+    const plan = buildBypassPlan({
+        activeAccounts,
+        authMap,
+        queryServicePackages,
+        enabledPackages,
+        installedPackages,
+        protectedPackages: PROTECTED_PACKAGES,
+        accountPkgMap: ACCOUNT_PKG_MAP,
+        knownOffenders: KNOWN_OFFENDERS,
+        manufacturer: appState.deviceManufacturer
+    });
 
     return {
         accounts: activeAccounts,
-        packages: Array.from(packagesToDisable),
-        isBlockedSdk14: (appState.sdkVersion || 0) >= 34
+        packages: plan.packagesToDisable,
+        activeAccountPackages: plan.activeAccountPackages,
+        unbypassableAccounts: plan.unbypassableAccounts,
+        unresolvedAccounts: plan.unresolvedAccounts,
+        hasXiaomiAccount: plan.hasXiaomiAccount,
+        isXiaomiDevice: plan.isXiaomiDevice,
+        isSdk14,
+        isBlockedSdk14: false
     };
+}
+
+function getSecondaryUserLabel(user) {
+    if (user.isDualMessenger) return 'Dual Messenger (Samsung)';
+    if (user.isSecureFolder) return 'תיקייה מאובטחת / Knox';
+    if (user.isWorkProfile) return 'פרופיל עבודה (Work Profile)';
+    if (user.isPrivateSpace) return 'מרחב פרטי (Private Space)';
+    return 'משתמש משני';
+}
+
+function renderSecondaryUsersBox(secondaryUsers) {
+    const box = document.getElementById('secondary-users-box');
+    if (!box) return;
+
+    if (!secondaryUsers || secondaryUsers.length === 0) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+
+    const rows = secondaryUsers.map(u => {
+        const label = getSecondaryUserLabel(u);
+        const nameText = u.name ? `${u.name} (${label})` : label;
+        return `
+            <div class="secondary-user-row">
+                <div class="secondary-user-info">
+                    <span class="material-symbols-rounded">group_off</span>
+                    <div>
+                        <strong>${escapeHtml(nameText)}</strong>
+                        <span class="secondary-user-meta">מזהה משתמש: ${escapeHtml(String(u.id))}</span>
+                    </div>
+                </div>
+                <button class="btn btn-tonal btn-sm" type="button" onclick="removeSecondaryUserPrompt(${u.id})">
+                    <span class="material-symbols-rounded">delete</span> הסר משתמש
+                </button>
+            </div>
+        `;
+    }).join('');
+
+    box.style.display = 'block';
+    box.innerHTML = `
+        <div class="secondary-users-card">
+            <div class="secondary-users-header">
+                <span class="material-symbols-rounded">warning</span>
+                <div>
+                    <strong>זוהו ${secondaryUsers.length === 1 ? 'משתמש משני 1' : `${secondaryUsers.length} משתמשים משניים`} במכשיר</strong>
+                    <div class="secondary-users-sub">Android חוסמת הגדרת Device Owner כשקיימים משתמשים נוספים (Dual Messenger, תיקייה מאובטחת, פרופיל עבודה או מרחב פרטי).</div>
+                </div>
+            </div>
+            <div class="secondary-users-list">${rows}</div>
+        </div>
+    `;
 }
 
 // --- Public Operations ---
@@ -547,11 +679,18 @@ export async function checkAccounts() {
 
     try {
         await checkDeviceMdmAndPackageStatus();
-        const rawDump = await getAccountDump();
+        const [rawDump, secondaryUsers] = await Promise.all([
+            getAccountDump(),
+            appState.isLockSuiteDeviceOwner ? Promise.resolve([]) : getSecondaryUsers()
+        ]);
         const accounts = parseActiveAccounts(rawDump);
         const isSdk14 = (appState.sdkVersion || 0) >= 34;
+        const releaseLabel = appState.androidRelease || '14/15';
+
+        renderSecondaryUsersBox(appState.isLockSuiteDeviceOwner ? [] : secondaryUsers);
 
         if (appState.isOtherMdmActive && appState.activeMdmPackage && appState.activeMdmPackage !== 'null') {
+            const safeMdm = escapeHtml(appState.activeMdmPackage || 'מנהל אחר');
             updateStatusBadge('account-status', '<span class="material-symbols-rounded">gpp_bad</span> קיים מנהל מכשיר', 'error');
             if (nextBtn) nextBtn.disabled = true;
             appState.accountsClean = false;
@@ -559,7 +698,7 @@ export async function checkAccounts() {
             if (heroStatus) heroStatus.className = 'account-hero-card error';
             if (heroTitle) heroTitle.textContent = `זוהה מנהל מכשיר (MDM) פעיל: ${appState.activeMdmPackage || 'מנהל אחר'}`;
             if (heroDesc) {
-                heroDesc.innerHTML = `המכשיר כבר מנוהל על ידי אפליקציה או ארגון אחר (<strong>${appState.activeMdmPackage || 'MDM'}</strong>).<br>מערכת Android חוסמת הגדרת מנהל נוסף. נדרש <strong>איפוס יצרן (Factory Reset)</strong>.`;
+                heroDesc.innerHTML = `המכשיר כבר מנוהל על ידי אפליקציה או ארגון אחר (<strong>${safeMdm}</strong>).<br>מערכת Android חוסמת הגדרת מנהל נוסף. נדרש <strong>איפוס יצרן (Factory Reset)</strong>.`;
             }
             if (heroIcon) heroIcon.textContent = 'gpp_bad';
             if (actionOptions) actionOptions.style.display = 'none';
@@ -571,11 +710,27 @@ export async function checkAccounts() {
                             <span class="material-symbols-rounded" style="vertical-align: middle;">lock_clock</span> נדרש איפוס יצרן למכשיר
                         </div>
                         <div style="font-size: 0.9rem; color: var(--md-sys-color-on-surface-variant);">
-                            קיים מנהל מכשיר (Device Owner) פעיל של <strong>${appState.activeMdmPackage || 'אפליקציה אחרת'}</strong>. לא ניתן להתקין מנהל מכשיר נוסף במקביל.
+                            קיים מנהל מכשיר (Device Owner) פעיל של <strong>${safeMdm}</strong>. לא ניתן להתקין מנהל מכשיר נוסף במקביל.
                         </div>
                     </div>
                 `;
             }
+            return;
+        }
+
+        if (!appState.isLockSuiteDeviceOwner && secondaryUsers.length > 0) {
+            updateStatusBadge('account-status', `<span class="material-symbols-rounded">group_off</span> זוהו משתמשים משניים`, 'error');
+            if (nextBtn) nextBtn.disabled = true;
+            appState.accountsClean = false;
+
+            if (heroStatus) heroStatus.className = 'account-hero-card error';
+            if (heroTitle) heroTitle.textContent = secondaryUsers.length === 1 ? 'זוהה משתמש משני במכשיר' : `זוהו ${secondaryUsers.length} משתמשים משניים במכשיר`;
+            if (heroDesc) {
+                heroDesc.textContent = 'הסירו את המשתמשים המשניים למעלה (Dual Messenger / תיקייה מאובטחת / פרופיל עבודה) ולאחר מכן לחצו "בדוק שוב".';
+            }
+            if (heroIcon) heroIcon.textContent = 'group_off';
+            if (actionOptions) actionOptions.style.display = 'none';
+            if (listDiv) listDiv.innerHTML = '';
             return;
         }
 
@@ -609,73 +764,75 @@ export async function checkAccounts() {
         } else {
             const count = accounts.length;
             const countText = count === 1 ? 'חשבון 1' : `${count} חשבונות`;
+            const visualsList = accounts.map(acc => getAccountVisuals(acc.type));
+            const allUnbypassable = visualsList.every(v => !v.canBypass);
+
             updateStatusBadge('account-status', `<span class="material-symbols-rounded">warning</span> נמצאו ${countText}`, 'error');
             appState.accountsClean = false;
             if (nextBtn) nextBtn.disabled = true;
 
-            if (heroStatus) heroStatus.className = `account-hero-card ${isSdk14 ? 'blocked-sdk14' : 'detected'}`;
+            if (heroStatus) heroStatus.className = 'account-hero-card detected';
             if (heroTitle) heroTitle.textContent = count === 1 ? 'זוהה חשבון פעיל 1 במכשיר' : `זוהו ${count} חשבונות פעילים במכשיר`;
             if (heroDesc) {
-                if (isSdk14) {
-                    heroDesc.innerHTML = `<strong>Android 14+ מזוהה:</strong> מטעמי אבטחה של גוגל, נדרשת הסרה ידנית של החשבונות בהגדרות המכשיר לפני ההתקנה.`;
+                if (allUnbypassable) {
+                    heroDesc.textContent = 'החשבונות שזוהו מחייבים הסרה ידנית בהגדרות המכשיר לפני ההתקנה.';
+                } else if (isSdk14) {
+                    heroDesc.textContent = `Android ${releaseLabel} זוהה: ניתן להתקין ללא הסרת חשבונות (כולל אתחול קצר אוטומטי במידת הצורך), או להסיר ידנית בהגדרות.`;
                 } else {
-                    heroDesc.textContent = count === 1
-                        ? 'הסר את החשבון בהגדרות המכשיר, או השתמש במצב עקיפה זמנית (Beta).'
-                        : 'הסר את החשבונות בהגדרות המכשיר, או השתמש במצב עקיפה זמנית (Beta).';
+                    heroDesc.textContent = 'הסר את החשבונות בהגדרות המכשיר, או השתמש במצב עקיפה זמנית (Beta).';
                 }
             }
-            if (heroIcon) heroIcon.textContent = isSdk14 ? 'gpp_maybe' : 'manage_accounts';
+            if (heroIcon) heroIcon.textContent = 'manage_accounts';
 
-            // Configure Choice Cards
+            // Configure Choice Cards (shown on ALL Android versions including 14/15/16)
             if (actionOptions) actionOptions.style.display = 'flex';
-            if (isSdk14) {
-                if (optBypassCard) optBypassCard.style.display = 'none';
-                if (optManualCard) {
-                    optManualCard.open = true;
-                    if (manualHeading) manualHeading.textContent = 'חובה להסיר חשבונות ידנית בהגדרות המכשיר (Android 14+)';
+            if (optBypassCard) {
+                optBypassCard.style.display = allUnbypassable ? 'none' : 'flex';
+                const pillEl = optBypassCard.querySelector('.choice-pill-recommended');
+                const descEl = optBypassCard.querySelector('.choice-desc');
+                if (pillEl) {
+                    pillEl.textContent = isSdk14 ? `Android ${releaseLabel} (Beta)` : 'מומלץ (Beta)';
                 }
-            } else {
-                if (optBypassCard) optBypassCard.style.display = 'flex';
-                if (optManualCard) {
-                    optManualCard.open = false;
-                    if (manualHeading) manualHeading.textContent = 'או בצע הסרה ידנית בהגדרות המכשיר';
+                if (descEl) {
+                    descEl.textContent = isSdk14
+                        ? 'מתקין את LockSuite, משבית זמנית שירותי אימות ומבצע אתחול קצר אוטומטי במידת הצורך כדי לרענן את זיכרון החשבונות ב-Android 14/15. כל הנתונים והחשבונות חוזרים אוטומטית בסיום.'
+                        : 'השבתה זמנית של שירותי האימות בלחיצה אחת, ללא מחיקת נתונים, ושחזורם האוטומטי בסיום.';
+                }
+            }
+            if (optManualCard) {
+                optManualCard.open = allUnbypassable;
+                if (manualHeading) {
+                    manualHeading.textContent = allUnbypassable
+                        ? 'חובה להסיר חשבונות אלו ידנית בהגדרות המכשיר'
+                        : 'או בצע הסרה ידנית בהגדרות המכשיר';
                 }
             }
 
-            // Fallback for bypassBtn if referenced in tests/legacy
             if (bypassBtn) {
-                bypassBtn.style.display = 'inline-flex';
-                if (isSdk14) {
-                    bypassBtn.classList.add('btn-calm-info');
-                    bypassBtn.innerHTML = `<span class="material-symbols-rounded">info</span> למה נדרשת הסרה ידנית?`;
-                } else {
-                    bypassBtn.classList.remove('btn-calm-info');
-                    bypassBtn.innerHTML = `<span class="material-symbols-rounded">auto_fix_high</span> התקנה ללא הסרה (Beta)`;
-                }
+                bypassBtn.style.display = allUnbypassable ? 'none' : 'inline-flex';
+                bypassBtn.classList.remove('btn-calm-info');
+                bypassBtn.innerHTML = `<span class="material-symbols-rounded">bolt</span> הפעל עקיפה`;
             }
 
-            const escHtml = (v) => String(v == null ? '' : v)
-                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
             let html = '';
-            accounts.forEach(acc => {
-                const vis = getAccountVisuals(acc.type);
-                const isWork = !vis.canBypass;
-                const statusTag = isSdk14
-                    ? '<span class="acc-tag tag-manual">נדרשת הסרה</span>'
-                    : (isWork ? '<span class="acc-tag tag-manual">חובה להסיר ידנית</span>' : '<span class="acc-tag tag-bypassable">ניתן לעקיפה</span>');
+            accounts.forEach((acc, idx) => {
+                const vis = visualsList[idx];
+                const isManualOnly = !vis.canBypass;
+                const statusTag = isManualOnly
+                    ? '<span class="acc-tag tag-manual">חובה להסיר ידנית</span>'
+                    : '<span class="acc-tag tag-bypassable">ניתן לעקיפה</span>';
 
                 html += `
                     <div class="account-card ${vis.class}">
                         <div class="account-icon-wrapper">${vis.html}</div>
                         <div class="account-info">
                             <div class="account-header-line">
-                                <span class="account-name" title="${escHtml(acc.name)}">${escHtml(acc.name)}</span>
+                                <span class="account-name" title="${escapeHtml(acc.name)}">${escapeHtml(acc.name)}</span>
                                 ${statusTag}
                             </div>
                             <div class="account-type">
-                                <span>${escHtml(vis.brandName)}</span>
-                                <span class="type-pill">${escHtml(acc.type)}</span>
+                                <span>${escapeHtml(vis.brandName)}</span>
+                                <span class="type-pill">${escapeHtml(acc.type)}</span>
                             </div>
                         </div>
                     </div>
@@ -702,7 +859,7 @@ export async function checkAccounts() {
                         <span class="material-symbols-rounded" style="vertical-align: middle;">warning</span> נכשלה קריאת רשימת החשבונות
                     </div>
                     <div style="font-size: 0.9rem; color: var(--md-sys-color-on-surface-variant); margin-bottom: 16px;">
-                        ${String(e.message || 'חלה שגיאה בתקשורת ADB עם שירות החשבונות של המכשיר.').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
+                        ${escapeHtml(e.message || 'חלה שגיאה בתקשורת ADB עם שירות החשבונות של המכשיר.')}
                     </div>
                     <button class="btn btn-tonal" onclick="checkAccounts()">
                         <span class="material-symbols-rounded">refresh</span> נסה לסרוק שוב
@@ -713,212 +870,185 @@ export async function checkAccounts() {
     }
 }
 
-export async function runAccountBypass() {
-    if (!appState.adbConnected) return;
-
-    // Block on Android 14+ (SDK >= 34)
-    if (appState.sdkVersion >= 34) {
-        showToast("פעולה זו אינה זמינה באנדרואיד 14+");
-        const warnBox = document.getElementById('bypass-warning');
-        if (warnBox) warnBox.style.display = 'none';
-        return;
+/**
+ * Temporarily disable all eligible authenticator packages for user 0 (preserves all user data).
+ * Records disabled packages in BOTH localStorage and on-device snapshot file.
+ * Detects OEM SecurityException / protected rejections in appState.skippedDisablePackages.
+ */
+export async function disableAuthenticatorsForInstall(onProgress = null) {
+    if (!appState.adbConnected || !appState.adbInstance) {
+        throw new Error("ADB לא מחובר. יש לחבר את המכשיר מחדש.");
     }
 
-    const warnBox = document.getElementById('bypass-warning');
-    if (warnBox) warnBox.style.display = 'none';
-    updateStatusBadge('account-status', 'מבצע השבתה...', '');
+    const rawDump = await getAccountDump();
+    const activeAccounts = parseActiveAccounts(rawDump);
+    const [installedPackages, enabledPackages, queryServicePackages] = await Promise.all([
+        getInstalledPackages(),
+        getEnabledPackages(),
+        getAuthenticatorServicePackages()
+    ]);
+    const authMap = parseAuthenticatorMapping(rawDump);
 
-    // UI Progress Elements
-    const progressModal = document.getElementById('modal-bypass-progress');
-    const headlineEl = document.getElementById('bypass-progress-headline');
-    const counterEl = document.getElementById('bypass-progress-counter');
-    const meterBar = document.getElementById('bypass-meter-bar');
-    const checklistBox = document.getElementById('bypass-live-checklist');
+    const plan = buildBypassPlan({
+        activeAccounts,
+        authMap,
+        queryServicePackages,
+        enabledPackages,
+        installedPackages,
+        protectedPackages: PROTECTED_PACKAGES,
+        accountPkgMap: ACCOUNT_PKG_MAP,
+        knownOffenders: KNOWN_OFFENDERS,
+        manufacturer: appState.deviceManufacturer
+    });
 
-    if (progressModal) progressModal.classList.add('active');
+    appState.skippedDisablePackages = [];
+    const disabled = [];
+    const skipped = [];
+    const pkgList = plan.packagesToDisable;
 
-    try {
-        log("סורק חשבונות פעילים במכשיר...", 'info');
-        if (headlineEl) headlineEl.textContent = "סורק חשבונות פעילים במכשיר...";
-        if (counterEl) counterEl.textContent = "מאתר שירותי אימות דרך ADB...";
-        if (meterBar) meterBar.style.width = '15%';
+    for (let i = 0; i < pkgList.length; i++) {
+        const pkg = pkgList[i];
+        if (!VALID_PKG_RE.test(pkg)) continue;
+        if (onProgress) onProgress(i + 1, pkgList.length, pkg);
 
-        const rawDump = await getAccountDump();
-        const activeAccounts = parseActiveAccounts(rawDump);
+        try {
+            const res = await executeAdbShellRaw(
+                `pm disable-user --user 0 ${pkg}`,
+                `השבתת ${pkg}`,
+                true,
+                12000
+            );
+            const low = (res.output || '').toLowerCase();
+            const failed = low.includes('securityexception') || low.includes('exception') || low.startsWith('error:') || low.includes('\nerror:');
+            const ok = !failed && (low.includes('disabled') || low.includes('new state'));
 
-        if (activeAccounts.length === 0) {
-            appState.accountsClean = true;
-            showToast("המכשיר כבר נקי מחשבונות");
-            if (progressModal) progressModal.classList.remove('active');
-            navigateTo('page-update', 3);
-            return;
-        }
-
-        log("מאתר חבילות שירותי אימות...", 'info');
-        const installedPackages = await getInstalledPackages();
-        const authMap = parseAuthenticatorMapping(rawDump);
-
-        const packagesToDisable = new Set();
-        let hasGoogleAccount = false;
-        let hasSamsungAccount = false;
-
-        // 1. Resolve packages for each active account
-        for (const acc of activeAccounts) {
-            if (acc.type.toLowerCase().includes('google')) hasGoogleAccount = true;
-            if (acc.type.toLowerCase().includes('samsung') || acc.type.toLowerCase().includes('osp')) hasSamsungAccount = true;
-
-            const pkg = resolvePackageForAccount(acc.type, authMap, installedPackages);
-            if (pkg) {
-                // Pre-flight safety: Check if protected
-                if (PROTECTED_PACKAGES.some(p => pkg === p || pkg.startsWith(p + '.'))) {
-                    log(`חבילת מערכת מוגנת זוהתה: ${pkg} עבור חשבון ${acc.name}. חובה להסיר ידנית.`, 'warn');
-                } else {
-                    packagesToDisable.add(pkg);
-                }
-            } else {
-                log(`לא נמצאה חבילה עבור סוג החשבון: ${acc.type}`, 'warn');
-            }
-        }
-
-        // Add companion Google services if Google account is present
-        if (hasGoogleAccount) {
-            ['com.google.android.gms', 'com.google.android.gsf', 'com.google.android.apps.tachyon', 'com.google.android.gm'].forEach(p => {
-                if (installedPackages.has(p) && !PROTECTED_PACKAGES.includes(p)) packagesToDisable.add(p);
-            });
-        }
-
-        // Add companion Samsung services if Samsung account is present
-        if (hasSamsungAccount) {
-            ['com.samsung.android.mobileservice', 'com.osp.app.signin', 'com.samsung.android.scloud', 'com.samsung.android.authfw', 'com.samsung.android.coreapps'].forEach(p => {
-                if (installedPackages.has(p) && !PROTECTED_PACKAGES.includes(p)) packagesToDisable.add(p);
-            });
-        }
-
-        // 2. Also check Known Offenders
-        for (const off of KNOWN_OFFENDERS) {
-            if (installedPackages.has(off) && !PROTECTED_PACKAGES.includes(off)) {
-                packagesToDisable.add(off);
-            }
-        }
-
-        const VALID_PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
-        const pkgList = Array.from(packagesToDisable).filter(pkg =>
-            VALID_PKG_RE.test(pkg) && !PROTECTED_PACKAGES.some(p => pkg.startsWith(p))
-        );
-
-        if (pkgList.length === 0) {
-            showToast("לא נמצאו רכיבים שניתן להשבית אוטומטית. נדרשת הסרה ידנית.");
-            log("לא נמצאו חבילות יעד להשבתה אוטומטית.", 'error');
-            if (progressModal) progressModal.classList.remove('active');
-            await checkAccounts();
-            return;
-        }
-
-        // Render live checklist items
-        if (checklistBox) {
-            checklistBox.innerHTML = pkgList.map((pkg, idx) => `
-                <div id="live-pkg-${idx}" class="live-checklist-row status-pending">
-                    <span class="row-icon material-symbols-rounded">hourglass_empty</span>
-                    <span class="row-name">${pkg}</span>
-                    <span class="row-badge">ממתין</span>
-                </div>
-            `).join('');
-        }
-
-        if (headlineEl) headlineEl.textContent = `משבית ${pkgList.length} רכיבי מערכת באופן זמני...`;
-        log(`משבית ${pkgList.length} רכיבים באופן זמני...`, 'info');
-        let disabledCount = 0;
-
-        for (let i = 0; i < pkgList.length; i++) {
-            const pkg = pkgList[i];
-            const rowEl = document.getElementById(`live-pkg-${i}`);
-
-            // Update row to active
-            if (rowEl) {
-                rowEl.className = 'live-checklist-row status-active';
-                const icon = rowEl.querySelector('.row-icon');
-                const badge = rowEl.querySelector('.row-badge');
-                if (icon) icon.outerHTML = '<span class="row-icon material-symbols-rounded spin-icon">sync</span>';
-                if (badge) badge.textContent = 'משבית...';
-            }
-
-            if (counterEl) counterEl.textContent = `משבית את ${pkg} (${i + 1} מתוך ${pkgList.length})...`;
-            if (meterBar) meterBar.style.width = `${Math.round(((i + 1) / pkgList.length) * 85)}%`;
-
-            if (!appState.disabledPackages.includes(pkg)) {
-                try {
-                    await executeAdbCommand(`pm disable-user --user 0 ${pkg}`, `השבתת ${pkg}`);
+            if (ok) {
+                disabled.push(pkg);
+                if (!appState.disabledPackages.includes(pkg)) {
                     appState.disabledPackages.push(pkg);
-                    saveSessionState();
-                    disabledCount++;
-                } catch (e) {
-                    log(`שגיאה בהשבתת ${pkg}: ${e.message}`, 'warn');
                 }
+                saveSessionState();
+                await writeDeviceSnapshot(appState.disabledPackages);
+                log(`הושבת זמנית: ${pkg}`, 'info');
+            } else {
+                skipped.push(pkg);
+                appState.skippedDisablePackages.push(pkg);
+                log(`המערכת חסמה השבתת ${pkg}: ${res.trimmed || 'לא נתמך'}`, 'warn');
             }
-
-            // Update row to done
-            if (rowEl) {
-                rowEl.className = 'live-checklist-row status-done';
-                const icon = rowEl.querySelector('.row-icon');
-                const badge = rowEl.querySelector('.row-badge');
-                if (icon) icon.outerHTML = '<span class="row-icon material-symbols-rounded">check_circle</span>';
-                if (badge) badge.textContent = 'הושבת בהצלחה';
-            }
-
-            await wait(250);
+        } catch (err) {
+            skipped.push(pkg);
+            appState.skippedDisablePackages.push(pkg);
+            log(`שגיאה בהשבתת ${pkg}: ${err.message || err}`, 'warn');
         }
-
-        if (headlineEl) headlineEl.textContent = "מאמת מוכנות המכשיר ומעדכן רישומי מערכת...";
-        if (counterEl) counterEl.textContent = "ממתין לעדכון שירותי Android...";
-        if (meterBar) meterBar.style.width = '95%';
-
-        // Give Android OS time to update service registrations
-        await wait(1500);
-
-        if (meterBar) meterBar.style.width = '100%';
-        if (headlineEl) headlineEl.textContent = "ההשבתה הזמנית הושלמה בהצלחה!";
-        if (counterEl) counterEl.textContent = `הושבתו ${disabledCount} רכיבים. עובר לשלב הבא...`;
-
-        appState.accountsClean = true;
-        log(`הושבתו ${disabledCount} רכיבים בהצלחה. ממשיך לשלב ההתקנה...`, 'success');
-        showToast(`הושבתו ${disabledCount} רכיבים`);
-
-        await wait(600);
-        if (progressModal) progressModal.classList.remove('active');
-        navigateTo('page-update', 3);
-
-    } catch (e) {
-        showToast("שגיאה ב-Bypass: " + e.message);
-        log(`שגיאה בתהליך Bypass: ${e.message}`, 'error');
-        if (progressModal) progressModal.classList.remove('active');
-        await restoreAccounts(true);
-        await checkAccounts();
+        await wait(150);
     }
+
+    return { plan, disabled, skipped };
 }
 
+/**
+ * Arms bypass mode and transitions to installation where the 3-level cascade runs
+ * AFTER the APK is already installed (avoiding premature disabling).
+ */
+export async function runAccountBypass() {
+    if (!appState.adbConnected) return;
+    const warnBox = document.getElementById('bypass-warning');
+    if (warnBox) warnBox.style.display = 'none';
+
+    appState.bypassMode = true;
+    appState.accountsClean = true;
+    log("מצב התקנה ללא הסרת חשבונות הופעל. ההתקנה תתחיל מיד (השבתה זמנית תתבצע רק לאחר התקנת ה-APK במידת הצורך).", 'info');
+    navigateTo('page-update', 3);
+}
+
+/**
+ * Re-enable every package saved in appState, localStorage, and on-device snapshot.
+ * Verifies each package is no longer disabled for user 0 before clearing recovery state.
+ */
 export async function restoreAccounts(silent = false) {
-    if (appState.disabledPackages.length === 0) {
-        restoreSessionState();
+    if (!appState.adbConnected || !appState.adbInstance) {
+        return { restored: [], failed: [...(appState.disabledPackages || [])] };
     }
 
-    if (appState.disabledPackages.length === 0) {
+    const beforeLocal = [...(appState.disabledPackages || [])];
+    restoreSessionState();
+    const deviceSnap = await readDeviceSnapshot();
+
+    const combinedSet = new Set([
+        ...beforeLocal,
+        ...(appState.disabledPackages || []),
+        ...deviceSnap
+    ]);
+    const pkgs = Array.from(combinedSet).filter(pkg => typeof pkg === 'string' && VALID_PKG_RE.test(pkg));
+
+    if (pkgs.length === 0) {
+        await removeDeviceSnapshot();
+        clearSessionState();
         if (typeof window !== 'undefined' && window.updateRescueBanner) window.updateRescueBanner();
-        return;
+        return { restored: [], failed: [] };
     }
 
-    if (!silent) log("משחזר חשבונות ורכיבים שהושבתו...", 'info');
+    if (!silent) log(`משחזר ${pkgs.length} רכיבי מערכת שהושבתו זמנית...`, 'info');
 
-    const VALID_PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
-    const pkgs = [...appState.disabledPackages].filter(pkg => typeof pkg === 'string' && VALID_PKG_RE.test(pkg));
     for (const pkg of pkgs) {
         try {
-            await executeAdbCommand(`pm enable ${pkg}`, `Restore ${pkg}`, silent);
+            await executeAdbShellRaw(`pm enable --user 0 ${pkg}`, `Restore ${pkg}`, silent, 12000);
         } catch (e) {
-            console.warn(`Failed to re-enable ${pkg}:`, e);
+            console.warn(`Failed to re-enable ${pkg} (--user 0):`, e);
         }
     }
 
-    clearSessionState();
+    // Verify disabled list for user 0
+    let disabledNow = new Set();
+    try {
+        const dRes = await executeAdbShellRaw("pm list packages --user 0 -d", "אימות שחזור רכיבים", true, 12000);
+        disabledNow = parsePackageListOutput(dRes.output);
+    } catch (e) {
+        console.warn("Could not verify disabled packages list:", e);
+    }
+
+    const restored = [];
+    const failed = [];
+
+    for (const pkg of pkgs) {
+        if (disabledNow.has(pkg)) {
+            // Retry with fallback syntax without --user 0
+            try {
+                await executeAdbShellRaw(`pm enable ${pkg}`, `Retry Restore ${pkg}`, silent, 12000);
+            } catch (e) {
+                console.warn(`Retry pm enable ${pkg} failed:`, e);
+            }
+        }
+    }
+
+    // Re-check once after retries
+    try {
+        const dRes2 = await executeAdbShellRaw("pm list packages --user 0 -d", "אימות סופי של שחזור רכיבים", true, 12000);
+        disabledNow = parsePackageListOutput(dRes2.output);
+    } catch (e) {
+        console.warn("Second disabled check failed:", e);
+    }
+
+    for (const pkg of pkgs) {
+        if (disabledNow.has(pkg)) {
+            failed.push(pkg);
+        } else {
+            restored.push(pkg);
+        }
+    }
+
+    if (failed.length === 0) {
+        await removeDeviceSnapshot();
+        appState.disabledPackages = [];
+        saveSessionState();
+        if (!silent) log(`כל ${restored.length} הרכיבים שוחזרו ואומתו בהצלחה.`, 'success');
+    } else {
+        appState.disabledPackages = failed;
+        saveSessionState();
+        await writeDeviceSnapshot(failed);
+        if (!silent) log(`אזהרה: ${failed.length} רכיבים עדיין מושבתים (${failed.join(', ')}). לחצו "שחזר רכיבים כעת".`, 'warn');
+    }
+
     if (typeof window !== 'undefined' && window.updateRescueBanner) window.updateRescueBanner();
-    if (!silent) log("כל הרכיבים שוחזרו בהצלחה", 'success');
+    return { restored, failed };
 }
