@@ -75,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -223,7 +224,7 @@ abstract class SafeShoppingActivity : ComponentActivity() {
 
         imageInterceptor = SafeShoppingImageInterceptor(applicationContext)
         configureWindowChrome()
-        installServiceWorkerGuard(applicationContext, store)
+        installServiceWorkerGuard(applicationContext)
         registerStateReceiver()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -336,7 +337,7 @@ abstract class SafeShoppingActivity : ComponentActivity() {
         }
     }
 
-    private fun installServiceWorkerGuard(appContext: Context, store: SafeShoppingStore) {
+    private fun installServiceWorkerGuard(appContext: Context) {
         if (!swGuardInstalled.compareAndSet(false, true)) return
         try {
             val sw = ServiceWorkerController.getInstance()
@@ -350,13 +351,15 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                     if (SafeShoppingPolicy.isVideoUrl(reqUrl)) {
                         return emptyForbidden("Video Blocked")
                     }
-                    if (!SafeShoppingPolicy.isResourceAllowed(store, reqUrl)) {
+                    val snap = SafeShoppingStateStore.readSnapshot(appContext)
+                    val allowedStores = SafeShoppingStore.entries.filter { snap.isStoreAllowed(it) }
+                    if (allowedStores.isEmpty() || allowedStores.none { SafeShoppingPolicy.isResourceAllowed(it, reqUrl) }) {
                         return emptyForbidden("Blocked Host")
                     }
                     val headers = request.requestHeaders.orEmpty()
                     val accept = headers.entries.firstOrNull { it.key.equals("Accept", true) }?.value
                     val dest = headers.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
-                    if (SafeShoppingPolicy.isLikelyImageRequest(store, reqUrl, accept, dest)) {
+                    if (allowedStores.any { SafeShoppingPolicy.isLikelyImageRequest(it, reqUrl, accept, dest) }) {
                         // Fail-closed: no dejamos pasar imágenes sin revisar dentro de Service Workers
                         return emptyForbidden("Image in SW blocked")
                     }
@@ -858,33 +861,35 @@ abstract class SafeShoppingActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     @Composable
     private fun StoreWebViewContainer(keyToken: Int, modifier: Modifier = Modifier) {
-        AndroidView(
-            modifier = modifier,
-            factory = { ctx ->
-                val webView = try {
-                    WebView(ctx)
-                } catch (t: Throwable) {
-                    Log.e(TAG, "WebView no disponible: ${t.message}")
-                    setupState = SetupState.WEBVIEW_UNAVAILABLE
-                    return@AndroidView android.widget.FrameLayout(ctx)
+        key(keyToken) {
+            AndroidView(
+                modifier = modifier,
+                factory = { ctx ->
+                    val webView = try {
+                        WebView(ctx)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "WebView no disponible: ${t.message}")
+                        setupState = SetupState.WEBVIEW_UNAVAILABLE
+                        return@AndroidView android.widget.FrameLayout(ctx)
+                    }
+                    configureWebView(webView)
+                    activeWebView = webView
+                    webView.loadUrl(startUrl())
+                    webView
+                },
+                update = { view ->
+                    if (view is WebView && activeWebView === view && view.tag == null && keyToken < 0) {
+                        view.loadUrl(startUrl())
+                    }
+                },
+                onRelease = { view ->
+                    if (view is WebView) {
+                        if (activeWebView === view) activeWebView = null
+                        destroyWebView(view)
+                    }
                 }
-                configureWebView(webView)
-                activeWebView = webView
-                webView.loadUrl(startUrl())
-                webView
-            },
-            update = { view ->
-                if (view is WebView && activeWebView === view && view.tag == null && keyToken < 0) {
-                    view.loadUrl(startUrl())
-                }
-            },
-            onRelease = { view ->
-                if (view is WebView) {
-                    if (activeWebView === view) activeWebView = null
-                    destroyWebView(view)
-                }
-            }
-        )
+            )
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")

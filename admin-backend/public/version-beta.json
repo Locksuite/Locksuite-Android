@@ -1,12 +1,12 @@
 {
-    "versionCode":  189,
-    "versionName":  "0.7.26",
+    "versionCode":  190,
+    "versionName":  "0.7.27",
     "channel":  "beta",
     "url":  "https://ota.locksuite.download/locksuite-beta.apk",
     "fallbackUrls":  [
                          "https://locksuite-nueva.web.app/locksuite-beta.apk",
                          "https://locksuite-nueva.firebaseapp.com/locksuite-beta.apk"
                      ],
-    "updatedAt":  "2026-12-22T14:42:45Z",
-    "sha256":  "50bad0d5d9f1430e724643a85583883197007961265eaf1577bff8d3903ceef5"
+    "updatedAt":  "2026-12-23T02:45:46Z",
+    "sha256":  "17965a6f1b08e36df043cc66e763dfe426d8307f1930ef7924c6c605e3fd3496"
 }
