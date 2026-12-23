@@ -59,6 +59,7 @@ object PlayStoreSurgicalManager {
     private const val PREF_PHASE = "surgical_play_phase"
     private const val PREF_RECENT_PKG = "surgical_play_recent_pkg"
     private const val PREF_RECENT_AT = "surgical_play_recent_at"
+    private const val PREF_WAS_INSTALL = "surgical_play_was_install"
 
     private const val TIMEOUT_MS = 10L * 60_000L
     private const val PRE_INSTALL_TIMEOUT_MS = 3L * 60_000L
@@ -236,6 +237,7 @@ object PlayStoreSurgicalManager {
             PlayStoreManager.installedLabel(ctx, packageName)?.let { rawLabels.add(it) }
             val aliases = PlayStoreSurgicalPolicy.buildKnownAliases(packageName, rawLabels)
 
+            val isNewInstall = !PlayStoreManager.isInstalled(ctx, packageName)
             val wasPlayLocked = isPlayStoreHiddenOrSuspended(ctx)
             val now = System.currentTimeMillis()
             // Commit prefs synchronously BEFORE unhiding Play Store so PackageReceiver & VPN see active session.
@@ -244,6 +246,7 @@ object PlayStoreSurgicalManager {
                 .putString(PREF_PKG, packageName)
                 .putString(PREF_LABEL, appLabel)
                 .putStringSet(PREF_ALIASES, aliases)
+                .putBoolean(PREF_WAS_INSTALL, isNewInstall)
                 .putLong(PREF_STARTED_AT, now)
                 .putLong(PREF_LAST_EVENT_AT, now)
                 .putBoolean(PREF_HANDED_OFF, false)
@@ -558,6 +561,7 @@ object PlayStoreSurgicalManager {
         val ctx = context.applicationContext
         val finishedPkg: String?
         val wasHandedOff: Boolean
+        val wasNewInstall: Boolean
         val hadActiveSession: Boolean
         val gen: Long
         synchronized(lock) {
@@ -569,6 +573,7 @@ object PlayStoreSurgicalManager {
             val wasActive = p.getBoolean(PREF_ACTIVE, false)
             finishedPkg = p.getString(PREF_PKG, null)
             wasHandedOff = p.getBoolean(PREF_HANDED_OFF, false)
+            wasNewInstall = p.getBoolean(PREF_WAS_INSTALL, false)
             hadActiveSession = wasActive || finishedPkg != null
 
             val edit = p.edit()
@@ -576,6 +581,7 @@ object PlayStoreSurgicalManager {
                 .remove(PREF_PKG)
                 .remove(PREF_LABEL)
                 .remove(PREF_ALIASES)
+                .remove(PREF_WAS_INSTALL)
                 .remove(PREF_STARTED_AT)
                 .remove(PREF_LAST_EVENT_AT)
                 .putBoolean(PREF_HANDED_OFF, false)
@@ -617,9 +623,15 @@ object PlayStoreSurgicalManager {
             Safe.guard("surgical.finishCleanup") {
                 if (success && !finishedPkg.isNullOrBlank()) {
                     try {
-                        PlayStoreManager.afterInstallFlow(ctx, finishedPkg, UpdateFlowManager.RESULT_UPDATED)
+                        if (wasNewInstall) {
+                            PlayStoreManager.afterInstallFlow(ctx, finishedPkg, UpdateFlowManager.RESULT_UPDATED)
+                        } else if (PlayStoreManager.isOffered(ctx, finishedPkg)) {
+                            // Update of an already-installed app: never claim() into play_store_installed
+                            // (otherwise apps not offered in the current Store tier get suspended by reconcile).
+                            PlayStoreManager.reconcile(ctx)
+                        }
                     } catch (e: Exception) {
-                        Log.w(TAG, "Error en afterInstallFlow: ${e.message}")
+                        Log.w(TAG, "Error reconciliando tras sesión Play: ${e.message}")
                     }
                 }
                 if (returnToStore) {

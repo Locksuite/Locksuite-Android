@@ -490,13 +490,16 @@ object PlayStoreManager {
         val installedNow = isInstalled(ctx, packageName)
         val success = result == UpdateFlowManager.RESULT_UPDATED ||
             result == UpdateFlowManager.RESULT_UP_TO_DATE
-        if (installedNow) {
-            claim(ctx, packageName)
-        } else if (success) {
-            prefs(ctx).edit()
-                .putString(KEY_PENDING_PKG, packageName)
-                .putLong(KEY_PENDING_AT, System.currentTimeMillis())
-                .apply()
+        val offeredNow = isOffered(ctx, packageName)
+        if (offeredNow) {
+            if (installedNow) {
+                claim(ctx, packageName)
+            } else if (success) {
+                prefs(ctx).edit()
+                    .putString(KEY_PENDING_PKG, packageName)
+                    .putLong(KEY_PENDING_AT, System.currentTimeMillis())
+                    .apply()
+            }
         }
         reconcile(ctx)
         notifyChanged(ctx)

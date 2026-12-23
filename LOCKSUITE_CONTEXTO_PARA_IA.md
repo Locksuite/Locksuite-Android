@@ -3774,6 +3774,9 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
     3. `LockSuiteAccessibilityService.kt`: no marca `surgicalUserInteractedBeforeAnchor` en clics seguros (`isSafePreAnchorClick`), `maxNodes = 350`, ratchet de `surgicalAnchoredHeaderTopPx` al expandir la hoja inferior a pantalla completa, y logs de anclaje/salida en `DiagLog("play-guard", ...)`.
     4. `PlayStoreActivity.kt`: `renderCurrent()` inmediato en `onResume()` cuando la guardia ya cerró y `lastSignature = ""` en `onNewIntent()` para evitar el botón trabado en `"…"`.
   - **Verificación en PC (`23/12/2026`):** `.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --no-daemon` → `BUILD SUCCESSFUL`, **71 suites / 759 pruebas / 0 fallos / 0 errores / 0 saltadas** (`PlayStoreSurgicalPolicyTest`: **51/51** con 9 regresiones directas del video); `8/8` chequeos `check_*_sync.py` / `gen_*_js.py --check` exit `0`.
+- **Corrección posterior (`23/12/2026`): apps actualizadas desde Google Play quedaban suspendidas.**
+  - **Causa raíz:** `PlayStoreSurgicalManager.finish()` llamaba siempre a `PlayStoreManager.afterInstallFlow()` cuando `success == true`, sin distinguir instalación nueva vs. actualización. `afterInstallFlow()` agregaba el paquete a `play_store_installed` (`claim()`) y llamaba a `reconcile()`; si la app ya estaba instalada pero no figuraba en el nivel ofrecido actual de la Tienda, `reconcile()` la suspendía al instante.
+  - **Arreglo:** `PlayStoreSurgicalManager` ahora guarda `PREF_WAS_INSTALL = !PlayStoreManager.isInstalled(ctx, packageName)` al iniciar; al finalizar una actualización (`!wasNewInstall`) **no** llama a `afterInstallFlow()`/`claim()` (solo `reconcile()` si `isOffered`). Además, defensa en profundidad en `PlayStoreManager.afterInstallFlow()`: solo reclama/guarda `KEY_PENDING_PKG` si `isOffered(ctx, packageName)` es `true`.
 - **Pendiente para confirmar en equipo físico antes de tachar `B.157`/`B.164`:**
   1. Abrir una ficha desde la Tienda (p. ej. WhatsApp, Waze, Localizador, Traductor y una app localizada/corta) y confirmar que se ve completa, **sin overlays ni cortinas** y **sin imágenes**.
   2. Bajar despacio (título aún visible → permanece) y seguir bajando hasta ocultar el nombre/logo arriba o aparecer la toolbar pegajosa → confirmar salida inmediata a la Tienda/Home.
@@ -3863,15 +3866,13 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**23/12 — `B.164` rev. 2: corregida la Guardia de Ficha de Google Play tras análisis 4 FPS del video real (`screen-20261222-114527.mp4`).**
+**23/12 — `B.164` rev. 3: corregido bug que suspendía apps actualizadas desde Google Play.**
 
 - **Qué se cambió y por qué:**
-  - Se comprobó en el video real que la ficha sí abría (`00:04.500` y `00:13.750`) como hoja inferior (`Google Play | ⋮ | ✕ "Cerrar hoja"`), pero nuestra guardia la confundía con una promo y **auto-clickeaba `✕`**, luego interpretaba el esqueleto de carga vacío (`Juegos | Apps | Buscar | Libros | Tú` + spinner) como escape durante `LAUNCHING`, y tardaba ~3–4 s en devolver la Tienda por correr DPM en el hilo principal antes de `bringStoreToFront()`.
-  - **`PlayStoreSurgicalPolicy.kt`:** removidos `"close sheet"` / `"cerrar hoja"` / `"close"` / `"cerrar"` / `"play points"` de promos y cierres genéricos; gracia de arranque en frío (`6 s` esqueleto vacío, `1.2 s` Home caliente, solo en `LAUNCHING` sin interacción); `measureToolbarAndSheet()` para hoja inferior; `play_points_screen` explícito; filtro de avatar/badges en top bar; `isSafePreAnchorClick()`; alias para `Meet`, `Wallet`, `Mensajes de Google` y `Files`.
-  - **`PlayStoreSurgicalManager.kt`:** quitado `FLAG_ACTIVITY_CLEAR_TASK` (`FLAG_ACTIVITY_NEW_TASK` con fallback sin `setPackage`); `bringStoreToFront()` inmediato y limpieza DPM en `cleanupExecutor` con `sessionGeneration`.
-  - **`LockSuiteAccessibilityService.kt` / `PlayStoreActivity.kt`:** clics seguros previos al anclaje, `maxNodes = 350`, ratchet al expandir hoja inferior, logs `DiagLog("play-guard", ...)`, y `renderCurrent()` inmediato al volver a la Tienda (sin botón trabado en `"…"`).
-- **Verificación en PC:** `:app:testDebugUnitTest :app:assembleRelease` (`BUILD SUCCESSFUL`, **71 suites / 759 pruebas / 0 fallos**, `PlayStoreSurgicalPolicyTest`: **51/51**), `8/8` chequeos `check_*_sync.py` / `gen_*_js.py --check` exit `0`.
-- **Pendiente en equipo físico:** probar la nueva BETA en equipo real abriendo Horarios Halájicos, Meet y otras fichas (además de los pendientes previos `B.165`–`B.167`). Ningún ítem `B.*` fue tachado en esta sesión.
+  - `PlayStoreSurgicalManager.finish()` llamaba siempre a `PlayStoreManager.afterInstallFlow()` al terminar (`success == true`), incluso en actualizaciones de apps ya instaladas. Eso las reclamaba en `play_store_installed` y `reconcile()` suspendía las que no estaban en el nivel ofrecido actual de la Tienda.
+  - **`PlayStoreSurgicalManager.kt`:** ahora persiste `PREF_WAS_INSTALL` (`!isInstalled`) en `start()` y solo llama a `afterInstallFlow()` en instalaciones nuevas; en actualizaciones solo ejecuta `reconcile()` si `isOffered()`.
+  - **`PlayStoreManager.kt`:** defensa en profundidad en `afterInstallFlow()`: solo hace `claim()` / `KEY_PENDING_PKG` si `isOffered()` es `true`.
+- **Pendiente en equipo físico:** confirmar en la nueva BETA que actualizar apps ya instaladas (p. ej. Horarios Halájicos, Meet, etc.) ya no las suspende. Las apps suspendidas antes del arreglo se destraban una vez des-suspendiéndolas desde LockSuite (Bloqueadas) o el panel.
 
 
 
