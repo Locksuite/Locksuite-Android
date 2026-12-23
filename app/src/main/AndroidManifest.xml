@@ -502,6 +502,68 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- TIENDAS SEGURAS CON IA (WebView confinado + TFLite local bajo demanda en proceso :shopping)
+             Deshabilitadas por defecto; se activan/desactivan por separado desde el panel MDM. -->
+        <activity
+            android:name=".ui.shopping.MercadoLibreShopActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_shop_mercadolibre"
+            android:roundIcon="@drawable/ic_shop_mercadolibre"
+            android:label="Mercado Libre"
+            android:launchMode="singleTask"
+            android:process=":shopping"
+            android:taskAffinity="com.ejemplo.locksuite.shop.mercadolibre"
+            android:excludeFromRecents="false"
+            android:theme="@style/Theme.LockSuite"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|uiMode|layoutDirection|locale"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.shopping.SheinShopActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_shop_shein"
+            android:roundIcon="@drawable/ic_shop_shein"
+            android:label="SHEIN"
+            android:launchMode="singleTask"
+            android:process=":shopping"
+            android:taskAffinity="com.ejemplo.locksuite.shop.shein"
+            android:excludeFromRecents="false"
+            android:theme="@style/Theme.LockSuite"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|uiMode|layoutDirection|locale"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.shopping.AliExpressShopActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_shop_aliexpress"
+            android:roundIcon="@drawable/ic_shop_aliexpress"
+            android:label="AliExpress"
+            android:launchMode="singleTask"
+            android:process=":shopping"
+            android:taskAffinity="com.ejemplo.locksuite.shop.aliexpress"
+            android:excludeFromRecents="false"
+            android:theme="@style/Theme.LockSuite"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|uiMode|layoutDirection|locale"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

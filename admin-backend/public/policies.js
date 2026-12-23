@@ -601,6 +601,20 @@ window.LOCKSUITE_POLICIES = {
       "off": "UNBLOCK_MERCADOLIBRE_CLIPS"
     },
     {
+      "field": "sheinImagesBlocked",
+      "label": "Bloquear imágenes y videos en app SHEIN (DNS)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_SHEIN_IMAGES",
+      "off": "UNBLOCK_SHEIN_IMAGES"
+    },
+    {
+      "field": "aliExpressImagesBlocked",
+      "label": "Bloquear imágenes y videos en app AliExpress (DNS)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_ALIEXPRESS_IMAGES",
+      "off": "UNBLOCK_ALIEXPRESS_IMAGES"
+    },
+    {
       "field": "mercadoPagoBlockOffersAccessibility",
       "label": "Bloquear Ofertas MP (Accesibilidad)",
       "group": "Filtros de Servicios",
@@ -634,6 +648,34 @@ window.LOCKSUITE_POLICIES = {
       "group": "Filtros de Servicios",
       "on": "ENABLE_HIDE_SUSPENDED_APPS",
       "off": "DISABLE_HIDE_SUSPENDED_APPS"
+    },
+    {
+      "field": "safeShoppingEnabled",
+      "label": "Activar Tiendas Seguras con IA (descarga filtro local ~7 MB)",
+      "group": "Tiendas Seguras con IA (WebView)",
+      "on": "ENABLE_SAFE_SHOPPING",
+      "off": "DISABLE_SAFE_SHOPPING"
+    },
+    {
+      "field": "safeShoppingMercadoLibre",
+      "label": "↳ Permitir app Mercado Libre (WebView IA)",
+      "group": "Tiendas Seguras con IA (WebView)",
+      "on": "ENABLE_SAFE_SHOPPING_ML",
+      "off": "DISABLE_SAFE_SHOPPING_ML"
+    },
+    {
+      "field": "safeShoppingShein",
+      "label": "↳ Permitir app SHEIN (WebView IA)",
+      "group": "Tiendas Seguras con IA (WebView)",
+      "on": "ENABLE_SAFE_SHOPPING_SHEIN",
+      "off": "DISABLE_SAFE_SHOPPING_SHEIN"
+    },
+    {
+      "field": "safeShoppingAliExpress",
+      "label": "↳ Permitir app AliExpress (WebView IA)",
+      "group": "Tiendas Seguras con IA (WebView)",
+      "on": "ENABLE_SAFE_SHOPPING_ALIEXPRESS",
+      "off": "DISABLE_SAFE_SHOPPING_ALIEXPRESS"
     }
   ],
   "handledSeparately": [

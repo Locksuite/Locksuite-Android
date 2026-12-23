@@ -57,3 +57,9 @@
 -keep class org.bouncycastle.jcajce.provider.symmetric.Poly1305$* { *; }
 -keep class org.bouncycastle.jcajce.provider.symmetric.TLSKDF$* { *; }
 -dontwarn org.bouncycastle.**
+
+# Keep LiteRT / TFLite classes for JNI runtime (on-demand Safe Shopping AI models)
+-keep class org.tensorflow.lite.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-dontwarn org.tensorflow.lite.**
+-dontwarn com.google.ai.edge.litert.**

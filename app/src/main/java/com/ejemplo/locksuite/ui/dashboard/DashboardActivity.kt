@@ -1297,6 +1297,66 @@ fun PoliciesTabContent(context: Context) {
                         }
                     ),
                     PolicySwitchItem(
+                        key = "sheinImagesBlocked",
+                        label = "Bloquear imágenes y videos en app SHEIN (DNS)",
+                        isChecked = policyManager.isSheinImagesBlocked(),
+                        onCheckedChange = {
+                            policyManager.setSheinImagesBlocked(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "aliExpressImagesBlocked",
+                        label = "Bloquear imágenes y videos en app AliExpress (DNS)",
+                        isChecked = policyManager.isAliExpressImagesBlocked(),
+                        onCheckedChange = {
+                            policyManager.setAliExpressImagesBlocked(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "safeShoppingEnabled",
+                        label = "Tiendas Seguras con IA (WebView, descarga ~7 MB)",
+                        isChecked = policyManager.isSafeShoppingEnabled(),
+                        onCheckedChange = {
+                            policyManager.setSafeShoppingEnabled(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "safeShoppingMercadoLibre",
+                        label = "↳ Permitir app Mercado Libre (WebView IA)",
+                        isChecked = policyManager.isSafeShoppingMercadoLibreEnabled(),
+                        onCheckedChange = {
+                            policyManager.setSafeShoppingMercadoLibreEnabled(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "safeShoppingShein",
+                        label = "↳ Permitir app SHEIN (WebView IA)",
+                        isChecked = policyManager.isSafeShoppingSheinEnabled(),
+                        onCheckedChange = {
+                            policyManager.setSafeShoppingSheinEnabled(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "safeShoppingAliExpress",
+                        label = "↳ Permitir app AliExpress (WebView IA)",
+                        isChecked = policyManager.isSafeShoppingAliExpressEnabled(),
+                        onCheckedChange = {
+                            policyManager.setSafeShoppingAliExpressEnabled(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
                         key = "mercadoPagoBlockOffersAccessibility",
                         label = "Mercado Pago: Bloquear Ofertas (Accesibilidad)",
                         isChecked = policyManager.isMercadoPagoBlockOffersAccessibilityEnabled(),

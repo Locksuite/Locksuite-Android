@@ -317,6 +317,8 @@ class KosherLauncherActivity : ComponentActivity() {
             }
             // Verificación Google confinada como acceso propio (B.147).
             lista.add(GoogleVerifyTile.item(this))
+            // Tiendas Seguras con IA (solo las que el administrador habilitó).
+            lista.addAll(SafeShoppingTiles.enabledItems(this))
             lista.sortedBy { NokiaIconSet.para(it.packageName, it.label).label.lowercase() }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -694,6 +696,8 @@ fun LauncherScreen(
 
         // Verificación Google confinada como ícono propio en la grilla del lanzador kosher (B.147).
         list.add(GoogleVerifyTile.item(context))
+        // Tiendas Seguras con IA (solo las que el administrador habilitó).
+        list.addAll(SafeShoppingTiles.enabledItems(context))
 
         // Ordenar según prioridad solicitada por el usuario:
         // Grupo 1: Galería, Archivos, Música, Grabadora

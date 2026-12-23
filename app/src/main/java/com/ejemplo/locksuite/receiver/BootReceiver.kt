@@ -180,6 +180,8 @@ class BootReceiver : BroadcastReceiver() {
                 val hasWaMediaStrict = prefs?.getBoolean(com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_STRICT, false) == true
                 val hasWaMediaBalanced = prefs?.getBoolean(com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_BALANCED, false) == true
                 val hasMlClipsBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.PREF_KEY, false) == true
+                val hasSheinImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_SHEIN, false) == true
+                val hasAliExpressImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_ALIEXPRESS, false) == true
                 val hasWebViewBlocked = try {
                     com.ejemplo.locksuite.mdm.WebViewBlockManager.getBlockedPackages(context).isNotEmpty()
                 } catch (e: Exception) {
@@ -233,7 +235,8 @@ class BootReceiver : BroadcastReceiver() {
                 }
 
                 isVpnConfigBlocked || hasAdBlocking || hasHageziLists || hasGifsBlocked || hasMapsImagesBlocked ||
-                    hasWaMediaStrict || hasWaMediaBalanced || hasMlClipsBlocked || hasWebViewBlocked ||
+                    hasWaMediaStrict || hasWaMediaBalanced || hasMlClipsBlocked ||
+                    hasSheinImagesBlocked || hasAliExpressImagesBlocked || hasWebViewBlocked ||
                     hasPerAppInternetBlocked || hasMercadoPagoVpnBlock || hasCustomDnsRules ||
                     isWhitelistEnabled || hasWhitelistBlockedApps || hasPlayStoreNoImages || hasSurgicalPlay
             } catch (e: Exception) {

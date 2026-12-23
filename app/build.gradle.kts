@@ -154,6 +154,7 @@ dependencies {
     implementation(libs.bouncycastle.bcprov)
     implementation(libs.bouncycastle.bcpkix)
     implementation(libs.bouncycastle.bctls)
+    implementation(libs.litert)
 }
 
 

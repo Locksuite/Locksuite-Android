@@ -35,6 +35,24 @@ GITHUB_RELEASE_API = (
 )
 PUBLIC_OTA_ORIGIN = "https://ota.locksuite.download"
 
+# Modelos TFLite Apache-2.0 bajo demanda para Tiendas Seguras con IA (no van en el APK)
+ML_MODELS: list[tuple[str, str, int, str, str]] = [
+    (
+        "ml/person_det_v1.tflite",
+        "ml/person_det_v1.tflite",
+        4_563_519,
+        "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
+        "https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/lite-model_efficientdet_lite0_detection_metadata_1.tflite",
+    ),
+    (
+        "ml/person_seg_v1.tflite",
+        "ml/person_seg_v1.tflite",
+        2_780_176,
+        "ff36e24d40547fe9e645e2f4e8745d1876d6e38b332d39a82f0bf0f5d1d561b3",
+        "https://storage.googleapis.com/mediapipe-models/image_segmenter/deeplab_v3/float32/1/deeplab_v3.tflite",
+    ),
+]
+
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
@@ -341,6 +359,47 @@ def main() -> int:
         )
         uploaded += c_up
         skipped += c_skip
+
+    print("\nSincronizando modelos TFLite bajo demanda (Tiendas Seguras IA):")
+    for rel_path, key, expected_size, expected_sha, source_url in ML_MODELS:
+        local_path = PUBLIC_DIR / rel_path
+        if not local_path.is_file() or local_path.stat().st_size != expected_size or sha256_file(local_path) != expected_sha:
+            if args.dry_run:
+                print(f"  [DRY-RUN GET] {source_url} -> {local_path}")
+                uploaded += 1
+                continue
+            local_path.parent.mkdir(parents=True, exist_ok=True)
+            print(f"  [GET] Descargando {rel_path} desde fuente oficial Google...")
+            req = urllib.request.Request(source_url, headers={"User-Agent": "LockSuite-OTA-Sync/1.0"})
+            tmp_path = local_path.with_suffix(".tmp")
+            with urllib.request.urlopen(req, timeout=120) as resp, open(tmp_path, "wb") as out_f:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+            actual_size = tmp_path.stat().st_size
+            actual_sha = sha256_file(tmp_path)
+            if actual_size != expected_size or actual_sha != expected_sha:
+                tmp_path.unlink(missing_ok=True)
+                raise RuntimeError(
+                    f"Verificación fallida para {rel_path}: size={actual_size}/{expected_size} sha={actual_sha}"
+                )
+            tmp_path.replace(local_path)
+        changed = upload_file_if_changed(
+            client=client,
+            bucket=ota_bucket,
+            key=key,
+            local_path=local_path,
+            content_type="application/octet-stream",
+            cache_control="public, max-age=86400",
+            force=args.force,
+            dry_run=args.dry_run,
+        )
+        if changed:
+            uploaded += 1
+        else:
+            skipped += 1
 
     print(f"\n[OK] Sync OTA R2 completo: {uploaded} subido(s), {skipped} sin cambios.")
     if args.verify_https and not args.dry_run:

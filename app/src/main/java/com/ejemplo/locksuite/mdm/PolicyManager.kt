@@ -2310,6 +2310,99 @@ class PolicyManager(private val context: Context) {
         return ok
     }
 
+    // ─────────────────────────────────────────────
+    // SHEIN & ALIEXPRESS — BLOQUEO DNS DE IMÁGENES Y VIDEOS (APPS NATIVAS)
+    // ─────────────────────────────────────────────
+    fun isSheinImagesBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(ShopAppsNoImagesPolicy.PREF_SHEIN, ShopAppsNoImagesPolicy.DEFAULT_SHEIN)
+
+    fun isSheinImagesBlockedEffective(): Boolean =
+        ShopAppsNoImagesPolicy.isEffectivelyActive(
+            switchEnabled = isSheinImagesBlocked(),
+            lockSuiteSuspended = isLockSuiteSuspended(),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+
+    fun setSheinImagesBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(ShopAppsNoImagesPolicy.PREF_SHEIN, enabled)
+
+    fun isAliExpressImagesBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(ShopAppsNoImagesPolicy.PREF_ALIEXPRESS, ShopAppsNoImagesPolicy.DEFAULT_ALIEXPRESS)
+
+    fun isAliExpressImagesBlockedEffective(): Boolean =
+        ShopAppsNoImagesPolicy.isEffectivelyActive(
+            switchEnabled = isAliExpressImagesBlocked(),
+            lockSuiteSuspended = isLockSuiteSuspended(),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+
+    fun setAliExpressImagesBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(ShopAppsNoImagesPolicy.PREF_ALIEXPRESS, enabled)
+
+    // ─────────────────────────────────────────────
+    // TIENDAS SEGURAS CON IA (WEBVIEW CONFINADO + TFLITE BAJO DEMANDA)
+    // ─────────────────────────────────────────────
+    fun isSafeShoppingEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(SafeShoppingPolicy.PREF_ENABLED, SafeShoppingPolicy.DEFAULT_ENABLED)
+
+    fun setSafeShoppingEnabled(enabled: Boolean): Boolean =
+        setSafeShoppingPref(SafeShoppingPolicy.PREF_ENABLED, enabled)
+
+    fun isSafeShoppingMercadoLibreEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(SafeShoppingPolicy.PREF_ML, SafeShoppingPolicy.DEFAULT_ENABLED)
+
+    fun setSafeShoppingMercadoLibreEnabled(enabled: Boolean): Boolean =
+        setSafeShoppingPref(SafeShoppingPolicy.PREF_ML, enabled)
+
+    fun isSafeShoppingSheinEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(SafeShoppingPolicy.PREF_SHEIN, SafeShoppingPolicy.DEFAULT_ENABLED)
+
+    fun setSafeShoppingSheinEnabled(enabled: Boolean): Boolean =
+        setSafeShoppingPref(SafeShoppingPolicy.PREF_SHEIN, enabled)
+
+    fun isSafeShoppingAliExpressEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(SafeShoppingPolicy.PREF_ALIEXPRESS, SafeShoppingPolicy.DEFAULT_ENABLED)
+
+    fun setSafeShoppingAliExpressEnabled(enabled: Boolean): Boolean =
+        setSafeShoppingPref(SafeShoppingPolicy.PREF_ALIEXPRESS, enabled)
+
+    private fun setSafeShoppingPref(prefKey: String, enabled: Boolean): Boolean {
+        if (deferIfSuspended(prefKey, enabled)) return true
+        return try {
+            PrefsHelper.getMdmPrefs(context).edit().putBoolean(prefKey, enabled).apply()
+            syncSafeShoppingComponents()
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    fun syncSafeShoppingComponents() {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        SafeShoppingStateStore.syncFromMainProcess(
+            context = context,
+            enabled = isSafeShoppingEnabled(),
+            ml = isSafeShoppingMercadoLibreEnabled(),
+            shein = isSafeShoppingSheinEnabled(),
+            aliExpress = isSafeShoppingAliExpressEnabled(),
+            purged = prefs.getBoolean("locksuite_purged", false),
+            suspended = isLockSuiteSuspended()
+        )
+    }
+
+    fun disableAllSafeShoppingComponentsAndPurge() {
+        SafeShoppingStateStore.syncFromMainProcess(
+            context = context,
+            enabled = false,
+            ml = false,
+            shein = false,
+            aliExpress = false,
+            purged = true,
+            suspended = true
+        )
+    }
+
     private fun setDnsTogglePref(prefKey: String, enabled: Boolean): Boolean {
         if (deferIfSuspended(prefKey, enabled)) return true
         return try {
@@ -2984,6 +3077,12 @@ class PolicyManager(private val context: Context) {
         dataObj.put("whatsappMediaStrictBlocked", isWhatsAppMediaStrictBlocked())
         dataObj.put("whatsappMediaBalancedBlocked", isWhatsAppMediaBalancedBlocked())
         dataObj.put("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked())
+        dataObj.put("sheinImagesBlocked", isSheinImagesBlocked())
+        dataObj.put("aliExpressImagesBlocked", isAliExpressImagesBlocked())
+        dataObj.put("safeShoppingEnabled", isSafeShoppingEnabled())
+        dataObj.put("safeShoppingMercadoLibre", isSafeShoppingMercadoLibreEnabled())
+        dataObj.put("safeShoppingShein", isSafeShoppingSheinEnabled())
+        dataObj.put("safeShoppingAliExpress", isSafeShoppingAliExpressEnabled())
         dataObj.put("whatsappBlockStatus", isWhatsAppBlockStatusEnabled())
         dataObj.put("whatsappBlockChannels", isWhatsAppBlockChannelsEnabled())
         dataObj.put("mercadoPagoBlockOffersAccessibility", isMercadoPagoBlockOffersAccessibilityEnabled())
@@ -3251,6 +3350,12 @@ class PolicyManager(private val context: Context) {
             setWhatsAppMediaStrictBlocked(dataObj.optBoolean("whatsappMediaStrictBlocked", isWhatsAppMediaStrictBlocked()))
             setWhatsAppMediaBalancedBlocked(dataObj.optBoolean("whatsappMediaBalancedBlocked", isWhatsAppMediaBalancedBlocked()))
             setMercadoLibreClipsBlocked(dataObj.optBoolean("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked()))
+            setSheinImagesBlocked(dataObj.optBoolean("sheinImagesBlocked", isSheinImagesBlocked()))
+            setAliExpressImagesBlocked(dataObj.optBoolean("aliExpressImagesBlocked", isAliExpressImagesBlocked()))
+            setSafeShoppingEnabled(dataObj.optBoolean("safeShoppingEnabled", isSafeShoppingEnabled()))
+            setSafeShoppingMercadoLibreEnabled(dataObj.optBoolean("safeShoppingMercadoLibre", isSafeShoppingMercadoLibreEnabled()))
+            setSafeShoppingSheinEnabled(dataObj.optBoolean("safeShoppingShein", isSafeShoppingSheinEnabled()))
+            setSafeShoppingAliExpressEnabled(dataObj.optBoolean("safeShoppingAliExpress", isSafeShoppingAliExpressEnabled()))
             setSettingsEvasionEnabled(dataObj.optBoolean("settingsEvasionEnabled", isSettingsEvasionEnabled()))
             if (dataObj.has("blockPopularNonKosher")) {
                 val targetPopular = dataObj.optBoolean("blockPopularNonKosher", isBlockPopularNonKosherEnabled())
@@ -4092,6 +4197,7 @@ class PolicyManager(private val context: Context) {
 
         // Auto-curación de apps esenciales/libres (Archivos, Grabadora, Google Chat, Video)
         healRestrictedEssentialApps()
+        syncSafeShoppingComponents()
         timer.mark("permisos y auto-curación")
 
         if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return

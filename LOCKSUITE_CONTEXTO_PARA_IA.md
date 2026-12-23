@@ -3818,20 +3818,48 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   3. Probar el fallback de remoción manual con live auto-polling abriendo Ajustes desde el botón y verificando que continúe solo al llegar a `0`.
   4. Verificar que si algún equipo bloquea `enabled_accessibility_services` bajo Advanced Protection Mode, el aviso aparezca claro en UI y log.
 
+### B.167 — Tiendas Seguras con IA (3 WebViews confinados + TFLite bajo demanda) y bloqueo DNS de imágenes/videos en apps nativas SHEIN y AliExpress (22/12/2026)
+
+- **Auditoría DNS y simulación en Chrome headless CDP (`Fetch.failRequest` simulando Capa 2 DNS):**
+  - **Mercado Libre (`com.mercadolibre`):** videos/clips 100 % separables por DNS (`video-static-clips.mms.mlstatic.com`, `clips.mlstatic.com`, `play.mercadolibre.*`, ya en `MercadoLibreClipsPolicy`). Imágenes **NO** separables por DNS (`http2.mlstatic.com` sirve fotos `D_NQ_NP_*` + 90–117 JS/CSS/fuentes de ML y 26 JS/7 CSS/10 fuentes de Mercado Pago).
+  - **SHEIN (`com.zzkko`):** 100 % separable por DNS (`img.ltwebstatic.com`, `video.ltwebstatic.com`, `imgholder.ltwebstatic.com`, `img.shein.com`, `video.shein.com`) → `0/23` imágenes DOM y `0` recursos core rotos.
+  - **AliExpress (`com.alibaba.aliexpresshd`):** 100 % separable por subdominios específicos (`ae-pic-a1..a4.aliexpress-media.com`, `video.aliexpress-media.com`, `ae01..05.alicdn.com`, `img/gw/sc01..04/cbu01.alicdn.com`, `cloud.video.taobao.com`, `video.alibaba.com`), sin tocar jamás `aliexpress-media.com`, `alicdn.com`, `assets.*` ni `pdp.*` → `0/82` imágenes DOM y `0` recursos core rotos.
+- **Implementación Parte A — Tiendas Seguras con IA (`:shopping` + LiteRT 1.4.2):**
+  - **3 apps independientes** con ícono vectorial propio, `taskAffinity` propio y `android:enabled="false"` por defecto en `AndroidManifest.xml` (`MercadoLibreShopActivity`, `SheinShopActivity`, `AliExpressShopActivity`, todas en `android:process=":shopping"`, más tiles en `SafeShoppingTiles.kt` para el launcher kosher).
+  - **Proceso aislado `:shopping`:** `LockSuiteApplication.onCreate()` llama `WebView.setDataDirectorySuffix("shopping")` (API 28+) y retorna sin inicializar Firebase/VPN/Watchdog/DNS. Estado sincronizado vía archivo atómico `safe_shopping_state.json` + broadcast interno `ACTION_SAFE_SHOPPING_STATE_CHANGED` (`SafeShoppingStateStore.kt`).
+  - **Runtime LiteRT `1.4.2` (`org.tensorflow.lite.Interpreter`):** suma `+6.87 MB` al APK (`6.38 MB` → `13.25 MB` porque AGP empaqueta `.so` sin comprimir: `arm64-v8a` `4.27 MB` + `armeabi-v7a` `2.52 MB`). Los **2 modelos Apache-2.0 (`7.00 MB` total) NO van en el APK**:
+    - `person_det_v1.tflite` (`4,563,519 B`, SHA-256 `2e04c53b...`, Google EfficientDet-Lite0 int8 con `TFLite_Detection_PostProcess`).
+    - `person_seg_v1.tflite` (`2,780,176 B`, SHA-256 `ff36e24d...`, Google DeepLabV3 PASCAL VOC clase 15 = `person`).
+    - Descarga bajo demanda con verificación SHA-256 desde espejos (`ota.locksuite.download/ml/` → Firebase Hosting → Google Cloud Storage) en `SafeShoppingModelManager.kt` + `SafeShoppingModelPrefetchWorker.kt`; se purgan del disco junto con la caché al apagar `safeShoppingEnabled` o purgar LockSuite.
+  - **Censura local en `BodyCensorEngine.kt` + `BodyCensorGeometry.kt` + `SafeShoppingImageInterceptor.kt`:** dos pasadas (`person` umbral `0.25` + segmentación + piel natural con textura local para recortes cerrados/parciales), cajas opacas expandidas y fusionadas o tarjeta neutra `"Imagen protegida"` si cubre ≥ `42 %` / close-up sospechoso (*fail-closed*), caché en disco LRU `30 MB`, `Accept` sin AVIF, fallback `ImageDecoder` (API 28+), CORS correcto y bloqueo duro de videos/Clips/Lives/Feeds + `ServiceWorkerController` guard + `CLEANUP_JS` sin `@JavascriptInterface`.
+  - **4 switches nuevos (todos `false` por defecto en TODOS los perfiles):** `safeShoppingEnabled`, `safeShoppingMercadoLibre`, `safeShoppingShein`, `safeShoppingAliExpress`.
+- **Implementación Parte B — Bloqueo DNS de imágenes y videos en apps nativas (`ShopAppsNoImagesPolicy.kt`):**
+  - **2 switches independientes (ambos `false` por defecto en TODOS los perfiles):** `sheinImagesBlocked` (`BLOCK_SHEIN_IMAGES`/`UNBLOCK_SHEIN_IMAGES`) y `aliExpressImagesBlocked` (`BLOCK_ALIEXPRESS_IMAGES`/`UNBLOCK_ALIEXPRESS_IMAGES`).
+  - Cableados en `PolicyManager.kt`, `KosherVpnService.kt` (antes de `INFRASTRUCTURE`), `BootReceiver.kt`, `CommandProcessor.kt`, `FirebaseDeviceSync.kt`, `DashboardActivity.kt`, `EnrollmentProfiles.kt`, `admin-backend/functions/index.js`, `admin-backend/public/index.html`, `app.js` y `policies.js` (regenerado). No afecta a las Tiendas Seguras con IA porque LockSuite se excluye de su propia VPN.
+- **Espejo R2 (`tools/sync_ota_r2.py` + `tools/sync_panel_r2.py`):** agregado `ML_MODELS` para subir `ml/person_det_v1.tflite` y `ml/person_seg_v1.tflite` a `ota.locksuite.download/ml/` con verificación SHA-256 (ignorados en git por `.gitignore`).
+- **Verificación en PC (`22/12/2026`):**
+  - `.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --no-daemon`: `BUILD SUCCESSFUL`, **71 suites / 750 pruebas / 0 fallos / 0 errores / 0 saltadas** (incluyendo `SafeShoppingPolicyTest` 7/7, `ShopAppsNoImagesPolicyTest` 4/4, `BodyCensorGeometryTest` 8/8). APK release: `13.25 MB`.
+  - 7/7 chequeos de sincronía (`gen_policies_js.py --check`, `check_{command,panel_commands,profile,whitelist,store,diag}_sync.py`) + `node --check` en `index.js`, `app.js`, `celular.js`, `policies.js`: exit `0`.
+- **Pendiente para confirmar en equipo físico antes de tachar `B.167`:**
+  1. Activar `safeShoppingEnabled` + una tienda desde el panel y verificar que descarga los 2 modelos (~7 MB), muestra el ícono propio en el launcher y se abre en tarea separada (`:shopping`) sin afectar memoria de la VPN/Accesibilidad.
+  2. Probar navegación, login, `target="_blank"` y censura local en fotos reales de **Mercado Libre**, **SHEIN** y **AliExpress** (cuerpo entero, cuello para abajo, close-ups y ropa sola en percha); medir latencia por imagen nueva en equipo gama baja (CAT S22 Flip / Qin F21 Pro) y comportamiento anti-bot de SHEIN/AliExpress móvil.
+  3. Apagar `safeShoppingEnabled` y verificar que los 3 íconos desaparecen y se borran `files/safe_shopping_ml/` + `cache/safe_shopping_img_cache/`.
+  4. Activar `sheinImagesBlocked` y `aliExpressImagesBlocked` por separado y confirmar que las apps nativas siguen abriendo, buscando y navegando con `0` imágenes/videos y sin romper nada del resto del celular.
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**22/12 — `B.166`: bypass atómico *Setup-State* (`forceUpdateUserSetupComplete`, Android 12–17), detección de backport `CVE-2025-48633` (`security_patch >= 2025-12-01`), live auto-polling, avisos Android 16/17 (`/installer/` `v=2.2.0`) y actualización de `GUIA_INSTALACION_MDM_CON_CUENTAS_ANDROID.md`.**
+**22/12 — `B.167`: Auditoría DNS (Mercado Libre / SHEIN / AliExpress), 3 Tiendas Seguras con IA (WebView confinado + LiteRT 1.4.2 bajo demanda en `:shopping`) y 2 switches DNS para bloquear imágenes/videos en apps nativas de SHEIN y AliExpress.**
 
 - **Qué se cambió y por qué:**
-  - Se verificaron en AOSP real (`android-11.0.0_r1` → `android-17.0.0_r2`) las dos hipótesis recibidas: (a) `CVE-2025-48633` (`2025-12-01`) **sí** se backporteó a `android-security-14.0.0_r32` y `15.0.0_r20` (corte real `SDK >= 36` o `SDK 33–35` con `security_patch >= 2025-12-01`); (b) `forceUpdateUserSetupComplete(int)` **sí** funciona desde `SHELL_UID` sin `ro.debuggable=1` en Android 12–17 (`MANAGE_PROFILE_AND_DEVICE_OWNERS`) y saltea `hasAccountsOnAnyUser()` cuando se ejecuta antes de deshabilitar autenticadores.
-  - Se compiló `SetupHelper.java` → `assets/setup-helper.dex` (`2.996 bytes`) + módulo embebido `js/setup-helper-dex.js` (`tools/build_setup_helper.py`), se cableó la cascada segura de 4 niveles en `/installer/` (`v=2.2.0`) con transacción shell atómica (`trap '' HUP` + `settings --user 0`), se agregó auto-polling vivo en remoción manual y avisos de **Advanced Protection Mode** (Android 16/17).
-  - Se actualizó `GUIA_INSTALACION_MDM_CON_CUENTAS_ANDROID.md` con toda la comparativa AOSP 11–17, la arquitectura de 4 niveles y los cambios clave de Android 17 (API 37).
-- **Verificación en PC:** `build_setup_helper.py --check`, `node --check` en todos los `.js` del instalador, `test_installer_bypass.js` (todas las pruebas + integridad SHA-256 del `.dex`), `check_command_sync.py`, `check_panel_commands.py` y `test_functions_index.js`. No se tocó Kotlin/APK (sin bump de `versionCode`).
-- **Pendiente en equipo físico:** probar `B.166` en Android 14/15/16/17 reales (incl. Samsung One UI y Xiaomi HyperOS). Ningún ítem `B.*` fue tachado en esta sesión.
+  - Se implementaron 3 apps separadas en WebView confinado (`MercadoLibreShopActivity`, `SheinShopActivity`, `AliExpressShopActivity`, proceso aislado `:shopping`) con censura local de cuerpos enteros y parciales usando dos modelos TFLite Apache-2.0 descargables bajo demanda (`7.00 MB`, verificados por SHA-256 desde `ota.locksuite.download/ml/` → Firebase → GCS; no van dentro del APK y se purgan al desactivar).
+  - Se agregaron 2 switches DNS independientes (`sheinImagesBlocked`, `aliExpressImagesBlocked`) que bloquean exclusivamente los subdominios de fotos/videos verificados de SHEIN y AliExpress sin tocar JS/CSS/APIs ni el resto del celular.
+  - Los 6 switches nuevos arrancan **desactivados (`false`) en todos los perfiles** y están cableados de punta a punta en Android, Cloud Functions, panel clásico, `policies.js` (`celular.html`), Dashboard local y espejo R2.
+- **Verificación en PC:** `:app:testDebugUnitTest :app:assembleRelease` (`BUILD SUCCESSFUL`, **71 suites / 750 pruebas / 0 fallos**, APK release `13.25 MB` — `+6.87 MB` por `libtensorflowlite_jni.so` sin comprimir), `gen_policies_js.py --check`, todos los `check_*_sync.py` y `node --check`.
+- **Pendiente en equipo físico:** probar `B.167` (descarga/purga de modelos, velocidad de censura, anti-bot móvil de SHEIN/AliExpress y switches DNS en apps nativas). Ningún ítem `B.*` fue tachado en esta sesión.
 
 
 

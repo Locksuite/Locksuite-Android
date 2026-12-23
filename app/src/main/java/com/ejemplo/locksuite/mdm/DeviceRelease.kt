@@ -169,6 +169,11 @@ object DeviceRelease {
         } catch (e: Exception) {
             android.util.Log.w(TAG, "No se pudo marcar locksuite_purged: ${e.message}")
         }
+        try {
+            PolicyManager(appCtx).disableAllSafeShoppingComponentsAndPurge()
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "No se pudieron purgar Tiendas Seguras IA: ${e.message}")
+        }
 
         // 8. Cerrar cualquier sesión local abierta.
         try { com.ejemplo.locksuite.security.SessionManager.closeSession() } catch (_: Exception) {}

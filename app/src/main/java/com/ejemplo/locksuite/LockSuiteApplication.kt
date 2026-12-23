@@ -215,6 +215,19 @@ class LockSuiteApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
 
+        // Proceso aislado `:shopping` (Tiendas Seguras con IA):
+        // No inicializa Firebase, VPN, Watchdog, DNS ni ReconcileScheduler.
+        // Además separa la carpeta de datos de WebView (cookies, caché y ServiceWorkerController)
+        // respecto de GoogleVerificationActivity (API 28+).
+        if (isShoppingProcess()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    android.webkit.WebView.setDataDirectorySuffix("shopping")
+                } catch (_: Throwable) {}
+            }
+            return
+        }
+
         // 6/11/2026 (B.110) — Registro de diagnóstico remoto: lo PRIMERO, antes de cualquier otra
         // inicialización, para que queden anotadas también las fallas del arranque. Usa el
         // almacenamiento protegido del dispositivo (anda en Arranque Directo) y nunca lanza.
@@ -293,6 +306,19 @@ class LockSuiteApplication : Application(), Configuration.Provider {
      * almacenamiento ya montado y `onCreate()` hace la inicialización completa por el
      * camino normal.
      */
+    private fun isShoppingProcess(): Boolean {
+        val procName = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Application.getProcessName()
+            } else {
+                java.io.File("/proc/self/cmdline").readText(Charsets.UTF_8).trim('\u0000', ' ', '\n', '\r')
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+        return procName.endsWith(":shopping")
+    }
+
     private fun registerUnlockReceiver() {
         if (unlockReceiver != null) return
         try {
@@ -373,6 +399,9 @@ class LockSuiteApplication : Application(), Configuration.Provider {
                 com.ejemplo.locksuite.mdm.PolicyManager(this).setKosherLauncherComponentEnabled(false)
             } catch (_: Throwable) {}
             try {
+                com.ejemplo.locksuite.mdm.PolicyManager(this).disableAllSafeShoppingComponentsAndPurge()
+            } catch (_: Throwable) {}
+            try {
                 com.ejemplo.locksuite.util.ProcessHealth.cancelAll(this)
             } catch (_: Throwable) {}
             return
@@ -382,6 +411,12 @@ class LockSuiteApplication : Application(), Configuration.Provider {
             com.ejemplo.locksuite.mdm.PolicyManager(this).syncKosherLauncherComponentState()
         } catch (t: Throwable) {
             android.util.Log.w(TAG, "syncKosherLauncherComponentState falló: ${t.message}")
+        }
+
+        try {
+            com.ejemplo.locksuite.mdm.PolicyManager(this).syncSafeShoppingComponents()
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "syncSafeShoppingComponents falló: ${t.message}")
         }
 
         try {

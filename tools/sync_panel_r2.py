@@ -49,6 +49,7 @@ EXT_CONTENT_TYPES: dict[str, str] = {
     ".bat": "application/octet-stream",
     ".txt": "text/plain; charset=utf-8",
     ".md": "text/markdown; charset=utf-8",
+    ".tflite": "application/octet-stream",
 }
 
 

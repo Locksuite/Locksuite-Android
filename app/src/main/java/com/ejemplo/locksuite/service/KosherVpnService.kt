@@ -757,6 +757,8 @@ class KosherVpnService : VpnService() {
     @Volatile private var cachedWaMediaStrict = com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.DEFAULT_STRICT
     @Volatile private var cachedWaMediaBalanced = com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.DEFAULT_BALANCED
     @Volatile private var cachedMlClipsBlocked = com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.DEFAULT_ENABLED
+    @Volatile private var cachedSheinImagesBlocked = com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.DEFAULT_SHEIN
+    @Volatile private var cachedAliExpressImagesBlocked = com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.DEFAULT_ALIEXPRESS
     @Volatile private var cachedSurgicalPlayActive = false
     private val validatedByNetworkHandle = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
     private var hotPrefsListenerRegistered = false
@@ -776,6 +778,8 @@ class KosherVpnService : VpnService() {
             key == com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_STRICT ||
             key == com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_BALANCED ||
             key == com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.PREF_KEY ||
+            key == com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_SHEIN ||
+            key == com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_ALIEXPRESS ||
             key == "surgical_play_active" ||
             key == "play_store_mode" ||
             key == "locksuite_suspended"
@@ -816,6 +820,8 @@ class KosherVpnService : VpnService() {
             cachedWaMediaStrict = policyManager.isWhatsAppMediaStrictBlocked()
             cachedWaMediaBalanced = policyManager.isWhatsAppMediaBalancedBlocked()
             cachedMlClipsBlocked = policyManager.isMercadoLibreClipsBlocked()
+            cachedSheinImagesBlocked = policyManager.isSheinImagesBlockedEffective()
+            cachedAliExpressImagesBlocked = policyManager.isAliExpressImagesBlockedEffective()
             cachedSurgicalPlayActive = com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isActive(this)
         } catch (_: Exception) { }
     }
@@ -1525,6 +1531,34 @@ class KosherVpnService : VpnService() {
             com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.isBlockedPlayDomain(queriedDomain)
         ) {
             android.util.Log.i("KosherVPN", "🚫 BLOQUEADO MERCADO PLAY (DNS): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de imágenes y videos en app nativa SHEIN (solo subdominios de medios).
+        if (cachedSheinImagesBlocked &&
+            com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.isSheinBlockedMediaDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES SHEIN (DNS): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de imágenes y videos en app nativa AliExpress (solo subdominios de medios).
+        if (cachedAliExpressImagesBlocked &&
+            com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.isAliExpressBlockedMediaDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES ALIEXPRESS (DNS): $queriedDomain")
             com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
                 queriedDomain,
                 logPackage,

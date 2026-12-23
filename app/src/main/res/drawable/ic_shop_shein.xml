@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Fondo negro boutique SHEIN -->
+    <path
+        android:fillColor="#111111"
+        android:pathData="M24,10 H84 A14,14 0 0 1 98,24 V84 A14,14 0 0 1 84,98 H24 A14,14 0 0 1 10,84 V24 A14,14 0 0 1 24,10 Z" />
+    <!-- Marco geométrico minimalista -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2E2E2E"
+        android:strokeWidth="2.2"
+        android:pathData="M26,20 H82 A6,6 0 0 1 88,26 V82 A6,6 0 0 1 82,88 H26 A6,6 0 0 1 20,82 V26 A6,6 0 0 1 26,20 Z" />
+    <!-- Letra S geométrica limpia -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M67,37 C63,31 45,30 41,38 C37,46 47,50 55,53 C64,56 71,61 67,70 C63,79 44,79 39,71" />
+    <!-- Sello pequeño verde IA -->
+    <path
+        android:fillColor="#16A34A"
+        android:pathData="M82,73 C88,73 92,77 92,83 C92,89 88,93 82,93 C76,93 72,89 72,83 C72,77 76,73 82,73 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M82,77 L88,79.5 V83.5 C88,86.5 85.2,88.8 82,90 C78.8,88.8 76,86.5 76,83.5 V79.5 Z" />
+</vector>
