@@ -623,6 +623,98 @@ object SelfUpdater {
         }
     }
 
+    /**
+     * Instala directamente una lista de archivos `.apk` (base + splits ya descargados y verificados
+     * por Camino A FDFE) sin contenedor ZIP intermedio, reutilizando los guards Device Owner,
+     * `activeSystemCommits` y `pendingInstallAwaiters` de [SelfUpdater].
+     */
+    suspend fun commitLocalApkFiles(
+        context: Context,
+        packageName: String,
+        label: String,
+        apkFiles: List<Pair<String, File>>,
+        quiet: Boolean = true,
+        isCancelled: (() -> Boolean)? = null,
+        onPhaseChange: ((String) -> Unit)? = null,
+        awaitSystemInstall: Boolean = true
+    ): String? {
+        return withContext(Dispatchers.IO) {
+            val isCancelledCheck = {
+                isCancelled?.invoke() == true || activeCancelled.contains(packageName)
+            }
+            if (isCancelledCheck()) {
+                activeCancelled.remove(packageName)
+                return@withContext "Actualización cancelada"
+            }
+            var temporaryInstallAccessPrepared = false
+            var installCommitSubmitted = false
+            try {
+                onPhaseChange?.invoke("installing")
+                com.ejemplo.locksuite.receiver.PackageReceiver.markStoreInstall(context, packageName)
+
+                if (!prepareTemporaryInstallAccess(context)) {
+                    return@withContext "No se pudieron preparar los permisos temporales de instalación."
+                }
+                temporaryInstallAccessPrepared = true
+
+                val versionBefore = installedVersionCodeOf(context, packageName)
+                val awaiter = if (awaitSystemInstall) {
+                    CompletableDeferred<InstallOutcome>().also { pendingInstallAwaiters[packageName] = it }
+                } else {
+                    null
+                }
+                try {
+                    val suppressReceiverToast = quiet || awaitSystemInstall
+                    markSystemInstallCommitStarted()
+                    try {
+                        SplitApkInstaller.commitApkFiles(
+                            context = context,
+                            packageName = packageName,
+                            apkFiles = apkFiles,
+                            isCancelled = isCancelledCheck,
+                            silent = suppressReceiverToast
+                        )
+                        installCommitSubmitted = true
+                    } catch (e: Throwable) {
+                        onSystemInstallCommitFinished()
+                        throw e
+                    }
+
+                    if (awaiter != null && installCommitSubmitted) {
+                        val outcome = withTimeoutOrNull(180_000L) { awaiter.await() }
+                        if (outcome == null) {
+                            val versionAfter = installedVersionCodeOf(context, packageName)
+                            if (versionAfter <= versionBefore || versionAfter < 0L) {
+                                return@withContext "Tiempo de espera agotado al instalar $label"
+                            }
+                        } else if (outcome.status != PackageInstaller.STATUS_SUCCESS) {
+                            val detail = outcome.message?.takeIf { it.isNotBlank() } ?: "código ${outcome.status}"
+                            return@withContext "Error al instalar $label: $detail"
+                        }
+                    }
+                } finally {
+                    if (awaiter != null) {
+                        pendingInstallAwaiters.remove(packageName, awaiter)
+                    }
+                }
+                null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (temporaryInstallAccessPrepared && !installCommitSubmitted) {
+                    com.ejemplo.locksuite.mdm.PolicyManager(context).restoreInstallRestrictions()
+                }
+                throw e
+            } catch (e: Exception) {
+                if (temporaryInstallAccessPrepared && !installCommitSubmitted) {
+                    com.ejemplo.locksuite.mdm.PolicyManager(context).restoreInstallRestrictions()
+                }
+                if (isCancelledCheck()) "Actualización cancelada"
+                else "Error al instalar $label: ${e.message}"
+            } finally {
+                activeCancelled.remove(packageName)
+            }
+        }
+    }
+
     internal fun prepareTemporaryInstallAccess(context: Context): Boolean {
         try {
             PrefsHelper.getMdmPrefs(context)

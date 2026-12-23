@@ -283,6 +283,38 @@ object BinaryManifestParser {
         return out
     }
 
+    /**
+     * Escanea únicamente el `RES_STRING_POOL_TYPE` inicial del `AndroidManifest.xml` binario
+     * para detectar si contiene un identificador (p. ej. `com.pairip.licensecheck`), sin alterar [parse].
+     */
+    fun containsString(bytes: ByteArray?, needle: String): Boolean {
+        if (bytes == null || bytes.size < 16 || needle.isEmpty()) return false
+        return try {
+            if (u16(bytes, 0) != RES_XML_TYPE) return false
+            val headerSize = u16(bytes, 2)
+            val declaredSize = u32(bytes, 4)
+            if (headerSize < 8 || declaredSize < 16L) return false
+            val fileSize = minOf(bytes.size.toLong(), declaredSize).toInt()
+            var off = headerSize
+            while (off + 8 <= fileSize) {
+                val chunkType = u16(bytes, off)
+                val chunkHdrSize = u16(bytes, off + 2)
+                val chunkSizeLong = u32(bytes, off + 4)
+                if (chunkSizeLong < 8L || off.toLong() + chunkSizeLong > fileSize.toLong()) break
+                val chunkSize = chunkSizeLong.toInt()
+                val chunkEnd = off + chunkSize
+                if (chunkType == RES_STRING_POOL_TYPE && chunkHdrSize >= 28 && off + 28 <= chunkEnd) {
+                    val strings = parseStringPool(bytes, off, chunkHdrSize, chunkEnd)
+                    return strings.any { it.contains(needle, ignoreCase = true) }
+                }
+                off = chunkEnd
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun u16(b: ByteArray, off: Int): Int =
         (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
 

@@ -162,6 +162,10 @@ class PlayStoreActivity : Activity() {
     private val sentHere = ArrayList<AppRequestManager.Solicitud>()
     private var requestsLoadedAt = 0L
 
+    @Volatile private var liveFdfeDetails: Map<String, com.ejemplo.locksuite.store.fdfe.FdfeAppDetails> = emptyMap()
+    @Volatile private var bulkRefreshRunning = false
+    private var lastBulkRefreshAt = 0L
+
     private val refreshRunnable = Runnable { refresh() }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -187,6 +191,7 @@ class PlayStoreActivity : Activity() {
         lang = LocaleManager.getLang()
         rtl = PlayStoreText.isRtl(lang)
         worker = Executors.newSingleThreadExecutor()
+        liveFdfeDetails = com.ejemplo.locksuite.store.fdfe.FdfeSessionCache.loadBulkDetails(applicationContext)
         if (savedInstanceState != null) {
             filterQuery = savedInstanceState.getString("state_filter_query", "").orEmpty()
             pendingRestoreScrollY = savedInstanceState.getInt("state_scroll_y", 0)
@@ -250,6 +255,7 @@ class PlayStoreActivity : Activity() {
             FirebaseDeviceSync.pullStoreIfStaleAsync(applicationContext)
         } catch (_: Exception) {
         }
+        maybeRefreshFdfeBulkDetails(forceRefresh = false)
     }
 
     override fun onResume() {
@@ -575,6 +581,61 @@ class PlayStoreActivity : Activity() {
     // RECARGA DE CATÁLOGO Y LECTURA EN SEGUNDO PLANO
     // ─────────────────────────────────────────────────────────────────────────
 
+    private fun maybeRefreshFdfeBulkDetails(forceRefresh: Boolean) {
+        val now = System.currentTimeMillis()
+        if (bulkRefreshRunning) return
+        if (!forceRefresh && (now - lastBulkRefreshAt) < 10L * 60_000L && liveFdfeDetails.isNotEmpty()) return
+        val ctx = applicationContext
+        val exec = worker ?: return
+        bulkRefreshRunning = true
+        lastBulkRefreshAt = now
+        try {
+            exec.execute {
+                try {
+                    val open = PlayStoreManager.isOpen(ctx)
+                    val catalogApps = if (open) PlayStoreManager.listed(ctx) else emptyList()
+                    val serverPkgs = AuroraStoreManager.packages(ctx)
+                    val installedSnapshots = collectInstalledSnapshots(ctx, serverPkgs)
+                    val pkgs = LinkedHashSet<String>()
+                    catalogApps.forEach {
+                        val sp = serverPkgs[it.packageName]
+                        if (sp?.primarySource != "custom") pkgs.add(it.packageName)
+                    }
+                    installedSnapshots.forEach { snap ->
+                        if (!UnifiedStoreLogic.isExcludedInstalledApp(snap)) {
+                            val sp = serverPkgs[snap.packageName]
+                            if (sp?.primarySource != "custom") pkgs.add(snap.packageName)
+                        }
+                    }
+                    if (pkgs.isNotEmpty()) {
+                        val out = kotlinx.coroutines.runBlocking {
+                            com.ejemplo.locksuite.store.fdfe.FdfeClient.getBulkDetails(
+                                context = ctx,
+                                packages = pkgs.toList(),
+                                forceRefresh = forceRefresh
+                            )
+                        }
+                        if (out is com.ejemplo.locksuite.store.fdfe.FdfeClient.Outcome.Ok) {
+                            liveFdfeDetails = out.value
+                            ui.post {
+                                if (!isFinishing && !isDestroyed) {
+                                    lastSignature = ""
+                                    scheduleRefresh(50L)
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "bulkDetails background falló: ${e.message}")
+                } finally {
+                    bulkRefreshRunning = false
+                }
+            }
+        } catch (_: Exception) {
+            bulkRefreshRunning = false
+        }
+    }
+
     private fun forceReloadCatalog() {
         if (syncingRemote) return
         syncingRemote = true
@@ -592,48 +653,34 @@ class PlayStoreActivity : Activity() {
                 } catch (_: Exception) {
                     false
                 }
-                var missingSyncedCount = 0
+                var bulkUpdated = false
                 try {
-                    val prefs = PrefsHelper.getMdmPrefs(ctx)
-                    val now = System.currentTimeMillis()
-                    val lastMissingAt = prefs.getLong(KEY_LAST_MISSING_SYNC_AT, 0L)
-                    if (now < lastMissingAt || (now - lastMissingAt) >= MISSING_SYNC_COOLDOWN_MS) {
-                        val open = PlayStoreManager.isOpen(ctx)
-                        val catalogApps = if (open) PlayStoreManager.listed(ctx) else emptyList()
-                        val serverPkgs = AuroraStoreManager.packages(ctx)
-                        val abis = AuroraStoreManager.deviceAbis()
-                        val installedSnapshots = collectInstalledSnapshots(ctx, serverPkgs)
-                        val tmpRows = UnifiedStoreLogic.buildRows(
-                            storeOpen = open,
-                            catalogApps = catalogApps,
-                            installedApps = installedSnapshots,
-                            serverPackages = serverPkgs,
-                            deviceAbis = abis,
-                            deviceSdk = Build.VERSION.SDK_INT
-                        )
-                        val missing = UnifiedStoreLogic.missingServerPackages(
-                            rows = tmpRows,
-                            serverPackages = serverPkgs,
-                            deviceAbis = abis,
-                            deviceSdk = Build.VERSION.SDK_INT
-                        )
-                        if (missing.isNotEmpty()) {
-                            prefs.edit().putLong(KEY_LAST_MISSING_SYNC_AT, now).apply()
-                            ui.post {
-                                if (!isFinishing && !isDestroyed) {
-                                    Toast.makeText(
-                                        this,
-                                        PlayStoreText.t(PlayStoreText.Key.CHECKING_INSTALLED, lang),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                            missingSyncedCount = FirebaseDeviceSync.requestServerSyncMissing(
+                    val open = PlayStoreManager.isOpen(ctx)
+                    val catalogApps = if (open) PlayStoreManager.listed(ctx) else emptyList()
+                    val serverPkgs = AuroraStoreManager.packages(ctx)
+                    val installedSnapshots = collectInstalledSnapshots(ctx, serverPkgs)
+                    val pkgs = LinkedHashSet<String>()
+                    catalogApps.forEach {
+                        if (serverPkgs[it.packageName]?.primarySource != "custom") pkgs.add(it.packageName)
+                    }
+                    installedSnapshots.forEach { snap ->
+                        if (!UnifiedStoreLogic.isExcludedInstalledApp(snap) &&
+                            serverPkgs[snap.packageName]?.primarySource != "custom"
+                        ) {
+                            pkgs.add(snap.packageName)
+                        }
+                    }
+                    if (pkgs.isNotEmpty()) {
+                        val out = kotlinx.coroutines.runBlocking {
+                            com.ejemplo.locksuite.store.fdfe.FdfeClient.getBulkDetails(
                                 context = ctx,
-                                packages = missing,
-                                deviceAbis = abis,
-                                deviceSdk = Build.VERSION.SDK_INT
+                                packages = pkgs.toList(),
+                                forceRefresh = true
                             )
+                        }
+                        if (out is com.ejemplo.locksuite.store.fdfe.FdfeClient.Outcome.Ok) {
+                            liveFdfeDetails = out.value
+                            bulkUpdated = true
                         }
                     }
                 } catch (_: Exception) {
@@ -647,7 +694,7 @@ class PlayStoreActivity : Activity() {
                         requestsLoadedAt = 0L
                         lastSignature = ""
                         refresh()
-                        if (ok || missingSyncedCount > 0) {
+                        if (ok || bulkUpdated) {
                             Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.SYNC_DONE, lang), Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -747,7 +794,10 @@ class PlayStoreActivity : Activity() {
                         playForcedPackages = playForced,
                         serversForcedPackages = serversForced,
                         activeSurgicalPkg = activeSurgical,
-                        activeSurgicalProgress = activeSurgicalPct
+                        activeSurgicalProgress = activeSurgicalPct,
+                        liveFdfeDetails = liveFdfeDetails,
+                        fdfeDirectEnabled = true,
+                        playAvailable = playAvailable
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "No se pudo armar la Tienda: ${e.message}", e)
@@ -1310,21 +1360,55 @@ class PlayStoreActivity : Activity() {
     private fun onAction(row: StoreRowModel) {
         when (row.action) {
             RowAction.INSTALL_SILENT -> {
-                val (res, err) = AuroraStoreManager.enqueueInstallOrUpdate(applicationContext, row.packageName)
-                if (err != null) {
-                    Toast.makeText(this, err, Toast.LENGTH_LONG).show()
-                } else if (res == StoreInstallCore.EnqueueResult.QUEUED) {
-                    Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.ADDED_TO_QUEUE, lang), Toast.LENGTH_SHORT).show()
+                if (row.source == "play_direct") {
+                    val playAvail = snapshot?.playAvailable == true
+                    val res = StoreInstallManager.enqueuePlayDirectOrFallback(
+                        context = applicationContext,
+                        packageName = row.packageName,
+                        label = row.label,
+                        isUpdate = false,
+                        fallbackVariant = row.variant,
+                        checkPairIp = playAvail && !row.userForcedServers
+                    )
+                    if (res == StoreInstallCore.EnqueueResult.QUEUED) {
+                        Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.ADDED_TO_QUEUE, lang), Toast.LENGTH_SHORT).show()
+                    } else if (res == StoreInstallCore.EnqueueResult.REJECTED) {
+                        Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.BUSY_INSTALLING, lang), Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val (res, err) = AuroraStoreManager.enqueueInstallOrUpdate(applicationContext, row.packageName)
+                    if (err != null) {
+                        Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                    } else if (res == StoreInstallCore.EnqueueResult.QUEUED) {
+                        Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.ADDED_TO_QUEUE, lang), Toast.LENGTH_SHORT).show()
+                    }
                 }
                 lastSignature = ""
                 scheduleRefresh(120L)
             }
             RowAction.UPDATE_SILENT -> {
-                val (res, err) = AuroraStoreManager.enqueueSilentUpdate(applicationContext, row.packageName, row.variant, row.label)
-                if (err != null) {
-                    Toast.makeText(this, err, Toast.LENGTH_LONG).show()
-                } else if (res == StoreInstallCore.EnqueueResult.QUEUED) {
-                    Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.ADDED_TO_QUEUE, lang), Toast.LENGTH_SHORT).show()
+                if (row.source == "play_direct") {
+                    val playAvail = snapshot?.playAvailable == true
+                    val res = StoreInstallManager.enqueuePlayDirectOrFallback(
+                        context = applicationContext,
+                        packageName = row.packageName,
+                        label = row.label,
+                        isUpdate = true,
+                        fallbackVariant = row.variant,
+                        checkPairIp = playAvail && !row.userForcedServers
+                    )
+                    if (res == StoreInstallCore.EnqueueResult.QUEUED) {
+                        Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.ADDED_TO_QUEUE, lang), Toast.LENGTH_SHORT).show()
+                    } else if (res == StoreInstallCore.EnqueueResult.REJECTED) {
+                        Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.BUSY_INSTALLING, lang), Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val (res, err) = AuroraStoreManager.enqueueSilentUpdate(applicationContext, row.packageName, row.variant, row.label)
+                    if (err != null) {
+                        Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                    } else if (res == StoreInstallCore.EnqueueResult.QUEUED) {
+                        Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.ADDED_TO_QUEUE, lang), Toast.LENGTH_SHORT).show()
+                    }
                 }
                 lastSignature = ""
                 scheduleRefresh(120L)
@@ -1433,11 +1517,35 @@ class PlayStoreActivity : Activity() {
 
     private fun onUpdateAllClicked() {
         val rows = snapshot?.rows ?: return
-        val (count, err) = AuroraStoreManager.startUpdateAllRows(applicationContext, rows)
-        if (err != null) {
-            Toast.makeText(this, err, Toast.LENGTH_LONG).show()
-        } else {
+        val updatable = UnifiedStoreLogic.silentUpdatableRows(rows)
+        if (updatable.isEmpty()) return
+        val playAvail = snapshot?.playAvailable == true
+        var count = 0
+        for (row in updatable) {
+            if (row.source == "play_direct") {
+                val res = StoreInstallManager.enqueuePlayDirectOrFallback(
+                    context = applicationContext,
+                    packageName = row.packageName,
+                    label = row.label,
+                    isUpdate = true,
+                    fallbackVariant = row.variant,
+                    checkPairIp = playAvail && !row.userForcedServers
+                )
+                if (res == StoreInstallCore.EnqueueResult.STARTED || res == StoreInstallCore.EnqueueResult.QUEUED) {
+                    count++
+                }
+            } else {
+                val v = row.variant ?: continue
+                val (res, err) = AuroraStoreManager.enqueueSilentUpdate(applicationContext, row.packageName, v, row.label)
+                if (err == null && (res == StoreInstallCore.EnqueueResult.STARTED || res == StoreInstallCore.EnqueueResult.QUEUED)) {
+                    count++
+                }
+            }
+        }
+        if (count > 0) {
             Toast.makeText(this, "Iniciando $count actualización(es) en silencio…", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.BUSY_INSTALLING, lang), Toast.LENGTH_LONG).show()
         }
         lastSignature = ""
         scheduleRefresh(150L)
@@ -1491,7 +1599,11 @@ class PlayStoreActivity : Activity() {
     }
 
     private fun showSilentFailedPlayOfferDialog(failure: StoreInstallManager.InstallFailure) {
-        val prefix = "${failure.label}: ${failure.error}\n\n${PlayStoreText.t(PlayStoreText.Key.SILENT_FAILED_PLAY_PROMPT, lang)}"
+        val prefix = if (failure.isPairIp) {
+            "${failure.label}\n\n${PlayStoreText.t(PlayStoreText.Key.PAIRIP_DIALOG_BODY, lang)}"
+        } else {
+            "${failure.label}: ${failure.error}\n\n${PlayStoreText.t(PlayStoreText.Key.SILENT_FAILED_PLAY_PROMPT, lang)}"
+        }
         showPlayFallbackDialog(
             packageName = failure.packageName,
             label = failure.label,

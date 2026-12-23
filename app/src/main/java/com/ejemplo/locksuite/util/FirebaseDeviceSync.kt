@@ -1977,6 +1977,117 @@ object FirebaseDeviceSync {
         }
     }
 
+    data class FdfeDispenserResponse(
+        val session: com.ejemplo.locksuite.store.fdfe.FdfeSession?,
+        val errorCode: String? = null,
+        val errorMessage: String? = null,
+        val retryAfterSec: Int = 0,
+        val httpStatus: Int = 0
+    )
+
+    /**
+     * Envía POST JSON a `auroraStore` priorizando el espejo propio Cloudflare/Hosting con timeout corto
+     * (evita bloqueos de filtros tipo Techloq sobre `*.run.app`) para solicitudes rápidas del Dispenser.
+     */
+    private fun postAuroraDispenserJson(
+        idToken: String,
+        reqJson: org.json.JSONObject,
+        readTimeoutMs: Int = 25_000
+    ): Pair<Int, org.json.JSONObject> {
+        return try {
+            postAuroraStoreSingleUrl(URL_AURORA_STORE_RESCUE, idToken, reqJson, readTimeoutMs)
+        } catch (e: Exception) {
+            android.util.Log.w("FirebaseDeviceSync", "Dispenser panel.locksuite.download falló (${e.message}); probando Hosting")
+            try {
+                postAuroraStoreSingleUrl(URL_AURORA_STORE_HOSTING, idToken, reqJson, readTimeoutMs)
+            } catch (e2: Exception) {
+                android.util.Log.w("FirebaseDeviceSync", "Dispenser Hosting falló (${e2.message}); probando Cloud Run")
+                postAuroraStoreSingleUrl(URL_AURORA_STORE, idToken, reqJson, readTimeoutMs)
+            }
+        }
+    }
+
+    /** Solicita al servidor un token temporal FDFE de Google Play para este equipo (Camino A). */
+    fun dispenseFdfeToken(
+        context: Context,
+        profile: com.ejemplo.locksuite.store.fdfe.FdfeDeviceProfile,
+        excludeSlot: String? = null,
+        forceRefresh: Boolean = false
+    ): FdfeDispenserResponse {
+        val ctx = context.applicationContext
+        val idToken = getBlockingIdToken()
+            ?: return FdfeDispenserResponse(null, "NO_AUTH", "Sin sesión Firebase del dispositivo.")
+        return try {
+            val specs = org.json.JSONObject().apply {
+                put("sdkInt", profile.sdkInt)
+                put("abis", org.json.JSONArray(profile.abis))
+                put("densityDpi", profile.densityDpi)
+                put("screenWidth", profile.screenWidth)
+                put("screenHeight", profile.screenHeight)
+                put("locale", profile.locale)
+            }
+            val req = org.json.JSONObject().apply {
+                put("action", "dispenseToken")
+                put("deviceId", deviceId(ctx))
+                put("deviceSpecs", specs)
+                if (!excludeSlot.isNullOrBlank()) put("excludeSlot", excludeSlot)
+                if (forceRefresh) put("forceRefresh", true)
+            }
+            val (code, resp) = postAuroraDispenserJson(idToken, req, readTimeoutMs = 25_000)
+            if (code !in 200..299 || !resp.optBoolean("success", false)) {
+                return FdfeDispenserResponse(
+                    session = null,
+                    errorCode = resp.optString("code").ifBlank { "HTTP_$code" },
+                    errorMessage = resp.optString("error").ifBlank { "Error del servidor (HTTP $code)" },
+                    retryAfterSec = resp.optInt("retryAfterSec", 0),
+                    httpStatus = code
+                )
+            }
+            val session = com.ejemplo.locksuite.store.fdfe.FdfeSession(
+                authToken = resp.optString("authToken"),
+                gsfId = resp.optString("gsfId"),
+                consistencyToken = resp.optString("consistencyToken"),
+                deviceConfigToken = resp.optString("deviceConfigToken"),
+                dfeCookie = resp.optString("dfeCookie"),
+                userAgent = resp.optString("userAgent"),
+                locale = resp.optString("locale").ifBlank { "es-AR" },
+                expiresAtMs = resp.optLong("expiresAt", System.currentTimeMillis() + 35L * 60_000L),
+                accountSlot = resp.optString("accountSlot")
+            )
+            if (session.authToken.isBlank() || session.gsfId.isBlank() || session.userAgent.isBlank()) {
+                return FdfeDispenserResponse(null, "INVALID_RESPONSE", "Respuesta incompleta del dispenser.", httpStatus = code)
+            }
+            FdfeDispenserResponse(session = session, httpStatus = code)
+        } catch (e: Exception) {
+            android.util.Log.w("FirebaseDeviceSync", "dispenseFdfeToken: ${e.message}")
+            FdfeDispenserResponse(null, "NETWORK", e.message ?: "Error de red solicitando sesión Google Play.")
+        }
+    }
+
+    /** Notifica al servidor un error 429/403/401 en un slot del pool para activar el circuit breaker. */
+    fun reportDispenserFailure(
+        context: Context,
+        accountSlot: String,
+        httpStatus: Int,
+        reason: String
+    ) {
+        if (accountSlot.isBlank()) return
+        val ctx = context.applicationContext
+        val idToken = getBlockingIdToken() ?: return
+        try {
+            val req = org.json.JSONObject().apply {
+                put("action", "reportDispenserFailure")
+                put("deviceId", deviceId(ctx))
+                put("accountSlot", accountSlot)
+                put("httpStatus", httpStatus)
+                put("reason", reason.take(180))
+            }
+            postAuroraDispenserJson(idToken, req, readTimeoutMs = 10_000)
+        } catch (e: Exception) {
+            android.util.Log.w("FirebaseDeviceSync", "reportDispenserFailure: ${e.message}")
+        }
+    }
+
     /**
      * Envía POST JSON a `auroraStore` probando primero Cloud Run directo (180 s) y cayendo a
      * Hosting `/api/auroraStore` (65 s) si un filtro de red (ej. Techloq) bloquea `*.run.app`.
@@ -2241,6 +2352,9 @@ object FirebaseDeviceSync {
             child.child("access").getValue(String::class.java)?.let { o.put("access", it) }
             child.child("status").getValue(String::class.java)?.let { o.put("status", it) }
             child.child("iconUrl").getValue(String::class.java)?.let { o.put("iconUrl", it) }
+            if (child.child("requiresPlayLicense").getValue(Boolean::class.java) == true) {
+                o.put("requiresPlayLicense", true)
+            }
             o.put("allow", org.json.JSONArray(
                 child.child("allow").children.mapNotNull { it.getValue(String::class.java) }
             ))

@@ -278,10 +278,136 @@ function buildCheckinProto(profile, nowMs = Date.now()) {
   };
 }
 
+const DPI_BUCKETS = [160, 240, 320, 480, 640];
+const ALLOWED_ABIS = new Set(["arm64-v8a", "armeabi-v7a", "armeabi", "x86_64", "x86"]);
+const LOCALE_MAP = {
+  es: { locale: "es_AR", acceptLanguage: "es-AR" },
+  en: { locale: "en_US", acceptLanguage: "en-US" },
+  he: { locale: "iw_IL", acceptLanguage: "he-IL" },
+  pt: { locale: "pt_BR", acceptLanguage: "pt-BR" },
+};
+const SDK_RELEASE_MAP = {
+  24: { release: "7.0", buildId: "NRD90M" },
+  25: { release: "7.1.1", buildId: "NMF26O" },
+  26: { release: "8.0.0", buildId: "OPR6.170623.012" },
+  27: { release: "8.1.0", buildId: "OPM1.171019.011" },
+  28: { release: "9", buildId: "PQ3A.190801.002" },
+  29: { release: "10", buildId: "QP1A.190711.020" },
+  30: { release: "11", buildId: "RP1A.200720.011" },
+  31: { release: "12", buildId: "SP1A.210812.015" },
+  32: { release: "12", buildId: "SQ3A.220705.003" },
+  33: { release: "13", buildId: "TP1A.220624.014" },
+  34: { release: "14", buildId: "UP1A.231005.007" },
+  35: { release: "15", buildId: "AP3A.241005.015" },
+  36: { release: "16", buildId: "BP1A.250305.019" },
+};
+
+function clampInt(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function quantizeDpi(rawDpi) {
+  const dpi = clampInt(rawDpi, 120, 640, 480);
+  let best = DPI_BUCKETS[0];
+  let bestDiff = Math.abs(dpi - best);
+  for (const b of DPI_BUCKETS) {
+    const diff = Math.abs(dpi - b);
+    if (diff < bestDiff) {
+      best = b;
+      bestDiff = diff;
+    }
+  }
+  return best;
+}
+
+function normalizeDeviceSpecs(raw = {}) {
+  const rawAbis = Array.isArray(raw.abis) ? raw.abis : [];
+  const cleanAbis = [];
+  for (const a of rawAbis) {
+    if (typeof a !== "string") continue;
+    const t = a.trim().toLowerCase();
+    if (ALLOWED_ABIS.has(t) && !cleanAbis.includes(t)) cleanAbis.push(t);
+  }
+  const hasArm64 = cleanAbis.includes("arm64-v8a");
+  const abiKey = cleanAbis.length === 0 ? "arm64_v8a" : (hasArm64 ? "arm64_v8a" : "armeabi_v7a");
+  const nativePlatform = cleanAbis.length > 0
+    ? cleanAbis
+    : (abiKey === "arm64_v8a" ? ["arm64-v8a", "armeabi-v7a", "armeabi"] : ["armeabi-v7a", "armeabi"]);
+
+  const sdk = clampInt(raw.sdkInt, 24, 36, 34);
+  const dpiBucket = quantizeDpi(raw.densityDpi);
+
+  const rawLoc = typeof raw.locale === "string" ? raw.locale.trim().toLowerCase() : "es";
+  let lang = rawLoc.split(/[-_]/)[0] || "es";
+  if (lang === "iw") lang = "he";
+  if (!Object.prototype.hasOwnProperty.call(LOCALE_MAP, lang)) lang = "es";
+  const locInfo = LOCALE_MAP[lang];
+
+  const screenWidth = clampInt(raw.screenWidth, 240, 2160, abiKey === "arm64_v8a" ? 1080 : 720);
+  const screenHeight = clampInt(raw.screenHeight, 320, 3840, abiKey === "arm64_v8a" ? 2221 : 1600);
+  const smallestScreenWidthDP = clampInt(
+    Math.round((Math.min(screenWidth, screenHeight) * 160) / dpiBucket),
+    240,
+    960,
+    360
+  );
+
+  const profileKey = `${abiKey}_sdk${sdk}_dpi${dpiBucket}_${lang}`;
+  return {
+    abiKey,
+    nativePlatform,
+    sdk,
+    dpiBucket,
+    lang,
+    locale: locInfo.locale,
+    acceptLanguage: locInfo.acceptLanguage,
+    screenWidth,
+    screenHeight,
+    smallestScreenWidthDP,
+    profileKey,
+  };
+}
+
+function buildCustomDeviceProfile(rawSpecs = {}) {
+  const norm = normalizeDeviceSpecs(rawSpecs);
+  const base = DEVICE_PROFILES[norm.abiKey] || DEVICE_PROFILES.arm64_v8a;
+  const relMeta = SDK_RELEASE_MAP[norm.sdk] || SDK_RELEASE_MAP[34];
+  const baseDc = base.deviceConfiguration || {};
+  const nextFingerprint = String(base.fingerprint || "").replace(
+    /:[0-9.]+\/[^/]+\//,
+    `:${relMeta.release}/${relMeta.buildId}/`
+  );
+  return {
+    ...base,
+    key: norm.profileKey,
+    profileKey: norm.profileKey,
+    primaryAbi: norm.nativePlatform[0],
+    abis: [...norm.nativePlatform],
+    sdkVersion: norm.sdk,
+    release: relMeta.release,
+    buildId: relMeta.buildId,
+    fingerprint: nextFingerprint,
+    locale: norm.locale,
+    acceptLanguage: norm.acceptLanguage,
+    deviceConfiguration: {
+      ...baseDc,
+      nativePlatform: [...norm.nativePlatform],
+      screenDensity: norm.dpiBucket,
+      screenWidth: norm.screenWidth,
+      screenHeight: norm.screenHeight,
+      smallestScreenWidthDP: norm.smallestScreenWidthDP,
+    },
+  };
+}
+
 module.exports = {
   DEVICE_PROFILES,
   SDK_COMPAT_DEFS,
   compatProfileKeyForSdk,
+  normalizeDeviceSpecs,
+  buildCustomDeviceProfile,
   buildUserAgent,
   buildCheckinProto,
 };

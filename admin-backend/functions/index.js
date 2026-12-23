@@ -8,6 +8,7 @@ const wakePolicy = require("./wake_policy");
 const auroraDevices = require("./aurora_devices");
 const auroraGPlay = require("./aurora_gplay");
 const auroraSync = require("./aurora_sync");
+const auroraDispenser = require("./aurora_dispenser");
 
 const FUNCTION_OPTIONS = {
   region: "us-central1",
@@ -760,7 +761,10 @@ exports.sendCommandV8 = onRequest(FUNCTION_OPTIONS, async (req, res) => {
         admin.database().ref(`auroraStore/packages/${pkgKey}`).once("value"),
         admin.database().ref(`storeApps/${pkgKey}`).once("value"),
       ]);
-      if (!isValidRemoteInstallSource(auroraSnap.val(), classicSnap.val())) {
+      const devVc = Number(getDeviceField(deviceData, "versionCode", 0)) || 0;
+      const canUseDirectPlay =
+        devVc >= 193 && (await auroraDispenser.hasConfiguredAccount(admin.database()));
+      if (!isValidRemoteInstallSource(auroraSnap.val(), classicSnap.val()) && !canUseDirectPlay) {
         res.status(412).json({
           error: `La app '${pkg}' todavía no está descargada y verificada en el servidor. Sincronizala primero en Tienda Aurora o subila con huella SHA-256.`,
         });
@@ -1330,8 +1334,63 @@ exports.auroraStore = onRequest(
       const body = req.body || {};
       const action = typeof body.action === "string" ? body.action.trim() : "";
 
+      if (action === "dispenseToken") {
+        const { deviceId } = await verifyDeviceSyncCaller(req, db, body);
+        const specs = body.deviceSpecs && typeof body.deviceSpecs === "object" ? body.deviceSpecs : {};
+        const out = await auroraDispenser.dispenseToken({
+          db,
+          deviceId,
+          deviceSpecs: specs,
+          excludeSlot: typeof body.excludeSlot === "string" ? body.excludeSlot : "",
+          forceRefresh: !!body.forceRefresh,
+        });
+        if (!out.ok) {
+          const payload = { error: out.error || "No se pudo obtener sesión de Google Play.", code: out.code || "DISPENSER_ERROR" };
+          if (out.retryAfterSec) payload.retryAfterSec = out.retryAfterSec;
+          res.status(out.status || 503).json(payload);
+          return;
+        }
+        res.json({
+          success: true,
+          authToken: out.authToken,
+          gsfId: out.gsfId,
+          consistencyToken: out.consistencyToken,
+          deviceConfigToken: out.deviceConfigToken,
+          dfeCookie: out.dfeCookie,
+          userAgent: out.userAgent,
+          locale: out.locale,
+          expiresAt: out.expiresAt,
+          accountSlot: out.accountSlot,
+        });
+        return;
+      }
+
+      if (action === "reportDispenserFailure") {
+        const { deviceId } = await verifyDeviceSyncCaller(req, db, body);
+        const out = await auroraDispenser.reportDispenserFailure({
+          db,
+          deviceId,
+          accountSlot: typeof body.accountSlot === "string" ? body.accountSlot : "",
+          httpStatus: Number(body.httpStatus || 0),
+          reason: typeof body.reason === "string" ? body.reason : "",
+        });
+        if (!out.ok) {
+          const payload = { error: out.error || "Solicitud inválida." };
+          if (out.retryAfterSec) payload.retryAfterSec = out.retryAfterSec;
+          res.status(out.status || 400).json(payload);
+          return;
+        }
+        res.json({ success: true });
+        return;
+      }
+
       if (action === "deviceSyncPackage") {
         const { deviceId, dev } = await verifyDeviceSyncCaller(req, db, body);
+        const disableLegacy = (await db.ref(`${AURORA_META_PATH}/disableLegacyDeviceSync`).once("value")).val() === true;
+        if (disableLegacy) {
+          res.json({ success: true, skipped: true, reason: "direct_play_mode", result: { ok: false, skipped: true }, packageData: null });
+          return;
+        }
         const pkg = typeof body.packageName === "string" ? body.packageName.trim() : "";
         if (!pkg || pkg.length > 200 || !CLASSIC_PKG_RE.test(pkg)) {
           res.status(400).json({ error: "Nombre de paquete inválido." });
@@ -1492,6 +1551,11 @@ exports.auroraStore = onRequest(
 
       if (action === "deviceSyncMissing") {
         const { deviceId, dev } = await verifyDeviceSyncCaller(req, db, body);
+        const disableLegacy = (await db.ref(`${AURORA_META_PATH}/disableLegacyDeviceSync`).once("value")).val() === true;
+        if (disableLegacy) {
+          res.json({ success: true, skipped: true, reason: "direct_play_mode", synced: {}, checked: 0, remaining: 0 });
+          return;
+        }
         const rawPkgs = Array.isArray(body.packages) ? body.packages : [];
         const uniquePkgs = [];
         const seenReq = new Set();
@@ -1647,7 +1711,7 @@ exports.auroraStore = onRequest(
         return;
       }
 
-      await verifyAdminToken(req);
+      const adminDecoded = await verifyAdminToken(req);
 
       if (action === "getStatus") {
         const [secSnap, pkgSnap, metaSnap] = await Promise.all([
@@ -1883,6 +1947,67 @@ exports.auroraStore = onRequest(
         return;
       }
 
+      if (action === "poolStatus") {
+        const status = await auroraDispenser.getPoolStatus(db);
+        res.json({ success: true, ...status });
+        return;
+      }
+
+      if (action === "poolAddAccount") {
+        try {
+          const added = await auroraDispenser.addPoolAccount({
+            db,
+            email: body.email,
+            aasToken: body.aasToken,
+            oauthToken: body.oauthToken,
+            adminUid: (adminDecoded && adminDecoded.uid) || "",
+          });
+          const status = await auroraDispenser.getPoolStatus(db);
+          res.json({ success: true, added, ...status });
+        } catch (err) {
+          if (err && err.status) throw err;
+          throw { status: 400, message: err && err.message ? err.message : String(err) };
+        }
+        return;
+      }
+
+      if (action === "poolRemoveAccount") {
+        const removed = await auroraDispenser.removePoolAccount(db, body.slotId);
+        const status = await auroraDispenser.getPoolStatus(db);
+        res.json({ success: true, ...removed, ...status });
+        return;
+      }
+
+      if (action === "poolToggleAccount") {
+        const toggled = await auroraDispenser.togglePoolAccount(db, body.slotId, body.enabled);
+        const status = await auroraDispenser.getPoolStatus(db);
+        res.json({ success: true, ...toggled, ...status });
+        return;
+      }
+
+      if (action === "poolTestAccount") {
+        const tested = await auroraDispenser.testPoolAccount({ db, slotId: body.slotId });
+        const status = await auroraDispenser.getPoolStatus(db);
+        res.json({ success: !!tested.ok, testResult: tested, ...status });
+        return;
+      }
+
+      if (action === "setLegacySyncConfig") {
+        const upd = {};
+        if (typeof body.disableLegacyDeviceSync === "boolean") {
+          upd.disableLegacyDeviceSync = body.disableLegacyDeviceSync;
+        }
+        if (typeof body.enableScheduledMirrorSync === "boolean") {
+          upd.enableScheduledMirrorSync = body.enableScheduledMirrorSync;
+        }
+        if (Object.keys(upd).length > 0) {
+          await db.ref(AURORA_META_PATH).update(upd);
+        }
+        const metaSnap = await db.ref(AURORA_META_PATH).once("value");
+        res.json({ success: true, meta: metaSnap.val() || {} });
+        return;
+      }
+
       if (action === "deletePackage") {
         const pkg = typeof body.packageName === "string" ? body.packageName.trim() : "";
         if (!pkg || pkg.length > 200 || !CLASSIC_PKG_RE.test(pkg)) {
@@ -1902,10 +2027,34 @@ exports.auroraStore = onRequest(
 );
 
 exports.auroraSyncCatalogScheduled = onSchedule(
-  { region: "us-central1", schedule: "every 12 hours", timeoutSeconds: 540, memory: "2GiB" },
+  { region: "us-central1", schedule: "every 168 hours", timeoutSeconds: 120, memory: "256MiB" },
   async () => {
     const db = admin.database();
     const bucket = admin.storage().bucket(STORE_APKS_BUCKET);
+    const metaSnap = await db.ref(AURORA_META_PATH).once("value");
+    const meta = metaSnap.val() || {};
+    const enableScheduledMirrorSync = meta.enableScheduledMirrorSync === true;
+
+    if (!enableScheduledMirrorSync) {
+      const [sweepRes, checkinPrune] = await Promise.all([
+        auroraSync.purgeExpiredObsoleteAuroraObjects({ db, bucket }),
+        auroraDispenser.pruneExpiredCheckinCache(db),
+      ]);
+      await db.ref(AURORA_META_PATH).update({
+        lastScheduledRunAt: Date.now(),
+        lastScheduledRun: {
+          mode: "maintenance_only",
+          purgedFiles: sweepRes.deleted || 0,
+          purgedMb: Math.round((sweepRes.freedBytes || 0) / (1024 * 1024)),
+          prunedCheckins: checkinPrune.deleted || 0,
+        },
+      });
+      console.log(
+        `auroraSyncCatalogScheduled (maintenance_only): purgedFiles=${sweepRes.deleted || 0} prunedCheckins=${checkinPrune.deleted || 0}`
+      );
+      return;
+    }
+
     const [secSnap, existingSnap, rawCatalogPkgs] = await Promise.all([
       db.ref(AURORA_SECRET_PATH).once("value"),
       db.ref("auroraStore/packages").once("value"),

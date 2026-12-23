@@ -245,6 +245,21 @@ class SplitApkBundleTest {
     }
 
     @Test
+    fun binaryManifestParser_containsStringDetectaPairIpEnStringPool() {
+        val attrs = listOf(
+            AxmlAttr(0, "package", 0x03, strValue = "com.example.pairip"),
+            AxmlAttr(0, "name", 0x03, strValue = "com.pairip.licensecheck.LicenseActivity")
+        )
+        for (utf8 in listOf(true, false)) {
+            val axml = buildAxml(attrs, minSdk = 24, utf8Pool = utf8)
+            assertTrue("utf8=$utf8 debe detectar PairIP", BinaryManifestParser.containsString(axml, "com.pairip.licensecheck"))
+            assertFalse("utf8=$utf8 no debe dar falso positivo", BinaryManifestParser.containsString(axml, "com.other.missing"))
+        }
+        assertFalse(BinaryManifestParser.containsString(null, "com.pairip.licensecheck"))
+        assertFalse(BinaryManifestParser.containsString(ByteArray(0), "com.pairip.licensecheck"))
+    }
+
+    @Test
     fun binaryManifestParser_datosTruncadosOBasuraDevuelvenNull() {
         assertNull(BinaryManifestParser.parse(null))
         assertNull(BinaryManifestParser.parse(ByteArray(0)))

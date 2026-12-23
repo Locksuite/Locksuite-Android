@@ -3860,19 +3860,45 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   3. Apagar `safeShoppingEnabled` y verificar que los 3 íconos desaparecen y se borran `files/safe_shopping_ml/` + `cache/safe_shopping_img_cache/`.
   4. Activar `sheinImagesBlocked` y `aliExpressImagesBlocked` por separado y confirmar que las apps nativas siguen abriendo, buscando y navegando con `0` imágenes/videos y sin romper nada del resto del celular.
 
+### B.168 — Tienda Camino A (descarga directa desde Google Play FDFE en el celular), Pool multi-cuenta y liberación de servidores hacia $0/mes (`23/12/2026`) — implementado y verificado en PC; pendiente confirmación en equipo físico
+
+- **Objetivo:** Que la Tienda en modo **Servidores (auto)** intente primero descargar directamente desde los servidores oficiales de Google Play (`gvt1.com` / `android.clients.google.com`) desde el propio celular usando su IP real, y reducir al máximo el almacenamiento y egress en Firebase Blaze y Cloudflare R2 para volver a cuota gratuita ($0/mes).
+- **Evaluación y 5 mejoras sobre el borrador `plan-camino-a-tienda-fdfe-directa.md`:**
+  1. **Cookies de descarga (`downloadAuthCookie`) + `User-Agent` y `consistencyToken` exactos del Dispenser** (evita HTTP 403 del CDN `gvt1.com`; las cookies solo se adjuntan si el host pasa `PlayDirectUrlPolicy`).
+  2. **Flujo probado `details -> purchase (ot=1) -> delivery(dtok)`** idéntico a `aurora_gplay.js` + verificación de `Offer.micros`/`Offer.offerType` (`Item.8`) para no intentar comprar apps pagas.
+  3. **Protobuf `/fdfe/bulkDetails` completo** (`Payload.19 -> BulkDetailsResponse.1 -> BulkDetailsEntry.1 -> Item`) + **Base64 puro en Kotlin** (compatible API 24+, sin `java.util.Base64`).
+  4. **Preservación de apps `custom` autoalojadas (`com.locksuite.maps`) y `INSTALL_APP` remoto:** `custom` nunca va a Google Play; `RemoteAppInstaller` y `INSTALL_APP` (`versionCode >= 193` + cuenta en pool) también soportan Camino A.
+  5. **Limpieza en 2 etapas (sin romper los 40 equipos reales en `<= 0.7.29`) + Pool multi-cuenta** en `tienda.html` (mitiga throttling/429 si muchos equipos comparten 1 sola cuenta Google).
+- **Cambios principales:**
+  - **Backend (`admin-backend/`):** `aurora_proto.js` (`Offer`, `Item.offer`, `BulkDetails*`), `aurora_devices.js` (`normalizeDeviceSpecs`, `buildCustomDeviceProfile`), nuevo `aurora_dispenser.js` (LRU multi-cuenta con fallback automático a `serverSecrets/aurora`, caché checkin 24 h en `serverSecrets/auroraCheckinCache`, caché en memoria `authToken` 40 min, circuit breaker exponencial, rate limit 20/h por equipo, CRUD admin sin exponer `aasToken`), `index.js` (`dispenseToken`, `reportDispenserFailure`, `pool*`, `setLegacySyncConfig`, guard `disableLegacyDeviceSync` en `deviceSyncMissing`/`deviceSyncPackage`, `auroraSyncCatalogScheduled` reducido de `12h / 2GiB / 540s` a `168h / 256MiB / 120s` en modo mantenimiento salvo `enableScheduledMirrorSync === true`, y `INSTALL_APP` para `vc >= 193` con cuenta configurada).
+  - **Panel (`admin-backend/public/`):** `tienda_logic.js`, `tienda.js`, `tienda.html`, `tienda_aurora.js`, `comun.js` (flag opcional `requiresPlayLicense` / `Play (PairIP)` y tarjeta **Pool de cuentas Google Play**).
+  - **Android:** nuevo paquete puro `app/.../store/fdfe/` (`ProtoWire.kt`, `FdfeModels.kt`, `FdfeHeaders.kt`, `PlayDirectUrlPolicy.kt`, `FdfeDeliveryParser.kt`, `FdfeSessionCache.kt`, `FdfeClient.kt`, `PlayDirectDownloader.kt`, `PlayDirectFdfeInstaller.kt`); `BinaryManifestParser.containsString()` (detecta `com.pairip.licensecheck` en `RES_STRING_POOL_TYPE`); `SplitApkInstaller.commitApkFiles()` (zero-ZIP streaming); `SelfUpdater.commitLocalApkFiles()`; `FirebaseDeviceSync` (`dispenseFdfeToken` priorizando `panel.locksuite.download` / Hosting con timeout 25 s, `reportDispenserFailure`, `requiresPlayLicense`); integración en `PlayStoreCatalog`, `PlayStoreManager`, `UnifiedStoreLogic` (`play_direct`, `custom`, `requiresPlayLicense`), `StoreInstallManager.enqueuePlayDirectOrFallback()` (con `markPendingClaim`/`claimInstalledByStore` condicionado a `isOffered()` per `B.164 rev. 3`, fallback a caché y diálogo PairIP), `PlayStoreText` (ES/EN/HE), `PlayStoreRows`, `PlayStoreActivity` (`liveFdfeDetails` vía `/fdfe/bulkDetails` en lugar de `deviceSyncMissing`), y `RemoteAppInstaller` (Camino A primero, fallback a caché).
+  - **Limpieza (`tools/cleanup_bloat_post_fdfe.py`):**
+    - Etapa 1 (`--apply-safe`, seguro hoy para `<= 0.7.29`): activa `disableLegacyDeviceSync = true`, limpia `/apps` residuales en los 12 equipos ya migrados a `deviceApps/`, purga 17 paquetes extra no-catálogo (33 objetos, `2.229 GB` en GCS) y elimina 29 versiones antiguas de Firebase Hosting (`3.257 MiB`).
+    - Etapa 2 (`--purge-all-non-custom`, ejecutar **SOLO DESPUÉS** de promover `0.7.30+` a estable y actualizar la flota): `python tools/cleanup_bloat_post_fdfe.py --purge-all-non-custom` seguido de `python tools/sync_store_r2.py --prune` (deja GCS solo con `com.locksuite.maps` custom `~0.21 GB`).
+- **Pendiente para confirmar en equipo físico antes de tachar `B.168`:**
+  1. Instalar la nueva BETA y abrir la Tienda: verificar que `/fdfe/bulkDetails` carga versiones reales sin depender de `deviceSyncMissing` y sin demorar el render inicial.
+  2. Instalar y actualizar una app gratuita chica y una app con splits (p. ej. WhatsApp / Waze / banco argentino) en modo **Servidores (auto)**: confirmar descarga directa desde `gvt1.com`, validación SHA-256/SHA-1, cero ZIP intermedio e instalación silenciosa OK (y que las apps actualizadas no se suspendan).
+  3. Confirmar que `com.locksuite.maps` (`custom`) sigue instalando desde R2/GCS y que una app con `com.pairip.licensecheck` (o marcada `requiresPlayLicense`) deriva al diálogo de Google Play seguro (`B.164`).
+  4. Agregar 2–5 cuentas secundarias dedicadas en el Pool de `tienda.html` y verificar rotación/circuit breaker y `INSTALL_APP` remoto con app no cacheada en GCS.
+  5. Confirmar en Cloud Billing/Monitoring que el egress de `aurorastore` y `aurorasynccatalogscheduled` cae prácticamente a 0 GB y GCS se mantiene bajo 5 GB.
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**23/12 — `B.164` rev. 3: corregido bug que suspendía apps actualizadas desde Google Play.**
+**23/12 — `B.168`: Tienda Camino A (descarga directa desde Google Play FDFE), Pool multi-cuenta y liberación de servidores hacia cuota gratuita.**
 
-- **Qué se cambió y por qué:**
-  - `PlayStoreSurgicalManager.finish()` llamaba siempre a `PlayStoreManager.afterInstallFlow()` al terminar (`success == true`), incluso en actualizaciones de apps ya instaladas. Eso las reclamaba en `play_store_installed` y `reconcile()` suspendía las que no estaban en el nivel ofrecido actual de la Tienda.
-  - **`PlayStoreSurgicalManager.kt`:** ahora persiste `PREF_WAS_INSTALL` (`!isInstalled`) en `start()` y solo llama a `afterInstallFlow()` en instalaciones nuevas; en actualizaciones solo ejecuta `reconcile()` si `isOffered()`.
-  - **`PlayStoreManager.kt`:** defensa en profundidad en `afterInstallFlow()`: solo hace `claim()` / `KEY_PENDING_PKG` si `isOffered()` es `true`.
-- **Pendiente en equipo físico:** confirmar en la nueva BETA que actualizar apps ya instaladas (p. ej. Horarios Halájicos, Meet, etc.) ya no las suspende. Las apps suspendidas antes del arreglo se destraban una vez des-suspendiéndolas desde LockSuite (Bloqueadas) o el panel.
+- **Qué se implementó:**
+  - Backend: `aurora_dispenser.js` (pool LRU + fallback `legacy` + caché checkin 24 h / auth 40 min + circuit breaker + rate limit 20/h), `BulkDetails`/`Offer` en `aurora_proto.js`, perfiles dinámicos en `aurora_devices.js`, endpoints `dispenseToken`/`reportDispenserFailure`/`pool*`/`setLegacySyncConfig` en `index.js`, `auroraSyncCatalogScheduled` pasado a `every 168 hours` / `256MiB` mantenimiento-only, `disableLegacyDeviceSync` y `INSTALL_APP` directo para `vc >= 193`.
+  - Panel web: checkbox `Play (PairIP)` (`requiresPlayLicense`) por app y tarjeta **Pool de cuentas Google Play** en `tienda.html`.
+  - Android: paquete puro `app/.../store/fdfe/` (`ProtoWire`, `FdfeModels`, `FdfeHeaders`, `PlayDirectUrlPolicy`, `FdfeDeliveryParser`, `FdfeSessionCache`, `FdfeClient`, `PlayDirectDownloader`, `PlayDirectFdfeInstaller`), `BinaryManifestParser.containsString` (PairIP), `SplitApkInstaller.commitApkFiles` (zero-ZIP), `SelfUpdater.commitLocalApkFiles`, integración en Tienda Unificada (`PlayStoreActivity`, `UnifiedStoreLogic`, `StoreInstallManager`, `PlayStoreText`, `PlayStoreRows`) y `RemoteAppInstaller`.
+  - Limpieza: `tools/cleanup_bloat_post_fdfe.py` (Etapa 1 segura hoy + Etapa 2 tras promover y actualizar flota).
+- **Verificación en PC:** `node --check` OK; `test_aurora_dispenser.js` (5/5), `test_aurora_gplay.js` (9/9), `test_functions_index.js` (40/40), `test_tienda_logic.js` (49/49); 5/5 `check_*_sync.py` OK; Gradle `:app:testDebugUnitTest :app:assembleRelease --no-daemon` `BUILD SUCCESSFUL`.
+- **Pendiente:** probar Camino A en equipo físico (`B.168`), sumar 2–5 cuentas dedicadas al Pool, y ejecutar Etapa 2 (`--purge-all-non-custom`) recién después de promover a estable y actualizar la flota.
+
 
 
 

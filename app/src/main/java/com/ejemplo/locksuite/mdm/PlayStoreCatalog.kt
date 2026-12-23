@@ -134,7 +134,9 @@ object PlayStoreCatalog {
         val iconUrl: String?,
         val extra: Boolean,
         /** [STATUS_ENABLED] / [STATUS_REQUEST] / [STATUS_BLOCKED]. */
-        val status: String = STATUS_ENABLED
+        val status: String = STATUS_ENABLED,
+        /** Si true, la app exige licencia oficial de Google Play (PairIP) y va directo a B.164. */
+        val requiresPlayLicense: Boolean = false
     )
 
     /** Lo que llega de la nube, sin validar (todo opcional, todo texto). */
@@ -147,7 +149,8 @@ object PlayStoreCatalog {
         val block: List<String>? = null,
         val iconUrl: String? = null,
         /** `null` = ausente (cuenta como habilitada); texto desconocido = se descarta. */
-        val status: String? = null
+        val status: String? = null,
+        val requiresPlayLicense: Boolean = false
     )
 
     // ── Modos y niveles ─────────────────────────────────────────────────────────
@@ -314,7 +317,8 @@ object PlayStoreCatalog {
             block = if (withDomains) cleanDomains(raw.block) else emptyList(),
             iconUrl = cleanIconUrl(raw.iconUrl),
             extra = extra,
-            status = status
+            status = status,
+            requiresPlayLicense = raw.requiresPlayLicense
         )
     }
 

@@ -19,6 +19,8 @@
     meta: {},
     packages: {},     // auroraStore/packages
     playApps: {},     // globalSettings/playStore/apps
+    pool: { accounts: [], usingLegacyFallback: false, activeCount: 0, totalCount: 0 },
+    poolLoaded: false,
     busy: false,
     loadedStatus: false,
   };
@@ -266,7 +268,203 @@
     }
   }
 
+  function renderPool() {
+    const chip = $("pool-chip");
+    const listEl = $("pool-list");
+    const noteEl = $("pool-legacy-note");
+    if (!chip || !listEl) return;
+
+    if (!state.poolLoaded) {
+      chip.className = "ls-chip warn";
+      chip.textContent = "verificando…";
+      return;
+    }
+
+    const accounts = (state.pool && state.pool.accounts) || [];
+    const active = state.pool.activeCount || 0;
+    const total = state.pool.totalCount || accounts.length;
+    chip.className = active > 0 ? "ls-chip ok" : "ls-chip bad";
+    chip.textContent = active > 0
+      ? `${active}/${total} activa${active === 1 ? "" : "s"}`
+      : (total > 0 ? "En descanso / pausadas" : "Sin cuentas");
+
+    if (noteEl) {
+      if (state.pool.usingLegacyFallback) {
+        noteEl.style.display = "";
+        noteEl.textContent = "Actualmente se está usando la cuenta única legada de Tienda Aurora. Para mayor estabilidad con 40+ equipos, agregá 2–5 cuentas secundarias dedicadas al pool.";
+      } else {
+        noteEl.style.display = "none";
+      }
+    }
+
+    if (!accounts.length) {
+      listEl.innerHTML = '<p class="ls-hint">No hay cuentas configuradas en el pool todavía.</p>';
+      return;
+    }
+
+    let html = '<div style="display:flex; flex-direction:column; gap:8px;">';
+    for (const a of accounts) {
+      let badge = '<span class="ls-chip ok">Activa</span>';
+      if (!a.enabled) badge = '<span class="ls-chip">Pausada</span>';
+      else if (a.cooldownActive) badge = '<span class="ls-chip warn">Cooldown</span>';
+      else if (a.needsAttention) badge = '<span class="ls-chip bad">Requiere atención</span>';
+
+      const metaParts = [];
+      metaParts.push(`Slot: ${esc(a.slotId)}`);
+      metaParts.push(`Usos: ${esc(a.useCount || 0)}`);
+      if (a.lastUsedAt && LS.fecha) metaParts.push(`Último uso: ${esc(LS.fecha(a.lastUsedAt))}`);
+      if (a.cooldownActive && a.cooldownUntil && LS.fecha) metaParts.push(`Reanuda: ${esc(LS.fecha(a.cooldownUntil))}`);
+      if (a.lastError) metaParts.push(`Último error: ${esc(a.lastError)}`);
+
+      html +=
+        `<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:var(--navy-dark); border:1px solid var(--navy-border); border-radius:10px; padding:10px 12px;">` +
+        `<div style="min-width:200px; flex:1;">` +
+        `<div><b>${esc(a.email || a.slotId)}</b> ${a.isLegacy ? '<span class="ls-chip">Legada</span>' : ""}</div>` +
+        `<div class="ls-hint" style="margin:2px 0 0 0">${metaParts.join(" · ")}</div>` +
+        `</div>` +
+        badge +
+        `<button type="button" class="ls-btn ls-btn-sm" data-pool-test="${esc(a.slotId)}">Probar</button>` +
+        `<button type="button" class="ls-btn ls-btn-sm" data-pool-toggle="${esc(a.slotId)}" data-next-enabled="${a.enabled ? "0" : "1"}">${a.enabled ? "Pausar" : "Activar"}</button>` +
+        (a.isLegacy ? "" : `<button type="button" class="ls-btn ls-btn-sm ls-btn-danger" data-pool-del="${esc(a.slotId)}">Quitar</button>`) +
+        `</div>`;
+    }
+    html += "</div>";
+    listEl.innerHTML = html;
+  }
+
+  async function refreshPool(silent) {
+    if (!LS.auroraPoolStatus) return;
+    try {
+      const res = await LS.auroraPoolStatus();
+      state.pool = {
+        accounts: res.accounts || [],
+        usingLegacyFallback: !!res.usingLegacyFallback,
+        activeCount: res.activeCount || 0,
+        totalCount: res.totalCount || 0,
+      };
+      state.poolLoaded = true;
+      renderPool();
+    } catch (e) {
+      state.poolLoaded = true;
+      renderPool();
+      if (!silent) LS.toast("Pool Play: " + e.message, "warn");
+    }
+  }
+
+  function updatePoolModeFields() {
+    const mode = ($("pool-mode") && $("pool-mode").value) || "oauth";
+    if ($("pool-field-oauth")) $("pool-field-oauth").style.display = mode === "oauth" ? "" : "none";
+    if ($("pool-field-aas")) $("pool-field-aas").style.display = mode === "aas" ? "" : "none";
+  }
+
   function wireUi() {
+    if ($("secPlayPool")) {
+      updatePoolModeFields();
+      if ($("pool-mode")) $("pool-mode").addEventListener("change", updatePoolModeFields);
+      if ($("pool-refresh")) $("pool-refresh").addEventListener("click", () => refreshPool(false));
+      if ($("pool-add-btn")) {
+        $("pool-add-btn").addEventListener("click", async function () {
+          const mode = ($("pool-mode") && $("pool-mode").value) || "oauth";
+          const email = ($("pool-email").value || "").trim();
+          const payload = { email };
+          if (mode === "oauth") payload.oauthToken = ($("pool-oauth").value || "").trim();
+          else payload.aasToken = ($("pool-aas").value || "").trim();
+          this.disabled = true;
+          const msgEl = $("pool-add-msg");
+          if (msgEl) msgEl.textContent = "Agregando cuenta…";
+          try {
+            const res = await LS.auroraPoolAddAccount(payload);
+            state.pool = {
+              accounts: res.accounts || [],
+              usingLegacyFallback: !!res.usingLegacyFallback,
+              activeCount: res.activeCount || 0,
+              totalCount: res.totalCount || 0,
+            };
+            state.poolLoaded = true;
+            if ($("pool-oauth")) $("pool-oauth").value = "";
+            if ($("pool-aas")) $("pool-aas").value = "";
+            if ($("pool-email")) $("pool-email").value = "";
+            if (msgEl) msgEl.textContent = "Cuenta agregada.";
+            renderPool();
+            LS.toast("Cuenta agregada al pool de Google Play.", "ok");
+          } catch (e) {
+            if (msgEl) msgEl.textContent = "";
+            LS.toast("No se pudo agregar: " + e.message, "error");
+          } finally {
+            this.disabled = false;
+          }
+        });
+      }
+      if ($("pool-list")) {
+        $("pool-list").addEventListener("click", async (ev) => {
+          const testBtn = ev.target.closest("[data-pool-test]");
+          if (testBtn) {
+            const slotId = testBtn.getAttribute("data-pool-test");
+            testBtn.disabled = true;
+            try {
+              const res = await LS.auroraPoolTestAccount(slotId);
+              state.pool = {
+                accounts: res.accounts || [],
+                usingLegacyFallback: !!res.usingLegacyFallback,
+                activeCount: res.activeCount || 0,
+                totalCount: res.totalCount || 0,
+              };
+              renderPool();
+              const tr = res.testResult || {};
+              LS.toast(tr.ok ? `Cuenta ${slotId} OK (${(tr.sample && tr.sample.title) || "Play"}).` : `Cuenta ${slotId} falló: ${tr.error || "error"}`, tr.ok ? "ok" : "error");
+            } catch (e) {
+              LS.toast("Error al probar cuenta: " + e.message, "error");
+            } finally {
+              testBtn.disabled = false;
+            }
+            return;
+          }
+          const togBtn = ev.target.closest("[data-pool-toggle]");
+          if (togBtn) {
+            const slotId = togBtn.getAttribute("data-pool-toggle");
+            const nextEnabled = togBtn.getAttribute("data-next-enabled") === "1";
+            togBtn.disabled = true;
+            try {
+              const res = await LS.auroraPoolToggleAccount(slotId, nextEnabled);
+              state.pool = {
+                accounts: res.accounts || [],
+                usingLegacyFallback: !!res.usingLegacyFallback,
+                activeCount: res.activeCount || 0,
+                totalCount: res.totalCount || 0,
+              };
+              renderPool();
+              LS.toast(`Cuenta ${slotId} ${nextEnabled ? "activada" : "pausada"}.`, "ok");
+            } catch (e) {
+              LS.toast("Error: " + e.message, "error");
+            } finally {
+              togBtn.disabled = false;
+            }
+            return;
+          }
+          const delBtn = ev.target.closest("[data-pool-del]");
+          if (delBtn) {
+            const slotId = delBtn.getAttribute("data-pool-del");
+            if (!confirm(`¿Quitar la cuenta ${slotId} del pool?`)) return;
+            delBtn.disabled = true;
+            try {
+              const res = await LS.auroraPoolRemoveAccount(slotId);
+              state.pool = {
+                accounts: res.accounts || [],
+                usingLegacyFallback: !!res.usingLegacyFallback,
+                activeCount: res.activeCount || 0,
+                totalCount: res.totalCount || 0,
+              };
+              renderPool();
+              LS.toast(`Cuenta ${slotId} quitada del pool.`, "ok");
+            } catch (e) {
+              LS.toast("Error: " + e.message, "error");
+            } finally {
+              delBtn.disabled = false;
+            }
+          }
+        });
+      }
+    }
     if (!$("secAurora")) return;
     updateModeFields();
 
@@ -416,6 +614,7 @@
         renderAuth();
       });
       refreshStatus(true);
+      refreshPool(true);
     });
   }
 })();

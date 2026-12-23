@@ -966,6 +966,72 @@ test("SET_IAB_MODE_* colapsa en buzón y SET_APP_WEBVIEW_MODE valida paquete, mo
   assert.strictEqual(fcmUno.signature, crypto.createHmac("sha256", SECRET).update(canonical(fcmUno), "utf8").digest("base64"));
 });
 
+test("dispenseToken, poolStatus, disableLegacyDeviceSync y INSTALL_APP directo (>=193)", async () => {
+  seedWorld({ versionCode: 193 });
+  state.db.devices[DEV].ownerUid = "dev-uid";
+  state.db.serverSecrets = {
+    aurora: { mode: "aas", email: "pool1@gmail.com", aasToken: "aas_et/SECRET_POOL", updatedAt: state.now },
+  };
+  state.db.auroraStore = { meta: { disableLegacyDeviceSync: true } };
+
+  // deviceSyncMissing devuelve skipped=true inmediatamente cuando disableLegacyDeviceSync=true
+  const skipped = await call(fn.auroraStore, {
+    headers: { authorization: "Bearer tok-dev" },
+    body: { action: "deviceSyncMissing", deviceId: DEV, packages: ["com.app.one"] },
+  });
+  assert.strictEqual(skipped.statusCode, 200);
+  assert.strictEqual(skipped.body.skipped, true);
+  assert.strictEqual(skipped.body.checked, 0);
+
+  // poolStatus exige admin y nunca filtra aasToken
+  const pUnauth = await call(fn.auroraStore, { body: { action: "poolStatus" } });
+  assert.strictEqual(pUnauth.statusCode, 401);
+  const pAdmin = await call(fn.auroraStore, {
+    headers: { authorization: "Bearer tok-admin" },
+    body: { action: "poolStatus" },
+  });
+  assert.strictEqual(pAdmin.statusCode, 200);
+  assert.strictEqual(pAdmin.body.usingLegacyFallback, true);
+  assert.strictEqual(JSON.stringify(pAdmin.body).includes("SECRET_POOL"), false);
+
+  // dispenseToken exige auth de equipo y devuelve token sin aasToken ni email
+  const dUnauth = await call(fn.auroraStore, { body: { action: "dispenseToken", deviceId: DEV } });
+  assert.strictEqual(dUnauth.statusCode, 401);
+
+  const auroraDispenser = require(path.join(FN_DIR, "aurora_dispenser.js"));
+  const origDispense = auroraDispenser.dispenseToken;
+  auroraDispenser.dispenseToken = async () => ({
+    ok: true,
+    status: 200,
+    authToken: "ya29.DISP",
+    gsfId: "abcdef12",
+    consistencyToken: "cons-1",
+    deviceConfigToken: "udc-1",
+    dfeCookie: "dfe-1",
+    userAgent: "Android-Finsky/45.8",
+    locale: "es-AR",
+    expiresAt: state.now + 2400000,
+    accountSlot: "legacy",
+  });
+  try {
+    const okDisp = await call(fn.auroraStore, {
+      headers: { authorization: "Bearer tok-dev" },
+      body: { action: "dispenseToken", deviceId: DEV, deviceSpecs: { sdkInt: 34, abis: ["arm64-v8a"] } },
+    });
+    assert.strictEqual(okDisp.statusCode, 200);
+    assert.strictEqual(okDisp.body.authToken, "ya29.DISP");
+    assert.strictEqual(okDisp.body.userAgent, "Android-Finsky/45.8");
+    assert.strictEqual(okDisp.body.accountSlot, "legacy");
+    assert.strictEqual(JSON.stringify(okDisp.body).includes("SECRET_POOL"), false);
+  } finally {
+    auroraDispenser.dispenseToken = origDispense;
+  }
+
+  // INSTALL_APP en equipo 0.7.30+ (vc=193) con cuenta configurada pasa aunque GCS esté vacío
+  const okInstall = await send({ deviceId: DEV, command: "INSTALL_APP", packages: ["com.new.directapp"], devicePin: PIN });
+  assert.strictEqual(okInstall.statusCode, 200, JSON.stringify(okInstall.body));
+});
+
 (async () => {
   for (const t of pending) await t();
   Date.now = realNow;

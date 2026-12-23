@@ -127,6 +127,7 @@
     if (r.inOldStore) c.push('<span class="ls-chip" title="Está en la tienda vieja de LockSuite (APK propios)">tienda vieja</span>');
     if (r.access === "noweb") c.push('<span class="ls-chip warn" title="Se instala con el navegador interno bloqueado">sin web</span>');
     if (r.access === "domains") c.push('<span class="ls-chip warn" title="Con dominios permitidos / prohibidos propios">dominios</span>');
+    if (r.requiresPlayLicense) c.push('<span class="ls-chip" style="background:rgba(59,130,246,.18);color:#93c5fd" title="Exige licencia oficial de Google Play (PairIP): abre Google Play seguro directamente">Play (PairIP)</span>');
     if (sinDominios(r)) c.push('<span class="ls-chip warn" title="No está en el catálogo de dominios: con la lista blanca estricta no tendría internet">⚠ sin dominios</span>');
     if (!S.desdeLaVieja && filaPendiente(r)) c.push('<span class="ls-chip warn">sin guardar</span>');
     return c.join(" ");
@@ -159,6 +160,9 @@
         '<input class="ls-input" data-f="label" value="' + esc(r.label) + '" maxlength="60" /></div>' +
         '<div><label>Nivel</label><select class="ls-select" data-f="tier">' + optTier + "</select></div>" +
         '<div><label>Acceso</label><select class="ls-select" data-f="access">' + optAcc + "</select></div>" +
+        '<div class="tp-wide"><label style="display:inline-flex;align-items:center;gap:8px;text-transform:none;font-size:12.5px;font-weight:500;color:var(--text-light);cursor:pointer">' +
+        '<input type="checkbox" data-f="requiresPlayLicense"' + (r.requiresPlayLicense ? " checked" : "") + ' /> ' +
+        'Requiere licencia oficial de Google Play (PairIP) — si está marcado, el celular abre Google Play seguro en vez de descarga directa</label></div>' +
         '<div class="tp-wide"><span class="ls-hint" style="margin:0">' + esc(explicacion) + "</span></div>" +
         (r.access === "domains"
           ? '<div><label>Dominios permitidos (uno por renglón)</label><textarea data-f="allow" placeholder="ejemplo.com">' + esc(r.allow.join("\n")) + "</textarea></div>" +
@@ -310,6 +314,8 @@
       r.tier = Number(campo.value);
     } else if (f === "access") {
       r.access = T.parseAccess(campo.value) || "full";
+    } else if (f === "requiresPlayLicense") {
+      r.requiresPlayLicense = !!campo.checked;
     } else if (f === "allow" || f === "block") {
       const res = T.cleanDomains(T.splitDomainText(campo.value));
       r[f] = res.domains;

@@ -469,6 +469,12 @@
   LS.auroraSyncPackage = (packageName, force) => callAuroraStoreFn({ action: "syncPackage", packageName, force: !!force });
   LS.auroraSyncCatalog = (opts) => callAuroraStoreFn(Object.assign({ action: "syncCatalog" }, opts || {}));
   LS.auroraDeletePackage = (packageName) => callAuroraStoreFn({ action: "deletePackage", packageName });
+  LS.auroraPoolStatus = () => callAuroraStoreFn({ action: "poolStatus" });
+  LS.auroraPoolAddAccount = (payload) => callAuroraStoreFn(Object.assign({ action: "poolAddAccount" }, payload || {}));
+  LS.auroraPoolRemoveAccount = (slotId) => callAuroraStoreFn({ action: "poolRemoveAccount", slotId });
+  LS.auroraPoolToggleAccount = (slotId, enabled) => callAuroraStoreFn({ action: "poolToggleAccount", slotId, enabled: !!enabled });
+  LS.auroraPoolTestAccount = (slotId) => callAuroraStoreFn({ action: "poolTestAccount", slotId });
+  LS.auroraSetLegacySyncConfig = (payload) => callAuroraStoreFn(Object.assign({ action: "setLegacySyncConfig" }, payload || {}));
 
   LS.uploadToSignedUrl = function (uploadUrl, file, onProgress, contentType) {
     return new Promise((resolve, reject) => {

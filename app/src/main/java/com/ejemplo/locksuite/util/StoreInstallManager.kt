@@ -36,7 +36,8 @@ object StoreInstallManager {
         val label: String,
         val isUpdate: Boolean,
         val error: String,
-        val allowPlayFallback: Boolean
+        val allowPlayFallback: Boolean,
+        val isPairIp: Boolean = false
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -335,6 +336,120 @@ object StoreInstallManager {
             }
             is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.Unavailable -> err1
         }
+    }
+
+    /**
+     * Encola o inicia la descarga directa desde Google Play (Camino A FDFE), con fallback
+     * automático al espejo cacheado R2/GCS si el dispenser/CDN falla y no es PairIP.
+     */
+    fun enqueuePlayDirectOrFallback(
+        context: Context,
+        packageName: String,
+        label: String,
+        isUpdate: Boolean,
+        fallbackVariant: com.ejemplo.locksuite.mdm.AuroraStoreCatalog.AuroraVariant? = null,
+        checkPairIp: Boolean = true
+    ): StoreInstallCore.EnqueueResult {
+        val app = context.applicationContext ?: context
+        DiagLog.i("store", "Encolando ${if (isUpdate) "actualización" else "instalación"} Play directo ($packageName)")
+        if (!isUpdate && com.ejemplo.locksuite.mdm.PlayStoreManager.isOffered(app, packageName)) {
+            com.ejemplo.locksuite.mdm.AuroraStoreManager.markPendingClaim(app, packageName)
+        }
+        var lastIsPairIp = false
+        return core.enqueue(
+            key = packageName,
+            work = { report, reportPhase, isCancelled ->
+                val direct = com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.installPackage(
+                    context = app,
+                    packageName = packageName,
+                    label = label,
+                    checkPairIp = checkPairIp,
+                    isCancelled = isCancelled,
+                    onProgress = { pct ->
+                        report(pct)
+                        reportProgress(app, pct)
+                    },
+                    onPhaseInstalling = { reportPhase(StoreInstallCore.Phase.INSTALLING) }
+                )
+                when (direct) {
+                    is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.Success -> null
+                    com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.Cancelled -> "Actualización cancelada"
+                    is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.RequiresPlayLicense -> {
+                        lastIsPairIp = true
+                        direct.reason
+                    }
+                    is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.NoSpace -> direct.reason
+                    is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.SignatureMismatch -> direct.reason
+                    is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.PaidApp,
+                    is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.FallbackRecommended -> {
+                        val reason = when (direct) {
+                            is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.PaidApp -> direct.reason
+                            is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.FallbackRecommended -> direct.reason
+                        }
+                        if (fallbackVariant != null && !isCancelled() &&
+                            direct is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.FallbackRecommended
+                        ) {
+                            DiagLog.w("store", "Play directo falló para $packageName ($reason); probando caché de respaldo")
+                            report(0)
+                            downloadAuroraWithSelfHeal(
+                                app = app,
+                                initialUrl = fallbackVariant.apkUrl,
+                                packageName = packageName,
+                                label = label,
+                                initialSha256 = fallbackVariant.sha256,
+                                isUpdate = isUpdate,
+                                quiet = false,
+                                fallbackUrls = fallbackVariant.fallbackUrls,
+                                isCancelled = isCancelled,
+                                onPhase = reportPhase,
+                                report = report
+                            )
+                        } else {
+                            reason
+                        }
+                    }
+                }
+            },
+            onCancel = {
+                com.ejemplo.locksuite.store.fdfe.PlayDirectDownloader.abortActiveDownload(packageName)
+                SelfUpdater.abortActiveDownload(packageName)
+            },
+            onFinished = { err, cancelled ->
+                clearProgress(app)
+                if (cancelled) {
+                    com.ejemplo.locksuite.mdm.AuroraStoreManager.clearPendingClaim(app, packageName)
+                    DiagLog.i("store", "Cancelada ($packageName)")
+                    toast(app, "Descarga cancelada")
+                } else {
+                    logStoreResult("play_direct", packageName, err)
+                    if (err != null) {
+                        com.ejemplo.locksuite.mdm.AuroraStoreManager.clearPendingClaim(app, packageName)
+                        _lastFailure.value = InstallFailure(
+                            id = failureSeq.incrementAndGet(),
+                            packageName = packageName,
+                            label = label,
+                            isUpdate = isUpdate,
+                            error = err,
+                            allowPlayFallback = lastIsPairIp || (
+                                !com.ejemplo.locksuite.mdm.UpdateRoutePlanner.isNoSpaceMessage(err) &&
+                                    !isApiRequirementError(err)
+                                ),
+                            isPairIp = lastIsPairIp
+                        )
+                        if (!lastIsPairIp) toast(app, err)
+                    } else {
+                        if (!isUpdate && com.ejemplo.locksuite.mdm.PlayStoreManager.isOffered(app, packageName)) {
+                            try {
+                                com.ejemplo.locksuite.mdm.PlayStoreManager.claimInstalledByStore(app, packageName)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        val msg = if (isUpdate) "$label actualizada con éxito" else "$label instalada con éxito"
+                        toast(app, msg)
+                    }
+                }
+            }
+        )
     }
 
     /**

@@ -175,7 +175,11 @@ object PlayStoreRows {
                 if (row.action == RowAction.UPDATE_PLAY) {
                     parts.add(PlayStoreText.t(PlayStoreText.Key.VIA_GOOGLE_PLAY, lang))
                 } else {
-                    val src = UnifiedStoreLogic.sourceDisplayName(row.source)
+                    val src = if (row.source == "play_direct") {
+                        PlayStoreText.t(PlayStoreText.Key.TAG_PLAY_DIRECT, lang)
+                    } else {
+                        UnifiedStoreLogic.sourceDisplayName(row.source)
+                    }
                     if (src.isNotEmpty()) parts.add(src)
                 }
             }
@@ -197,9 +201,16 @@ object PlayStoreRows {
                 val sizeTxt = AuroraStoreCatalog.formatSizeMb(row.sizeBytes)
                 if (sizeTxt.isNotEmpty()) parts.add(sizeTxt)
                 if (row.action == RowAction.INSTALL_PLAY) {
-                    parts.add(PlayStoreText.t(PlayStoreText.Key.VIA_GOOGLE_PLAY, lang))
+                    parts.add(
+                        if (row.requiresPlayLicense) PlayStoreText.t(PlayStoreText.Key.TAG_REQUIRES_PLAY, lang)
+                        else PlayStoreText.t(PlayStoreText.Key.VIA_GOOGLE_PLAY, lang)
+                    )
                 } else {
-                    val src = UnifiedStoreLogic.sourceDisplayName(row.source)
+                    val src = if (row.source == "play_direct") {
+                        PlayStoreText.t(PlayStoreText.Key.TAG_PLAY_DIRECT, lang)
+                    } else {
+                        UnifiedStoreLogic.sourceDisplayName(row.source)
+                    }
                     if (src.isNotEmpty()) parts.add(src)
                 }
             }

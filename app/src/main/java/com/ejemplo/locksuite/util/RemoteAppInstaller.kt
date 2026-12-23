@@ -128,12 +128,102 @@ object RemoteAppInstaller {
         }
 
         var meta = FirebaseDeviceSync.fetchRemoteInstallMeta(ctx, packageName)
+        val deviceAbis = AuroraStoreManager.deviceAbis()
+        val isCustomSelfHosted = meta.auroraPkg?.primarySource == "custom"
+        val hasClassicFallback = !meta.classicUrl.isNullOrBlank() && RemoteInstallPolicy.isValidSha256(meta.classicSha256)
+
+        // Camino A: para apps no-custom sin override clásico explícito, descargar directo desde Google Play FDFE.
+        if (!isCustomSelfHosted && !hasClassicFallback) {
+            val labelHint = meta.auroraPkg?.title?.takeIf { it.isNotBlank() } ?: packageName
+            activeRemotePkg = packageName
+            activeRemoteLabel = labelHint
+            activeRemoteAt = System.currentTimeMillis()
+            lastPublishedPct = 0
+            lastPublishedAtElapsed = SystemClock.elapsedRealtime()
+            publishStatus(ctx, packageName, labelHint, "downloading", 0, "running")
+            FirebaseDeviceSync.writeCommandAck(
+                ctx,
+                commandId,
+                "INSTALL_APP",
+                "applied",
+                "Descargando $labelHint desde Google Play en segundo plano…"
+            )
+
+            // Limpiar hide_/suspend_ residuales justo antes de instalar
+            try {
+                PrefsHelper.getMdmPrefs(ctx).edit()
+                    .putBoolean("hide_$packageName", false)
+                    .putBoolean("suspend_$packageName", false)
+                    .commit()
+                com.ejemplo.locksuite.mdm.AppUnhideGuard.clear(ctx, packageName)
+            } catch (_: Exception) {
+            }
+
+            val directOutcome = kotlinx.coroutines.runBlocking {
+                com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.installPackage(
+                    context = ctx,
+                    packageName = packageName,
+                    label = labelHint,
+                    checkPairIp = false,
+                    onProgress = { pct ->
+                        val nowEl = SystemClock.elapsedRealtime()
+                        if (pct >= 100 ||
+                            pct - lastPublishedPct >= PROGRESS_STEP_PCT ||
+                            nowEl - lastPublishedAtElapsed >= PROGRESS_STEP_MS
+                        ) {
+                            lastPublishedPct = pct
+                            lastPublishedAtElapsed = nowEl
+                            publishStatus(ctx, packageName, labelHint, "downloading", pct, "running")
+                        }
+                    },
+                    onPhaseInstalling = {
+                        publishStatus(ctx, packageName, labelHint, "installing", 100, "running")
+                    }
+                )
+            }
+            when (directOutcome) {
+                is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.Success -> {
+                    activeRemotePkg = null
+                    DiagLog.i("install", "Instalación remota Play directo OK: $packageName")
+                    publishStatus(ctx, packageName, labelHint, "done", 100, "installed", "")
+                    FirebaseDeviceSync.invalidateAppsSyncCache()
+                    FirebaseDeviceSync.requestSync(ctx)
+                    return
+                }
+                is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.NoSpace -> {
+                    activeRemotePkg = null
+                    publishStatus(ctx, packageName, labelHint, "error", 0, "failed", directOutcome.reason)
+                    return
+                }
+                is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.SignatureMismatch -> {
+                    activeRemotePkg = null
+                    publishStatus(ctx, packageName, labelHint, "error", 0, "failed", directOutcome.reason)
+                    return
+                }
+                is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.PaidApp -> {
+                    activeRemotePkg = null
+                    publishStatus(ctx, packageName, labelHint, "error", 0, "failed", directOutcome.reason)
+                    return
+                }
+                com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.Cancelled -> {
+                    activeRemotePkg = null
+                    publishStatus(ctx, packageName, labelHint, "error", 0, "failed", "Instalación cancelada.")
+                    return
+                }
+                is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.RequiresPlayLicense,
+                is com.ejemplo.locksuite.store.fdfe.PlayDirectFdfeInstaller.Result.FallbackRecommended -> {
+                    activeRemotePkg = null
+                    DiagLog.w("install", "Play directo no completó $packageName; intentando caché de respaldo si existe")
+                    // Continúa abajo hacia auroraStore/packages / storeApps si existe variante cacheada.
+                }
+            }
+        }
+
         if (meta.auroraPkg == null && meta.classicUrl.isNullOrBlank() && !meta.fetchError.isNullOrBlank()) {
             fail("No se pudo consultar el catálogo en el servidor: ${meta.fetchError}")
             return
         }
 
-        val deviceAbis = AuroraStoreManager.deviceAbis()
         var resolution = RemoteInstallPolicy.resolveCandidate(
             packageName = packageName,
             auroraPkg = meta.auroraPkg,

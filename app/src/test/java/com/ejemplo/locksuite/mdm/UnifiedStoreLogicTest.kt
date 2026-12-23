@@ -476,4 +476,47 @@ class UnifiedStoreLogicTest {
         assertEquals(42, rows["com.signal"]!!.progressPct)
         assertTrue(rows["com.signal"]!!.surgicalActive)
     }
+
+    @Test
+    fun caminoA_fdfeDirect_routesFreeCustomPaidAndPairIpProperly() {
+        val catalog = listOf(
+            PlayStoreCatalog.StoreApp("com.new.app", "NewApp", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED),
+            PlayStoreCatalog.StoreApp("com.pairip.app", "PairIpApp", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED, requiresPlayLicense = true),
+            PlayStoreCatalog.StoreApp("com.locksuite.maps", "LS Maps", 1, PlayStoreCatalog.ACCESS_FULL, emptyList(), emptyList(), null, false, PlayStoreCatalog.STATUS_ENABLED)
+        )
+        val installed = listOf(
+            inst("com.whatsapp", "WhatsApp", vc = 100L),
+            inst("com.uptodate", "UpToDate", vc = 500L)
+        )
+        val server = mapOf(
+            "com.locksuite.maps" to serverPkg("com.locksuite.maps", 10L, source = "custom")
+        )
+        val liveFdfe = mapOf(
+            "com.new.app" to com.ejemplo.locksuite.store.fdfe.FdfeAppDetails("com.new.app", "NewApp", 50L, "1.5", 10_000_000L, isFree = true),
+            "com.whatsapp" to com.ejemplo.locksuite.store.fdfe.FdfeAppDetails("com.whatsapp", "WhatsApp", 200L, "2.0", 40_000_000L, isFree = true),
+            "com.uptodate" to com.ejemplo.locksuite.store.fdfe.FdfeAppDetails("com.uptodate", "UpToDate", 500L, "5.0", 5_000_000L, isFree = true)
+        )
+
+        val rows = UnifiedStoreLogic.buildRows(
+            storeOpen = true,
+            catalogApps = catalog,
+            installedApps = installed,
+            serverPackages = server,
+            deviceAbis = listOf("arm64-v8a"),
+            liveFdfeDetails = liveFdfe,
+            fdfeDirectEnabled = true,
+            playAvailable = true
+        ).associateBy { it.packageName }
+
+        assertEquals(RowAction.INSTALL_SILENT, rows["com.new.app"]!!.action)
+        assertEquals("play_direct", rows["com.new.app"]!!.source)
+        assertEquals(RowAction.UPDATE_SILENT, rows["com.whatsapp"]!!.action)
+        assertEquals("play_direct", rows["com.whatsapp"]!!.source)
+        assertEquals(200L, rows["com.whatsapp"]!!.availableVersionCode)
+        assertEquals(RowAction.OPEN_UP_TO_DATE, rows["com.uptodate"]!!.action)
+        assertEquals(RowAction.INSTALL_PLAY, rows["com.pairip.app"]!!.action)
+        assertTrue(rows["com.pairip.app"]!!.requiresPlayLicense)
+        assertEquals(RowAction.INSTALL_SILENT, rows["com.locksuite.maps"]!!.action)
+        assertEquals("custom", rows["com.locksuite.maps"]!!.source)
+    }
 }

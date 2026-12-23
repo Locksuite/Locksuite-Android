@@ -357,4 +357,87 @@ object SplitApkInstaller {
             try { session.close() } catch (_: Exception) {}
         }
     }
+
+    /**
+     * Instala directamente una lista de archivos `.apk` (base + splits ya descargados en disco)
+     * haciendo streaming hacia una única sesión atómica de `PackageInstaller`, SIN empaquetar
+     * ningún contenedor ZIP intermedio.
+     */
+    fun commitApkFiles(
+        context: Context,
+        packageName: String,
+        apkFiles: List<Pair<String, File>>,
+        isCancelled: (() -> Boolean)? = null,
+        silent: Boolean = false
+    ) {
+        if (apkFiles.isEmpty()) throw IOException("No hay archivos APK para instalar.")
+        var totalBytes = 0L
+        for ((_, f) in apkFiles) {
+            if (!f.exists() || f.length() <= 0L) {
+                throw IOException("Archivo APK faltante o vacío: ${f.name}")
+            }
+            totalBytes += f.length()
+            if (totalBytes > SplitApkBundle.MAX_TOTAL_UNCOMPRESSED_BYTES) {
+                throw IOException("El paquete excede el tamaño máximo permitido (1 GB).")
+            }
+        }
+
+        val packageInstaller = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(packageName)
+        if (totalBytes > 0L) {
+            params.setSize(totalBytes)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            params.setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE)
+        }
+
+        val sessionId = packageInstaller.createSession(params)
+        val session = packageInstaller.openSession(sessionId)
+        var installCommitSubmitted = false
+        try {
+            val buffer = ByteArray(65536)
+            for ((idx, pair) in apkFiles.withIndex()) {
+                val (logicalName, file) = pair
+                if (isCancelled?.invoke() == true) {
+                    throw IOException("Descarga cancelada")
+                }
+                val sessionName = SplitApkBundle.sessionSplitName(idx, logicalName)
+                val size = file.length().takeIf { it > 0L } ?: -1L
+                session.openWrite(sessionName, 0L, size).use { out ->
+                    java.io.FileInputStream(file).use { input ->
+                        var bytesRead: Int
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            if (isCancelled?.invoke() == true) {
+                                throw IOException("Descarga cancelada")
+                            }
+                            out.write(buffer, 0, bytesRead)
+                        }
+                        session.fsync(out)
+                    }
+                }
+            }
+
+            val intent = Intent(context, PackageInstallStatusReceiver::class.java)
+                .putExtra(PackageInstallStatusReceiver.EXTRA_LS_PACKAGE, packageName)
+                .putExtra(PackageInstallStatusReceiver.EXTRA_SILENT, silent)
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pendingIntent = PendingIntent.getBroadcast(context, sessionId, intent, flags)
+            session.commit(pendingIntent.intentSender)
+            installCommitSubmitted = true
+            Log.i(TAG, "Sesión directa enviada a PackageInstaller para $packageName (${apkFiles.size} APKs)")
+        } finally {
+            if (!installCommitSubmitted) {
+                try { session.abandon() } catch (_: Exception) {}
+            }
+            try { session.close() } catch (_: Exception) {}
+        }
+    }
 }

@@ -79,7 +79,11 @@ object PlayStoreText {
         APP_SOURCE_PLAY,
         CHECK_UPDATE_PLAY,
         TAG_SOURCE_PLAY,
-        TAG_SOURCE_SERVERS
+        TAG_SOURCE_SERVERS,
+        TAG_PLAY_DIRECT,
+        TAG_REQUIRES_PLAY,
+        PAIRIP_DIALOG_TITLE,
+        PAIRIP_DIALOG_BODY
     }
 
     const val LANG_ES = "es"
@@ -173,6 +177,10 @@ object PlayStoreText {
         Key.CHECK_UPDATE_PLAY -> "Buscar actualización en Google Play"
         Key.TAG_SOURCE_PLAY -> "Vía Google Play"
         Key.TAG_SOURCE_SERVERS -> "Vía servidores"
+        Key.TAG_PLAY_DIRECT -> "Google Play directo"
+        Key.TAG_REQUIRES_PLAY -> "Requiere Play"
+        Key.PAIRIP_DIALOG_TITLE -> "Requiere Google Play"
+        Key.PAIRIP_DIALOG_BODY -> "Esta app exige verificación oficial de licencia de Google Play (PairIP). ¿Querés instalarla desde Google Play seguro (sin imágenes)?"
     }
 
     private fun english(key: Key): String = when (key) {
@@ -245,6 +253,10 @@ object PlayStoreText {
         Key.CHECK_UPDATE_PLAY -> "Check update in Google Play"
         Key.TAG_SOURCE_PLAY -> "From Google Play"
         Key.TAG_SOURCE_SERVERS -> "From servers"
+        Key.TAG_PLAY_DIRECT -> "Google Play direct"
+        Key.TAG_REQUIRES_PLAY -> "Requires Play"
+        Key.PAIRIP_DIALOG_TITLE -> "Google Play required"
+        Key.PAIRIP_DIALOG_BODY -> "This app requires official Google Play license verification (PairIP). Open it in safe Google Play (no images)?"
     }
 
     private fun hebrew(key: Key): String = when (key) {
@@ -317,5 +329,9 @@ object PlayStoreText {
         Key.CHECK_UPDATE_PLAY -> "בדוק עדכון ב-Google Play"
         Key.TAG_SOURCE_PLAY -> "דרך Google Play"
         Key.TAG_SOURCE_SERVERS -> "דרך שרתים"
+        Key.TAG_PLAY_DIRECT -> "Google Play ישיר"
+        Key.TAG_REQUIRES_PLAY -> "דורש Play"
+        Key.PAIRIP_DIALOG_TITLE -> "נדרש Google Play"
+        Key.PAIRIP_DIALOG_BODY -> "אפליקציה זו דורשת אימות רישיון רשמי של Google Play (PairIP). האם לפתוח אותה ב-Google Play מאובטח (ללא תמונות)?"
     }
 }

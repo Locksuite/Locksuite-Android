@@ -137,17 +137,44 @@ const SCHEMA_JSON = {
             appDetails: { type: "AppDetails", id: 1 },
           },
         },
+        Offer: {
+          fields: {
+            micros: { type: "int64", id: 1 },
+            currencyCode: { type: "string", id: 2 },
+            formattedAmount: { type: "string", id: 3 },
+            checkoutFlowRequired: { type: "bool", id: 5 },
+            offerType: { type: "int32", id: 8 },
+          },
+        },
         Item: {
           fields: {
             id: { type: "string", id: 1 },
             title: { type: "string", id: 5 },
             creator: { type: "string", id: 6 },
+            offer: { rule: "repeated", type: "Offer", id: 8 },
             details: { type: "DocumentDetails", id: 13 },
           },
         },
         DetailsResponse: {
           fields: {
             item: { type: "Item", id: 4 },
+          },
+        },
+        BulkDetailsRequest: {
+          fields: {
+            docid: { rule: "repeated", type: "string", id: 1 },
+            includeChildDocs: { type: "bool", id: 2 },
+            includeDetails: { type: "bool", id: 3 },
+          },
+        },
+        BulkDetailsEntry: {
+          fields: {
+            doc: { type: "Item", id: 1 },
+          },
+        },
+        BulkDetailsResponse: {
+          fields: {
+            entry: { rule: "repeated", type: "BulkDetailsEntry", id: 1 },
           },
         },
         HttpCookie: {
@@ -215,6 +242,7 @@ const SCHEMA_JSON = {
             buyResponse: { type: "BuyResponse", id: 4 },
             tocResponse: { type: "TocResponse", id: 6 },
             purchaseStatusResponse: { type: "PurchaseStatusResponse", id: 8 },
+            bulkDetailsResponse: { type: "BulkDetailsResponse", id: 19 },
             deliveryResponse: { type: "DeliveryResponse", id: 21 },
             acceptTosResponse: { type: "AcceptTosResponse", id: 22 },
             androidCheckinResponse: { type: "AndroidCheckinResponse", id: 26 },

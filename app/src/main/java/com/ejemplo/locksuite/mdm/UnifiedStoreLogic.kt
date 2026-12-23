@@ -111,7 +111,8 @@ object UnifiedStoreLogic {
         val installingPhase: Boolean = false,
         val userForcedPlay: Boolean = false,
         val userForcedServers: Boolean = false,
-        val surgicalActive: Boolean = false
+        val surgicalActive: Boolean = false,
+        val requiresPlayLicense: Boolean = false
     ) {
         val isUpdateAction: Boolean
             get() = action == RowAction.UPDATE_SILENT || action == RowAction.UPDATE_PLAY
@@ -141,6 +142,7 @@ object UnifiedStoreLogic {
         "izzyondroid" -> "IzzyOnDroid"
         "aptoide" -> "Aptoide"
         "aurora" -> "Aurora"
+        "play_direct" -> "Google Play"
         "play" -> "Google Play"
         else -> ""
     }
@@ -169,7 +171,10 @@ object UnifiedStoreLogic {
         playForcedPackages: Set<String> = emptySet(),
         serversForcedPackages: Set<String> = emptySet(),
         activeSurgicalPkg: String? = null,
-        activeSurgicalProgress: Int? = null
+        activeSurgicalProgress: Int? = null,
+        liveFdfeDetails: Map<String, com.ejemplo.locksuite.store.fdfe.FdfeAppDetails> = emptyMap(),
+        fdfeDirectEnabled: Boolean = false,
+        playAvailable: Boolean = true
     ): List<StoreRowModel> {
         val installedMap = LinkedHashMap<String, InstalledAppSnapshot>()
         for (snap in installedApps) {
@@ -227,6 +232,9 @@ object UnifiedStoreLogic {
             val pausedByStore = isInstalled && pkg in pausedByStorePackages
             val status = cat?.status ?: if (isInstalled) PlayStoreCatalog.STATUS_ENABLED else PlayStoreCatalog.STATUS_REQUEST
             val label = inst?.label?.takeIf { it.isNotBlank() } ?: cat?.label ?: serverPkg?.title ?: pkg
+            val requiresPlayLic = cat?.requiresPlayLicense == true
+            val isCustomSelfHosted = serverPkg?.primarySource == "custom" && variant != null
+            val fdfeDet = if (!isCustomSelfHosted) liveFdfeDetails[pkg] else null
             val isSurgicalNow = pkg == activeSurgicalPkg
             val isInstallingNow = pkg == activeSilentPkg || pkg == activePlayPkg || isSurgicalNow
             val progressPct = when {
@@ -238,7 +246,10 @@ object UnifiedStoreLogic {
             val installingPhase = (pkg == activeSilentPkg) && activeSilentInstalling
             val forcedPlay = pkg in playForcedPackages && pkg !in serversForcedPackages
             val forcedServers = pkg in serversForcedPackages && pkg !in playForcedPackages
-            val usePlayForPkg = (directPlayStoreMode || pkg in playForcedPackages) && pkg !in serversForcedPackages
+            val usePlayForPkg = !isCustomSelfHosted && (
+                (directPlayStoreMode || pkg in playForcedPackages) && pkg !in serversForcedPackages ||
+                    (requiresPlayLic && !forcedServers && playAvailable)
+                )
 
             val variantSigners = variant?.allSigners().orEmpty()
             val installedSigners = inst?.allSigners().orEmpty()
@@ -246,6 +257,10 @@ object UnifiedStoreLogic {
                 variantSigners.isNotEmpty() &&
                 installedSigners.isNotEmpty() &&
                 variantSigners.none { it in installedSigners }
+
+            val canUseFdfe = fdfeDirectEnabled && !isCustomSelfHosted && !usePlayForPkg
+            val fdfeHasUpdate = canUseFdfe && isInstalled && fdfeDet != null && fdfeDet.versionCode > inst!!.versionCode
+            val fdfeUpToDate = canUseFdfe && isInstalled && fdfeDet != null && fdfeDet.versionCode <= inst!!.versionCode
 
             val hasSilentUpdate = isInstalled &&
                 variant != null &&
@@ -262,6 +277,9 @@ object UnifiedStoreLogic {
             val delivery: Delivery
             val source: String
             var queuePosition: Int? = null
+            var effectiveAvailVc = variant?.versionCode ?: latestVc
+            var effectiveAvailVn = variant?.versionName?.ifBlank { latestVn } ?: latestVn
+            var effectiveSizeBytes = variant?.sizeBytes ?: 0L
 
             when {
                 isInstallingNow -> {
@@ -283,10 +301,44 @@ object UnifiedStoreLogic {
                 }
                 isInstalled -> {
                     when {
-                        usePlayForPkg && (hasSilentUpdate || hasPlayUpdate) -> {
+                        isCustomSelfHosted && hasSilentUpdate -> {
+                            action = RowAction.UPDATE_SILENT
+                            delivery = Delivery.SERVER_SILENT
+                            source = "custom"
+                        }
+                        usePlayForPkg && (hasSilentUpdate || hasPlayUpdate || (fdfeDet != null && fdfeDet.versionCode > inst!!.versionCode)) -> {
                             action = RowAction.UPDATE_PLAY
                             delivery = Delivery.GOOGLE_PLAY
                             source = "play"
+                            if (fdfeDet != null && fdfeDet.versionCode > effectiveAvailVc) {
+                                effectiveAvailVc = fdfeDet.versionCode
+                                if (fdfeDet.versionName.isNotBlank()) effectiveAvailVn = fdfeDet.versionName
+                                if (fdfeDet.downloadSizeBytes > 0L) effectiveSizeBytes = fdfeDet.downloadSizeBytes
+                            }
+                        }
+                        fdfeHasUpdate -> {
+                            effectiveAvailVc = fdfeDet!!.versionCode
+                            effectiveAvailVn = fdfeDet.versionName.ifBlank { effectiveAvailVn }
+                            effectiveSizeBytes = if (fdfeDet.downloadSizeBytes > 0L) fdfeDet.downloadSizeBytes else effectiveSizeBytes
+                            if (!fdfeDet.isFree) {
+                                action = RowAction.UPDATE_PLAY
+                                delivery = Delivery.GOOGLE_PLAY
+                                source = "play"
+                            } else {
+                                action = RowAction.UPDATE_SILENT
+                                delivery = Delivery.SERVER_SILENT
+                                source = "play_direct"
+                            }
+                        }
+                        fdfeUpToDate && !hasSilentUpdate -> {
+                            action = RowAction.OPEN_UP_TO_DATE
+                            delivery = Delivery.NONE
+                            source = ""
+                        }
+                        canUseFdfe && hasSilentUpdate -> {
+                            action = RowAction.UPDATE_SILENT
+                            delivery = Delivery.SERVER_SILENT
+                            source = "play_direct"
                         }
                         hasSilentUpdate -> {
                             action = RowAction.UPDATE_SILENT
@@ -307,14 +359,43 @@ object UnifiedStoreLogic {
                 }
                 else -> {
                     // No instalada (solo entra acá si storeOpen == true y es app habilitada del catálogo)
-                    if (!usePlayForPkg && variant != null) {
-                        action = RowAction.INSTALL_SILENT
-                        delivery = Delivery.SERVER_SILENT
-                        source = variant.source.ifBlank { serverPkg?.primarySource ?: "aurora" }
-                    } else {
-                        action = RowAction.INSTALL_PLAY
-                        delivery = Delivery.GOOGLE_PLAY
-                        source = "play"
+                    when {
+                        isCustomSelfHosted -> {
+                            action = RowAction.INSTALL_SILENT
+                            delivery = Delivery.SERVER_SILENT
+                            source = "custom"
+                        }
+                        usePlayForPkg -> {
+                            action = RowAction.INSTALL_PLAY
+                            delivery = Delivery.GOOGLE_PLAY
+                            source = "play"
+                        }
+                        canUseFdfe -> {
+                            if (fdfeDet != null) {
+                                effectiveAvailVc = fdfeDet.versionCode
+                                effectiveAvailVn = fdfeDet.versionName.ifBlank { effectiveAvailVn }
+                                effectiveSizeBytes = if (fdfeDet.downloadSizeBytes > 0L) fdfeDet.downloadSizeBytes else effectiveSizeBytes
+                            }
+                            if (fdfeDet != null && !fdfeDet.isFree) {
+                                action = RowAction.INSTALL_PLAY
+                                delivery = Delivery.GOOGLE_PLAY
+                                source = "play"
+                            } else {
+                                action = RowAction.INSTALL_SILENT
+                                delivery = Delivery.SERVER_SILENT
+                                source = "play_direct"
+                            }
+                        }
+                        variant != null -> {
+                            action = RowAction.INSTALL_SILENT
+                            delivery = Delivery.SERVER_SILENT
+                            source = variant.source.ifBlank { serverPkg?.primarySource ?: "aurora" }
+                        }
+                        else -> {
+                            action = RowAction.INSTALL_PLAY
+                            delivery = Delivery.GOOGLE_PLAY
+                            source = "play"
+                        }
                     }
                 }
             }
@@ -326,9 +407,9 @@ object UnifiedStoreLogic {
                     installed = isInstalled,
                     installedVersionCode = inst?.versionCode ?: -1L,
                     installedVersionName = inst?.versionName ?: "",
-                    availableVersionCode = variant?.versionCode ?: latestVc,
-                    availableVersionName = variant?.versionName?.ifBlank { latestVn } ?: latestVn,
-                    sizeBytes = variant?.sizeBytes ?: 0L,
+                    availableVersionCode = effectiveAvailVc,
+                    availableVersionName = effectiveAvailVn,
+                    sizeBytes = effectiveSizeBytes,
                     source = source,
                     delivery = delivery,
                     action = action,
@@ -344,7 +425,8 @@ object UnifiedStoreLogic {
                     installingPhase = installingPhase,
                     userForcedPlay = forcedPlay,
                     userForcedServers = forcedServers,
-                    surgicalActive = isSurgicalNow
+                    surgicalActive = isSurgicalNow,
+                    requiresPlayLicense = requiresPlayLic
                 )
             )
         }
@@ -366,7 +448,7 @@ object UnifiedStoreLogic {
     }
 
     fun silentUpdatableRows(rows: List<StoreRowModel>): List<StoreRowModel> =
-        rows.filter { it.action == RowAction.UPDATE_SILENT && it.variant != null }
+        rows.filter { it.action == RowAction.UPDATE_SILENT && (it.variant != null || it.source == "play_direct") }
 
     fun totalSilentUpdateBytes(rows: List<StoreRowModel>): Long =
         silentUpdatableRows(rows).sumOf { it.sizeBytes.coerceAtLeast(0L) }

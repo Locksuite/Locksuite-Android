@@ -65,6 +65,10 @@ SUITES=(
   "com.ejemplo.locksuite.mdm.AssistantBlockPolicyTest|mdm/AssistantBlockPolicy.kt|mdm/AssistantBlockPolicyTest.kt"
   "com.ejemplo.locksuite.mdm.WhatsAppMediaPolicyTest|mdm/MercadoPagoOffersPolicy.kt mdm/WhatsAppPolicy.kt mdm/WhatsAppMediaPolicy.kt|mdm/WhatsAppMediaPolicyTest.kt"
   "com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicyTest|mdm/MercadoPagoOffersPolicy.kt mdm/MercadoLibreClipsPolicy.kt|mdm/MercadoLibreClipsPolicyTest.kt"
+  # B.168 — Tienda Camino A (Google Play FDFE directo, pure Kotlin)
+  "com.ejemplo.locksuite.store.fdfe.ProtoWireTest|store/fdfe/ProtoWire.kt store/fdfe/FdfeModels.kt store/fdfe/PlayDirectUrlPolicy.kt store/fdfe/FdfeDeliveryParser.kt|store/fdfe/ProtoWireTest.kt"
+  "com.ejemplo.locksuite.store.fdfe.FdfeDeliveryParserTest|store/fdfe/ProtoWire.kt store/fdfe/FdfeModels.kt store/fdfe/PlayDirectUrlPolicy.kt store/fdfe/FdfeDeliveryParser.kt|store/fdfe/FdfeDeliveryParserTest.kt"
+  "com.ejemplo.locksuite.store.fdfe.PlayDirectUrlPolicyTest|store/fdfe/FdfeModels.kt store/fdfe/FdfeHeaders.kt store/fdfe/PlayDirectUrlPolicy.kt|store/fdfe/PlayDirectUrlPolicyTest.kt"
 )
 
 declare -A SEEN=()

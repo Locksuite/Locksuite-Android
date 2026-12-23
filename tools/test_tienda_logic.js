@@ -524,5 +524,23 @@ test("isValidPackage / isNeverOffered", () => {
   assert.ok(!T.isNeverOffered("com.waze"));
 });
 
+test("requiresPlayLicense: se guarda solo cuando es true, se lee y cambia signature", () => {
+  const normal = T.makeRow({ pkg: "com.a.uno", tier: 1, status: "enabled" });
+  const pairip = T.makeRow({ pkg: "com.a.uno", tier: 1, status: "enabled", requiresPlayLicense: true });
+  assert.notStrictEqual(T.signature([normal]), T.signature([pairip]));
+
+  const pNorm = T.buildPayload([normal]);
+  assert.strictEqual("requiresPlayLicense" in pNorm.apps.com_a_uno, false);
+
+  const pPair = T.buildPayload([pairip]);
+  assert.strictEqual(pPair.apps.com_a_uno.requiresPlayLicense, true);
+
+  const back = T.rowsFromSaved(pPair.apps);
+  assert.strictEqual(back[0].requiresPlayLicense, true);
+
+  const approved = T.approveRequest([], back, "com.a.uno", "Uno");
+  assert.strictEqual(approved[0].requiresPlayLicense, true);
+});
+
 if (process.exitCode) console.error("\nHAY PRUEBAS QUE FALLAN");
 else console.log("OK (" + pass + " pruebas)");

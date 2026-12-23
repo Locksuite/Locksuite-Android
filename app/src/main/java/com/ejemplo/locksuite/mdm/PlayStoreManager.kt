@@ -227,7 +227,8 @@ object PlayStoreManager {
         block = stringList(o.optJSONArray("block")),
         iconUrl = textOrNull(o, "iconUrl"),
         // Estado ausente = habilitada; presente y desconocido = la entrada se descarta.
-        status = textOrNull(o, "status")
+        status = textOrNull(o, "status"),
+        requiresPlayLicense = o.optBoolean("requiresPlayLicense", false)
     )
 
     private fun textOrNull(o: JSONObject, key: String): String? {
@@ -258,6 +259,7 @@ object PlayStoreManager {
             if (a.allow.isNotEmpty()) o.put("allow", JSONArray(a.allow))
             if (a.block.isNotEmpty()) o.put("block", JSONArray(a.block))
             if (a.iconUrl != null) o.put("iconUrl", a.iconUrl)
+            if (a.requiresPlayLicense) o.put("requiresPlayLicense", true)
             arr.put(o)
         }
         return arr.toString()

@@ -543,6 +543,39 @@ test("on-demand TTL retention & fallbackUrls R2 mirror work as expected", async 
   assert.ok(catWithFleet.includes("com.extra.game"), "Con includeFleetInstalled=true sí las incluye si se pide explícitamente");
 });
 
+test("proto roundtrip BulkDetailsRequest / BulkDetailsResponse and Item.offer", () => {
+  const req = proto.encode("BulkDetailsRequest", {
+    docid: ["com.waze", "com.whatsapp"],
+    includeChildDocs: false,
+    includeDetails: true,
+  });
+  const decReq = proto.decode("BulkDetailsRequest", req);
+  assert.deepStrictEqual(decReq.docid, ["com.waze", "com.whatsapp"]);
+  assert.strictEqual(decReq.includeDetails, true);
+
+  const resp = proto.encode("ResponseWrapper", {
+    payload: {
+      bulkDetailsResponse: {
+        entry: [
+          {
+            doc: {
+              id: "com.waze",
+              title: "Waze",
+              offer: [{ micros: "0", offerType: 1, checkoutFlowRequired: false }],
+              details: { appDetails: { packageName: "com.waze", versionCode: "1022555", versionString: "5.0" } },
+            },
+          },
+        ],
+      },
+    },
+  });
+  const decResp = proto.decode("ResponseWrapper", resp);
+  const entry = decResp.payload.bulkDetailsResponse.entry[0].doc;
+  assert.strictEqual(entry.id, "com.waze");
+  assert.strictEqual(entry.offer[0].micros, "0");
+  assert.strictEqual(entry.details.appDetails.versionCode, "1022555");
+});
+
 (async () => {
   for (const fn of pending) await fn();
   if (!process.exitCode) console.log(`✅ test_aurora_gplay: ${pass} pruebas pasaron.`);

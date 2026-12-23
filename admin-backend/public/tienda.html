@@ -230,6 +230,56 @@
         </div>
       </details>
 
+      <!-- Pool multi-cuenta Google Play para descarga directa FDFE en el celular (Camino A) -->
+      <section class="ls-card" id="secPlayPool" style="margin-top:24px; border-left:4px solid #3B82F6">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+          <h3 style="margin:0">🚀 Pool de cuentas Google Play (Descarga directa en el celular)</h3>
+          <span class="ls-chip warn" id="pool-chip">verificando…</span>
+          <div class="ls-top-spacer"></div>
+          <button type="button" class="ls-btn ls-btn-sm" id="pool-refresh">↻ Actualizar pool</button>
+        </div>
+
+        <p class="ls-hint" style="margin:0 0 12px 0">
+          Con <b>Camino A</b>, cada celular descarga las apps directamente desde los servidores oficiales de Google Play usando su propia IP
+          (0 GB de almacenamiento/egress en Firebase). El servidor solo entrega tokens temporales rotativos con <b>circuit breaker</b>.
+          Si aún no agregaste cuentas acá, se usa automáticamente la cuenta legada de la sección de abajo. Se recomienda tener <b>2 a 5 cuentas Google secundarias dedicadas</b> para repartir carga.
+        </p>
+
+        <div id="pool-legacy-note" class="tp-warn" style="display:none; margin-bottom:10px;"></div>
+        <div id="pool-list" style="margin-bottom:14px;"><p class="ls-hint">Cargando pool de cuentas…</p></div>
+
+        <details id="pool-add-details" style="background:var(--navy-dark); border:1px solid var(--navy-border); border-radius:10px; padding:12px 14px;">
+          <summary style="cursor:pointer; font-weight:700; font-size:13.5px; color:var(--text-light);">
+            + Agregar cuenta Google secundaria al pool
+          </summary>
+          <div class="tc-grid" style="margin-top:10px;">
+            <div>
+              <label for="pool-mode">Tipo de credencial</label>
+              <select class="ls-select" id="pool-mode" style="width:100%">
+                <option value="oauth">Email + Token OAuth (oauth2_4/...)</option>
+                <option value="aas">Email + Token AAS (aas_et/...)</option>
+              </select>
+            </div>
+            <div>
+              <label for="pool-email">Email Google dedicado</label>
+              <input class="ls-input" type="email" id="pool-email" autocomplete="off" placeholder="burner1@gmail.com" />
+            </div>
+            <div id="pool-field-oauth">
+              <label for="pool-oauth">Token OAuth (oauth2_4/...)</label>
+              <input class="ls-input" type="password" id="pool-oauth" autocomplete="off" placeholder="oauth2_4/0A..." />
+            </div>
+            <div id="pool-field-aas" style="display:none">
+              <label for="pool-aas">Token AAS (aas_et/...)</label>
+              <input class="ls-input" type="password" id="pool-aas" autocomplete="off" placeholder="aas_et/AK..." />
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+            <button type="button" class="ls-btn ls-btn-primary ls-btn-sm" id="pool-add-btn">Agregar cuenta al pool</button>
+            <small id="pool-add-msg" class="ls-hint" style="margin:0"></small>
+          </div>
+        </details>
+      </section>
+
       <!-- Servidor de descarga unificado (APKPure -> F-Droid -> Aptoide -> Aurora/Play) cada 12h -->
       <section class="ls-card" id="secAurora" style="margin-top:24px; border-left:4px solid #06B6D4">
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
@@ -317,11 +367,11 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script src="catalog.js?v=6"></script>
-  <script src="comun.js?v=14"></script>
+  <script src="comun.js?v=15"></script>
   <script src="apk_reader.js?v=2"></script>
-  <script src="tienda_logic.js?v=4"></script>
-  <script src="tienda.js?v=4"></script>
+  <script src="tienda_logic.js?v=5"></script>
+  <script src="tienda.js?v=5"></script>
   <script src="tienda_clasica.js?v=4"></script>
-  <script src="tienda_aurora.js?v=4"></script>
+  <script src="tienda_aurora.js?v=5"></script>
 </body>
 </html>

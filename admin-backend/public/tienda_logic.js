@@ -200,6 +200,7 @@
       allow: Array.isArray(o.allow) ? o.allow.slice() : [],
       block: Array.isArray(o.block) ? o.block.slice() : [],
       iconUrl: o.iconUrl || null,
+      requiresPlayLicense: !!o.requiresPlayLicense,
       origin: o.origin || "new",
       inOldStore: !!o.inOldStore,
       play: o.play || null,        // "found" | "missing" | "unknown" | null (sin verificar)
@@ -369,6 +370,7 @@
       }
       const icon = cleanIconUrl(row.iconUrl);
       if (icon) o.iconUrl = icon;
+      if (row.requiresPlayLicense) o.requiresPlayLicense = true;
       apps[pkgKey(pkg)] = o;
       count++;
     }
@@ -397,6 +399,7 @@
         allow: list(v.allow),
         block: list(v.block),
         iconUrl: cleanIconUrl(v.iconUrl),
+        requiresPlayLicense: !!v.requiresPlayLicense,
         origin: "saved",
       }));
     }
@@ -416,7 +419,7 @@
         const dom = r.access === ACCESS.DOMAINS;
         return [r.pkg, r.label, r.tier, r.access, r.status,
           dom ? (r.allow || []).join(",") : "", dom ? (r.block || []).join(",") : "",
-          r.iconUrl || ""].join("\u0001");
+          r.iconUrl || "", r.requiresPlayLicense ? "1" : "0"].join("\u0001");
       })
       .sort()
       .join("\u0002");
@@ -503,6 +506,7 @@
       allow: base ? base.allow : [],
       block: base ? base.block : [],
       iconUrl: base ? base.iconUrl : null,
+      requiresPlayLicense: !!(base && base.requiresPlayLicense),
       origin: "saved",
     });
     if (idx >= 0) rows[idx] = row; else rows.push(row);
