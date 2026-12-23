@@ -405,8 +405,10 @@ export async function checkDeviceIntegrity() {
             else appState.sdkVersion = 29;
         }
 
-        if (appState.sdkVersion >= 34) {
-            log(`זוהה Android ${appState.androidRelease || '14+'} (SDK ${appState.sdkVersion}). זמין מצב התקנה ללא הסרת חשבונות (כולל אתחול רענון אוטומטי במידת הצורך).`, 'info');
+        if (appState.sdkVersion >= 36) {
+            log(`זוהה Android ${appState.androidRelease || '16+'} (SDK ${appState.sdkVersion}). עקב עדכון אבטחה של Google (CVE-2025-48633), עקיפת חשבונות אוטומטית אינה זמינה ונדרשת הסרה ידנית בהגדרות.`, 'warn');
+        } else if (appState.sdkVersion >= 34) {
+            log(`זוהה Android ${appState.androidRelease || '14/15'} (SDK ${appState.sdkVersion}). זמין מצב התקנה ללא הסרת חשבונות (כולל אתחול רענון אוטומטי במידת הצורך).`, 'info');
         } else {
             log(`גרסת מערכת זוהתה: Android ${appState.androidRelease || ''} (SDK ${appState.sdkVersion})`, 'info');
         }

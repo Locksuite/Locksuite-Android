@@ -16,7 +16,7 @@
         rel="stylesheet" />
 
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="css/styles.css?v=2.1.0">
+    <link rel="stylesheet" href="css/styles.css?v=2.1.1">
 
     <!-- Anti-flash Theme Init -->
     <script>
@@ -697,14 +697,14 @@
         </div>
     </div>
 
-    <!-- Android 14+ Security Restriction Modal Dialog -->
+    <!-- Android 16+ Security Restriction Modal Dialog (CVE-2025-48633) -->
     <div id="modal-android14-info" class="app-modal" role="dialog" aria-modal="true">
         <div class="modal-backdrop" onclick="closeAndroid14Modal()"></div>
         <div class="modal-dialog">
             <div class="modal-header">
                 <div class="modal-title-wrap">
                     <span class="material-symbols-rounded modal-icon-info">shield</span>
-                    <h3>הגבלת אבטחה ב-Android 14 ומעלה</h3>
+                    <h3>הגבלת אבטחה ב-Android 16 ומעלה</h3>
                 </div>
                 <button class="btn-close-modal" onclick="closeAndroid14Modal()" aria-label="סגור">
                     <span class="material-symbols-rounded">close</span>
@@ -712,7 +712,7 @@
             </div>
             <div class="modal-body">
                 <p class="modal-lead">
-                    בגרסאות Android 14 ומעלה (SDK 34+), מערכת ההפעלה שומרת את רשימת החשבונות בזיכרון המטמון עד לאתחול. ניתן להשתמש במצב ההתקנה ללא הסרת חשבונות (כולל אתחול קצר אוטומטי), או להסיר את החשבונות ידנית בהגדרות המכשיר (במיוחד עבור חשבון Xiaomi Mi או פרופיל עבודה).
+                    ב-Android 16 (תיקון אבטחה <strong>CVE-2025-48633</strong>), מערכת ניהול המכשיר (Device Policy Manager) קוראת ישירות את מסד נתוני החשבונות הפנימי גם כאשר שירותי האימות מושבתים. לכן העקיפה האוטומטית זמינה עד Android 15 בלבד, וב-Android 16+ חובה להסיר את החשבונות ידנית בהגדרות המכשיר (או לבצע איפוס יצרן והתקנה דרך QR).
                 </p>
                 <div class="modal-instruction-card">
                     <h4>כיצד להסיר את החשבונות כעת:</h4>
@@ -729,6 +729,9 @@
                 </p>
             </div>
             <div class="modal-footer">
+                <button class="btn btn-tonal" type="button" onclick="openDeviceAccountSettings()">
+                    <span class="material-symbols-rounded">settings</span> פתח הגדרות חשבונות במכשיר
+                </button>
                 <button class="btn" onclick="closeAndroid14Modal()">הבנתי, אבצע הסרה ידנית</button>
             </div>
         </div>
@@ -828,8 +831,8 @@
     <!-- Snackbar for Notifications -->
     <div id="snackbar"></div>
 
-    <script src="js/webadb.js?v=2.1.0"></script>
-    <script type="module" src="js/main.js?v=2.1.0"></script>
+    <script src="js/webadb.js?v=2.1.1"></script>
+    <script type="module" src="js/main.js?v=2.1.1"></script>
 
 </body>
 

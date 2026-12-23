@@ -362,6 +362,9 @@ export function shouldAttemptLevel3Reboot({
     if ((sdkVersion || 0) < 34) {
         return { shouldReboot: false, reason: 'pre_android_14', blockingSkipped: [] };
     }
+    if ((sdkVersion || 0) >= 36) {
+        return { shouldReboot: false, reason: 'android_16_patched_cve_2025_48633', blockingSkipped: [] };
+    }
     if (!Array.isArray(disabledPackages) || disabledPackages.length === 0) {
         return { shouldReboot: false, reason: 'nothing_disabled', blockingSkipped: [] };
     }

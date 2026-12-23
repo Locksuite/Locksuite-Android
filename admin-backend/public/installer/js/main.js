@@ -20,7 +20,7 @@ import {
 } from './ui.js';
 import { connectAdb, initUsbConnectionDaemon, connectManuallyForReboot } from './adb-client.js';
 import { checkAccounts, runAccountBypass, restoreAccounts, getBypassPreview, removeSecondaryUser, openDeviceAccountSettings } from './accounts.js';
-import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.1.0';
+import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.1.1';
 import { appState, restoreSessionState, loadPostRebootState } from './state.js';
 import { escapeHtml } from './bypass-logic.js';
 
@@ -142,8 +142,12 @@ window.handleBypassTriggerClick = (event) => {
     if (event && typeof event.stopPropagation === 'function') {
         event.stopPropagation();
     }
-    // Now available on ALL Android versions including 14/15/16 (3-level cascade)
-    window.openBypassModal();
+    // Android 16+ (SDK >= 36) patched via CVE-2025-48633; Android <= 15 uses automatic bypass
+    if ((appState.sdkVersion || 0) >= 36) {
+        window.openAndroid14Modal();
+    } else {
+        window.openBypassModal();
+    }
 };
 // Backward compatibility alias
 window.toggleBypassWarning = window.handleBypassTriggerClick;

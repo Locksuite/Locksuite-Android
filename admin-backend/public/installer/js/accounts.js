@@ -551,6 +551,7 @@ export async function getBypassPreview() {
     const rawDump = await getAccountDump();
     const activeAccounts = parseActiveAccounts(rawDump);
     const isSdk14 = (appState.sdkVersion || 0) >= 34;
+    const isSdk16 = (appState.sdkVersion || 0) >= 36;
 
     if (activeAccounts.length === 0) {
         return {
@@ -562,7 +563,9 @@ export async function getBypassPreview() {
             hasXiaomiAccount: false,
             isXiaomiDevice: /xiaomi|redmi|poco/i.test(appState.deviceManufacturer || ''),
             isSdk14,
-            isBlockedSdk14: false
+            isSdk16,
+            isBlockedSdk14: false,
+            isBlockedSdk16: isSdk16
         };
     }
 
@@ -594,7 +597,9 @@ export async function getBypassPreview() {
         hasXiaomiAccount: plan.hasXiaomiAccount,
         isXiaomiDevice: plan.isXiaomiDevice,
         isSdk14,
-        isBlockedSdk14: false
+        isSdk16,
+        isBlockedSdk14: false,
+        isBlockedSdk16: isSdk16
     };
 }
 
@@ -684,8 +689,9 @@ export async function checkAccounts() {
             appState.isLockSuiteDeviceOwner ? Promise.resolve([]) : getSecondaryUsers()
         ]);
         const accounts = parseActiveAccounts(rawDump);
-        const isSdk14 = (appState.sdkVersion || 0) >= 34;
-        const releaseLabel = appState.androidRelease || '14/15';
+        const isSdk16 = (appState.sdkVersion || 0) >= 36;
+        const isSdk14To15 = (appState.sdkVersion || 0) >= 34 && !isSdk16;
+        const releaseLabel = appState.androidRelease || (isSdk16 ? '16+' : '14/15');
 
         renderSecondaryUsersBox(appState.isLockSuiteDeviceOwner ? [] : secondaryUsers);
 
@@ -771,56 +777,70 @@ export async function checkAccounts() {
             appState.accountsClean = false;
             if (nextBtn) nextBtn.disabled = true;
 
-            if (heroStatus) heroStatus.className = 'account-hero-card detected';
+            if (heroStatus) heroStatus.className = `account-hero-card ${isSdk16 ? 'blocked-sdk14' : 'detected'}`;
             if (heroTitle) heroTitle.textContent = count === 1 ? 'זוהה חשבון פעיל 1 במכשיר' : `זוהו ${count} חשבונות פעילים במכשיר`;
             if (heroDesc) {
-                if (allUnbypassable) {
+                if (isSdk16) {
+                    heroDesc.innerHTML = `<strong>Android 16+ מזוהה:</strong> עקב עדכון אבטחה של Google (CVE-2025-48633), לא ניתן לעקוף חשבונות אוטומטית. יש להסיר את החשבונות ידנית בהגדרות המכשיר (או לבצע איפוס יצרן והתקנת QR).`;
+                } else if (allUnbypassable) {
                     heroDesc.textContent = 'החשבונות שזוהו מחייבים הסרה ידנית בהגדרות המכשיר לפני ההתקנה.';
-                } else if (isSdk14) {
+                } else if (isSdk14To15) {
                     heroDesc.textContent = `Android ${releaseLabel} זוהה: ניתן להתקין ללא הסרת חשבונות (כולל אתחול קצר אוטומטי במידת הצורך), או להסיר ידנית בהגדרות.`;
                 } else {
                     heroDesc.textContent = 'הסר את החשבונות בהגדרות המכשיר, או השתמש במצב עקיפה זמנית (Beta).';
                 }
             }
-            if (heroIcon) heroIcon.textContent = 'manage_accounts';
+            if (heroIcon) heroIcon.textContent = isSdk16 ? 'gpp_maybe' : 'manage_accounts';
 
-            // Configure Choice Cards (shown on ALL Android versions including 14/15/16)
+            // Configure Choice Cards (automatic bypass enabled on Android <= 15; blocked on Android 16+ due to CVE-2025-48633)
             if (actionOptions) actionOptions.style.display = 'flex';
             if (optBypassCard) {
-                optBypassCard.style.display = allUnbypassable ? 'none' : 'flex';
+                optBypassCard.style.display = (isSdk16 || allUnbypassable) ? 'none' : 'flex';
                 const pillEl = optBypassCard.querySelector('.choice-pill-recommended');
                 const descEl = optBypassCard.querySelector('.choice-desc');
                 if (pillEl) {
-                    pillEl.textContent = isSdk14 ? `Android ${releaseLabel} (Beta)` : 'מומלץ (Beta)';
+                    pillEl.textContent = isSdk14To15 ? `Android ${releaseLabel} (Beta)` : 'מומלץ (Beta)';
                 }
                 if (descEl) {
-                    descEl.textContent = isSdk14
+                    descEl.textContent = isSdk14To15
                         ? 'מתקין את LockSuite, משבית זמנית שירותי אימות ומבצע אתחול קצר אוטומטי במידת הצורך כדי לרענן את זיכרון החשבונות ב-Android 14/15. כל הנתונים והחשבונות חוזרים אוטומטית בסיום.'
                         : 'השבתה זמנית של שירותי האימות בלחיצה אחת, ללא מחיקת נתונים, ושחזורם האוטומטי בסיום.';
                 }
             }
             if (optManualCard) {
-                optManualCard.open = allUnbypassable;
+                optManualCard.open = isSdk16 || allUnbypassable;
                 if (manualHeading) {
-                    manualHeading.textContent = allUnbypassable
-                        ? 'חובה להסיר חשבונות אלו ידנית בהגדרות המכשיר'
-                        : 'או בצע הסרה ידנית בהגדרות המכשיר';
+                    if (isSdk16) {
+                        manualHeading.textContent = 'חובה להסיר חשבונות ידנית בהגדרות המכשיר (Android 16+)';
+                    } else if (allUnbypassable) {
+                        manualHeading.textContent = 'חובה להסיר חשבונות אלו ידנית בהגדרות המכשיר';
+                    } else {
+                        manualHeading.textContent = 'או בצע הסרה ידנית בהגדרות המכשיר';
+                    }
                 }
             }
 
             if (bypassBtn) {
-                bypassBtn.style.display = allUnbypassable ? 'none' : 'inline-flex';
-                bypassBtn.classList.remove('btn-calm-info');
-                bypassBtn.innerHTML = `<span class="material-symbols-rounded">bolt</span> הפעל עקיפה`;
+                if (isSdk16) {
+                    bypassBtn.style.display = 'inline-flex';
+                    bypassBtn.classList.add('btn-calm-info');
+                    bypassBtn.innerHTML = `<span class="material-symbols-rounded">info</span> למה נדרשת הסרה ידנית ב-Android 16?`;
+                } else {
+                    bypassBtn.style.display = allUnbypassable ? 'none' : 'inline-flex';
+                    bypassBtn.classList.remove('btn-calm-info');
+                    bypassBtn.innerHTML = `<span class="material-symbols-rounded">bolt</span> הפעל עקיפה`;
+                }
             }
 
             let html = '';
             accounts.forEach((acc, idx) => {
                 const vis = visualsList[idx];
                 const isManualOnly = !vis.canBypass;
-                const statusTag = isManualOnly
-                    ? '<span class="acc-tag tag-manual">חובה להסיר ידנית</span>'
-                    : '<span class="acc-tag tag-bypassable">ניתן לעקיפה</span>';
+                const statusTag = isSdk16
+                    ? '<span class="acc-tag tag-manual">נדרשת הסרה</span>'
+                    : (isManualOnly
+                        ? '<span class="acc-tag tag-manual">חובה להסיר ידנית</span>'
+                        : '<span class="acc-tag tag-bypassable">ניתן לעקיפה</span>');
 
                 html += `
                     <div class="account-card ${vis.class}">
@@ -952,6 +972,14 @@ export async function disableAuthenticatorsForInstall(onProgress = null) {
  */
 export async function runAccountBypass() {
     if (!appState.adbConnected) return;
+
+    if ((appState.sdkVersion || 0) >= 36) {
+        showToast("באנדרואיד 16+ נדרשת הסרה ידנית של החשבונות בהגדרות המכשיר");
+        const warnBox = document.getElementById('bypass-warning');
+        if (warnBox) warnBox.style.display = 'none';
+        return;
+    }
+
     const warnBox = document.getElementById('bypass-warning');
     if (warnBox) warnBox.style.display = 'none';
 

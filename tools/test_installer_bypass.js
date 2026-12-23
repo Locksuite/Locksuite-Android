@@ -267,10 +267,10 @@ async function main() {
             { shouldReboot: false, reason: 'active_authenticator_blocked_by_oem', blockingSkipped: ['com.google.android.gms'] }
         );
 
-        // Unrelated skipped package should NOT block reboot on Android 14/15/16
+        // Android 14 (SDK 34) and Android 15 (SDK 35) with unrelated skipped package should reboot
         assert.deepStrictEqual(
             logic.shouldAttemptLevel3Reboot({
-                sdkVersion: 36,
+                sdkVersion: 34,
                 allowAutoReboot: true,
                 dpmErrorCode: 'accounts_present',
                 disabledPackages: ['com.google.android.gms'],
@@ -278,6 +278,31 @@ async function main() {
                 activeAccountPackages: ['com.google.android.gms']
             }),
             { shouldReboot: true, reason: 'android_14_plus_account_cache', blockingSkipped: [] }
+        );
+
+        assert.deepStrictEqual(
+            logic.shouldAttemptLevel3Reboot({
+                sdkVersion: 35,
+                allowAutoReboot: true,
+                dpmErrorCode: 'accounts_present',
+                disabledPackages: ['com.google.android.gms'],
+                skippedPackages: ['com.some.unrelated.oem'],
+                activeAccountPackages: ['com.google.android.gms']
+            }),
+            { shouldReboot: true, reason: 'android_14_plus_account_cache', blockingSkipped: [] }
+        );
+
+        // Android 16+ (SDK 36) is patched via CVE-2025-48633 -> must NOT reboot
+        assert.deepStrictEqual(
+            logic.shouldAttemptLevel3Reboot({
+                sdkVersion: 36,
+                allowAutoReboot: true,
+                dpmErrorCode: 'accounts_present',
+                disabledPackages: ['com.google.android.gms'],
+                skippedPackages: [],
+                activeAccountPackages: ['com.google.android.gms']
+            }),
+            { shouldReboot: false, reason: 'android_16_patched_cve_2025_48633', blockingSkipped: [] }
         );
     });
 

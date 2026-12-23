@@ -604,7 +604,7 @@ function buildDpmFailureMessage(code, raw) {
         return "זוהו משתמשים משניים במכשיר (Dual Messenger / תיקייה מאובטחת / פרופיל עבודה). יש להסירם תחילה.";
     }
     if (code === 'accounts_present') {
-        return "קיימים חשבונות פעילים במכשיר שלא ניתן היה לעקוף אוטומטית. הסירו אותם ידנית בהגדרות המכשיר ונסו שוב.";
+        return "קיימים חשבונות פעילים במכשיר שלא ניתן היה לעקוף אוטומטית (או שהמכשיר כולל עדכון אבטחה חדש כמו CVE-2025-48633 / חסימת יצרן). הסירו את החשבונות ידנית בהגדרות המכשיר או השתמשו בהתקנת QR ונסו שוב.";
     }
     if (code === 'unknown_admin') {
         return `רכיב הניהול לא זוהה על ידי המערכת (${raw || 'unknown admin'}).`;
@@ -882,6 +882,9 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
 
                     if (!decision.shouldReboot) {
                         await restoreAccounts();
+                        if (decision.reason === 'android_16_patched_cve_2025_48633') {
+                            throw new Error("באנדרואיד 16+ Google חסמה עקיפת חשבונות אוטומטית (CVE-2025-48633). יש להסיר את החשבונות ידנית בהגדרות המכשיר או להשתמש בהתקנת QR.");
+                        }
                         if (decision.reason === 'active_authenticator_blocked_by_oem') {
                             throw new Error(`מערכת היצרן (OEM) חסמה השבתה של רכיב חשבון פעיל: ${decision.blockingSkipped.join(', ')}.`);
                         }
