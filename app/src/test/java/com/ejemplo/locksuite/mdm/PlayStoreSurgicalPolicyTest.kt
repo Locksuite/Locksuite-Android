@@ -519,7 +519,8 @@ class PlayStoreSurgicalPolicyTest {
         assertEquals(ScreenDecision.EXIT_ESCAPE, resMax.decision)
         assertEquals("promo_not_dismissed", resMax.reason)
 
-        assertTrue(PlayStoreSurgicalPolicy.isPromoDismissButton("Cerrar hoja"))
+        assertFalse(PlayStoreSurgicalPolicy.isPromoDismissButton("Cerrar hoja"))
+        assertFalse(PlayStoreSurgicalPolicy.isPromoDismissButton("Close sheet"))
         assertTrue(PlayStoreSurgicalPolicy.isPromoDismissButton("לא תודה"))
         assertTrue(PlayStoreSurgicalPolicy.isPromoDismissButton("לא עכשיו"))
     }
@@ -740,5 +741,216 @@ class PlayStoreSurgicalPolicyTest {
 
         val bwAliases = PlayStoreSurgicalPolicy.buildKnownAliases("com.x8bit.bitwarden", listOf("Bitwarden"))
         assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Bitwarden Password Manager", bwAliases))
+    }
+
+    // ── 5. Regressions from real video screen-20261222-114527.mp4 ────────────────────────────
+
+    @Test
+    fun inlineDetailsBottomSheetLoadingDoesNotClickCloseSheet() {
+        // Exact frame at 00:04.500 / 00:13.750: "Google Play | ⋮ | ✕ (Cerrar hoja)" while loading
+        val nodes = listOf(
+            node(text = "Google Play", leftDp = 16f, topDp = 360f, rightDp = 180f, bottomDp = 396f),
+            node(desc = "Más opciones", cls = "android.widget.ImageButton", leftDp = 264f, topDp = 356f, rightDp = 308f, bottomDp = 400f, clickable = true),
+            node(desc = "Cerrar hoja", cls = "android.widget.ImageButton", leftDp = 308f, topDp = 356f, rightDp = 352f, bottomDp = 400f, clickable = true)
+        )
+        val screen = standardScreen(nodes, backing = false)
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState("com.google.android.apps.tachyon", "Meet", elapsedMs = 1000L))
+        assertEquals(ScreenDecision.WAIT_LOADING, res.decision)
+
+        // Even with backing listing window flag, empty inline details sheet must NEVER trigger PROMO_DISMISSABLE or ALLOW_DIALOG
+        val resBacking = PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(nodes, backing = true), launchState("com.google.android.apps.tachyon", "Meet", elapsedMs = 1000L))
+        assertEquals(ScreenDecision.WAIT_LOADING, resBacking.decision)
+    }
+
+    @Test
+    fun inlineDetailsBottomSheetListingAnchorsAndScrollsOut() {
+        val sheetHeader = listOf(
+            node(text = "Google Play", leftDp = 16f, topDp = 340f, rightDp = 180f, bottomDp = 376f),
+            node(desc = "Más opciones", cls = "android.widget.ImageButton", leftDp = 264f, topDp = 336f, rightDp = 308f, bottomDp = 380f, clickable = true),
+            node(desc = "Cerrar hoja", cls = "android.widget.ImageButton", leftDp = 308f, topDp = 336f, rightDp = 352f, bottomDp = 380f, clickable = true)
+        )
+        val sheetListing = sheetHeader + listOf(
+            node(text = "Google Meet", leftDp = 96f, topDp = 404f, rightDp = 320f, bottomDp = 434f),
+            node(text = "Google LLC", leftDp = 96f, topDp = 438f, rightDp = 240f, bottomDp = 458f),
+            node(text = "4.4★", leftDp = 24f, topDp = 474f, rightDp = 90f, bottomDp = 496f),
+            node(text = "Actualizar", cls = "android.widget.Button", leftDp = 16f, topDp = 520f, rightDp = 344f, bottomDp = 564f, clickable = true)
+        )
+        val launchRes = PlayStoreSurgicalPolicy.evaluateScreen(
+            standardScreen(sheetListing, backing = true),
+            launchState("com.google.android.apps.tachyon", "Meet", elapsedMs = 800L)
+        )
+        assertEquals(ScreenDecision.ALLOW_LISTING, launchRes.decision)
+        assertTrue(launchRes.shouldAnchorNow)
+        assertEquals("Google Meet", launchRes.observedTitle)
+
+        // Expanded to full screen (title moved up from 404dp to 104dp) stays ALLOW_LISTING
+        val expanded = standardScreen(listingNodes("Google Meet", developer = "Google LLC", actionText = "Actualizar", titleTopDp = 104f))
+        val anchoredAtSheet = anchoredState("com.google.android.apps.tachyon", "Meet", "Google Meet", "Google LLC", topDp = 404f)
+        assertEquals(ScreenDecision.ALLOW_LISTING, PlayStoreSurgicalPolicy.evaluateScreen(expanded, anchoredAtSheet).decision)
+
+        // Scrolling title above sheet header exits immediately
+        val scrolledSheet = sheetHeader + listOf(
+            node(text = "Novedades", leftDp = 16f, topDp = 410f, rightDp = 200f, bottomDp = 436f),
+            node(text = "Correcciones de errores", leftDp = 16f, topDp = 444f, rightDp = 320f, bottomDp = 470f)
+        )
+        assertEquals(
+            ScreenDecision.EXIT_SCROLLED_PAST_HEADER,
+            PlayStoreSurgicalPolicy.evaluateScreen(standardScreen(scrolledSheet, fromScroll = true), anchoredAtSheet).decision
+        )
+    }
+
+    @Test
+    fun coldStartNavShellWithPlayPointsBadgeWaitsThenExitsAfterGrace() {
+        // Exact frame at 00:05.750 / 00:14.500: empty spinner + top bar (Play Points 11, Bell 3, Avatar I) + bottom nav
+        val shellNodes = listOf(
+            node(desc = "Play Points", leftDp = 200f, topDp = 36f, rightDp = 256f, bottomDp = 68f, clickable = true),
+            node(text = "11", leftDp = 224f, topDp = 40f, rightDp = 252f, bottomDp = 64f),
+            node(desc = "Notificaciones", leftDp = 264f, topDp = 36f, rightDp = 300f, bottomDp = 68f, clickable = true),
+            node(text = "3", leftDp = 284f, topDp = 34f, rightDp = 298f, bottomDp = 50f),
+            node(text = "I", leftDp = 308f, topDp = 36f, rightDp = 348f, bottomDp = 68f, clickable = true),
+            node(text = "Juegos", topDp = 740f, bottomDp = 770f),
+            node(text = "Apps", topDp = 740f, bottomDp = 770f),
+            node(text = "Buscar", topDp = 740f, bottomDp = 770f),
+            node(text = "Libros", topDp = 740f, bottomDp = 770f),
+            node(text = "Tú", topDp = 740f, bottomDp = 770f)
+        )
+        val screen = standardScreen(shellNodes)
+
+        // During LAUNCHING before 6s with no user interaction -> WAIT_LOADING
+        assertEquals(
+            ScreenDecision.WAIT_LOADING,
+            PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState("com.google.android.apps.tachyon", "Meet", elapsedMs = 2000L)).decision
+        )
+        // After 6s -> EXIT_ESCAPE
+        assertEquals(
+            ScreenDecision.EXIT_ESCAPE,
+            PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState("com.google.android.apps.tachyon", "Meet", elapsedMs = 6500L)).decision
+        )
+        // If user interacted before anchor -> EXIT_ESCAPE immediately
+        assertEquals(
+            ScreenDecision.EXIT_ESCAPE,
+            PlayStoreSurgicalPolicy.evaluateScreen(screen, launchState("com.google.android.apps.tachyon", "Meet", elapsedMs = 500L, interacted = true)).decision
+        )
+        // Once in Phase.LISTING -> EXIT_ESCAPE immediately
+        assertEquals(
+            ScreenDecision.EXIT_ESCAPE,
+            PlayStoreSurgicalPolicy.evaluateScreen(screen, anchoredState("com.google.android.apps.tachyon", "Meet", "Google Meet")).decision
+        )
+    }
+
+    @Test
+    fun warmHomeFeedFlashWaitsBrieflyThenExitsAt1200ms() {
+        val warmHome = standardScreen(
+            listOf(
+                node(text = "Para ti", topDp = 120f, bottomDp = 148f),
+                node(text = "Instalar", cls = "android.widget.Button", topDp = 240f, bottomDp = 280f, clickable = true),
+                node(text = "Juegos", topDp = 740f, bottomDp = 770f),
+                node(text = "Apps", topDp = 740f, bottomDp = 770f)
+            )
+        )
+        assertEquals(
+            ScreenDecision.WAIT_LOADING,
+            PlayStoreSurgicalPolicy.evaluateScreen(warmHome, launchState(elapsedMs = 400L)).decision
+        )
+        assertEquals(
+            ScreenDecision.EXIT_ESCAPE,
+            PlayStoreSurgicalPolicy.evaluateScreen(warmHome, launchState(elapsedMs = 1300L)).decision
+        )
+    }
+
+    @Test
+    fun playPointsPillInTopBarDoesNotFalseExitListingButPlayPointsScreenExits() {
+        val listingWithPill = standardScreen(
+            listingNodes(
+                "WhatsApp Messenger",
+                extraNodes = listOf(
+                    node(desc = "Play Points", leftDp = 190f, topDp = 36f, rightDp = 246f, bottomDp = 68f, clickable = true),
+                    node(text = "11", leftDp = 214f, topDp = 40f, rightDp = 242f, bottomDp = 64f),
+                    node(text = "3", leftDp = 278f, topDp = 36f, rightDp = 294f, bottomDp = 52f),
+                    node(text = "I", leftDp = 308f, topDp = 36f, rightDp = 348f, bottomDp = 68f, clickable = true)
+                )
+            )
+        )
+        assertEquals(ScreenDecision.ALLOW_LISTING, PlayStoreSurgicalPolicy.evaluateScreen(listingWithPill, anchoredState()).decision)
+
+        val playPointsScreen = standardScreen(
+            toolbarNodes() + listOf(
+                node(text = "Play Points", topDp = 100f, bottomDp = 130f),
+                node(text = "Ganar", topDp = 160f, bottomDp = 190f),
+                node(text = "Beneficios", topDp = 160f, bottomDp = 190f)
+            )
+        )
+        assertEquals(ScreenDecision.EXIT_ESCAPE, PlayStoreSurgicalPolicy.evaluateScreen(playPointsScreen, anchoredState()).decision)
+    }
+
+    @Test
+    fun promoSheetWithExplicitNoThanksStillDismissesWithoutClickingGenericClose() {
+        val promo = standardScreen(
+            listOf(
+                node(text = "Try Play Pass free", topDp = 480f, bottomDp = 510f),
+                node(text = "No thanks", cls = "android.widget.Button", topDp = 580f, bottomDp = 620f, clickable = true)
+            )
+        )
+        assertEquals(ScreenDecision.PROMO_DISMISSABLE, PlayStoreSurgicalPolicy.evaluateScreen(promo, launchState()).decision)
+
+        val genericCloseSheet = standardScreen(
+            listOf(
+                node(text = "Google Play", topDp = 420f, bottomDp = 450f),
+                node(desc = "Cerrar hoja", cls = "android.widget.ImageButton", topDp = 420f, bottomDp = 460f, clickable = true)
+            )
+        )
+        assertEquals(ScreenDecision.WAIT_LOADING, PlayStoreSurgicalPolicy.evaluateScreen(genericCloseSheet, launchState()).decision)
+    }
+
+    @Test
+    fun safePreAnchorClickRecognizesUpdateInstallAndMoreDetailsOnly() {
+        assertTrue(PlayStoreSurgicalPolicy.isSafePreAnchorClick(listOf("Actualizar")))
+        assertTrue(PlayStoreSurgicalPolicy.isSafePreAnchorClick(listOf("Install")))
+        assertTrue(PlayStoreSurgicalPolicy.isSafePreAnchorClick(listOf("Más detalles")))
+        assertTrue(PlayStoreSurgicalPolicy.isSafePreAnchorClick(listOf("Skip")))
+
+        assertFalse(PlayStoreSurgicalPolicy.isSafePreAnchorClick(listOf("Buscar")))
+        assertFalse(PlayStoreSurgicalPolicy.isSafePreAnchorClick(listOf("Juegos")))
+        assertFalse(PlayStoreSurgicalPolicy.isSafePreAnchorClick(listOf("WhatsApp LLC")))
+    }
+
+    @Test
+    fun meetWalletFilesAndSpanishGoogleAppsMatchImmediately() {
+        val meet = PlayStoreSurgicalPolicy.buildKnownAliases("com.google.android.apps.tachyon", listOf("Meet"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Google Meet", meet))
+
+        val wallet = PlayStoreSurgicalPolicy.buildKnownAliases("com.google.android.apps.walletnfcrel", listOf("Billetera"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Billetera de Google", wallet))
+
+        val msgs = PlayStoreSurgicalPolicy.buildKnownAliases("com.google.android.apps.messaging", listOf("Mensajes"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Mensajes de Google", msgs))
+
+        val files = PlayStoreSurgicalPolicy.buildKnownAliases("com.google.android.apps.nbu.files", listOf("Files"))
+        assertTrue(PlayStoreSurgicalPolicy.matchesKnownAlias("Files de Google", files))
+    }
+
+    @Test
+    fun updateListingWithWhatsNewBelowButtonDoesNotFalseExit() {
+        val d = 1.5f
+        val screen = standardScreen(
+            listingNodes(
+                "Horarios Halájicos",
+                developer = "Or",
+                actionText = "Actualizar",
+                titleTopDp = 96f,
+                d = d,
+                statusDp = 24f,
+                extraNodes = listOf(
+                    node(text = "Novedades", leftDp = 16f, topDp = 290f, rightDp = 200f, bottomDp = 316f, d = d)
+                )
+            ),
+            widthDp = 320f, heightDp = 426f, d = d, statusDp = 24f
+        )
+        val res = PlayStoreSurgicalPolicy.evaluateScreen(
+            screen,
+            launchState("com.horarios.halajicos", "Horarios Halájicos de Or", elapsedMs = 1000L)
+        )
+        assertEquals(ScreenDecision.ALLOW_LISTING, res.decision)
+        assertTrue(res.shouldAnchorNow)
     }
 }

@@ -80,6 +80,10 @@ object PlayStoreSurgicalManager {
 
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val sessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private val cleanupExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SurgicalPlayCleanup").apply { isDaemon = true }
+    }
     private val _state = MutableStateFlow(SurgicalState())
     val state: StateFlow<SurgicalState> = _state.asStateFlow()
 
@@ -221,6 +225,7 @@ object PlayStoreSurgicalManager {
             }
 
             cancelPendingRunnablesLocked()
+            sessionGeneration.incrementAndGet()
             sawRealInstallerSession = false
 
             val rawLabels = LinkedHashSet<String>()
@@ -553,7 +558,10 @@ object PlayStoreSurgicalManager {
         val ctx = context.applicationContext
         val finishedPkg: String?
         val wasHandedOff: Boolean
+        val hadActiveSession: Boolean
+        val gen: Long
         synchronized(lock) {
+            gen = sessionGeneration.incrementAndGet()
             cancelPendingRunnablesLocked()
             sawRealInstallerSession = false
 
@@ -561,6 +569,7 @@ object PlayStoreSurgicalManager {
             val wasActive = p.getBoolean(PREF_ACTIVE, false)
             finishedPkg = p.getString(PREF_PKG, null)
             wasHandedOff = p.getBoolean(PREF_HANDED_OFF, false)
+            hadActiveSession = wasActive || finishedPkg != null
 
             val edit = p.edit()
                 .putBoolean(PREF_ACTIVE, false)
@@ -585,9 +594,9 @@ object PlayStoreSurgicalManager {
             KosherVpnService.syncHotPolicyCacheNow()
             LockSuiteAccessibilityService.instance?.invalidateFlagsCache()
             LockSuiteAccessibilityService.instance?.stopSurgicalMonitoring()
+            cancelWatchdog(ctx)
 
-            if (!wasActive && finishedPkg == null) {
-                cancelWatchdog(ctx)
+            if (!hadActiveSession) {
                 return
             }
 
@@ -596,34 +605,41 @@ object PlayStoreSurgicalManager {
             } catch (_: Exception) {
             }
 
-            if (success && !finishedPkg.isNullOrBlank()) {
-                try {
-                    PlayStoreManager.afterInstallFlow(ctx, finishedPkg, UpdateFlowManager.RESULT_UPDATED)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error en afterInstallFlow: ${e.message}")
-                }
-            }
-
-            try {
-                val policy = PolicyManager(ctx)
-                policy.refreshInstallRestriction()
-                if (!UpdateFlowManager.mustKeepPlayStoreOpen(ctx) &&
-                    !com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(ctx) &&
-                    !policy.isPlayStoreOpenNoImagesEffective()
-                ) {
-                    policy.restoreInstallRestrictions()
-                }
-                UpdateFlowManager.refreshKioskForUpdate(ctx)
-            } catch (e: Exception) {
-                Log.w(TAG, "Error restaurando políticas tras sesión Play: ${e.message}")
-            }
-
-            cancelWatchdog(ctx)
             Log.i(TAG, "Sesión Play cerrada (pkg=$finishedPkg, success=$success, reason=$reason, wasHandedOff=$wasHandedOff)")
         }
 
+        // Bring the Store back immediately before heavy DPM calls so Play Store doesn't linger 3-4s.
         if (returnToStore) {
             bringStoreToFront(ctx)
+        }
+
+        cleanupExecutor.execute {
+            Safe.guard("surgical.finishCleanup") {
+                if (success && !finishedPkg.isNullOrBlank()) {
+                    try {
+                        PlayStoreManager.afterInstallFlow(ctx, finishedPkg, UpdateFlowManager.RESULT_UPDATED)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error en afterInstallFlow: ${e.message}")
+                    }
+                }
+                if (returnToStore) {
+                    try { Thread.sleep(180L) } catch (_: InterruptedException) { }
+                }
+                if (sessionGeneration.get() != gen || isActive(ctx)) return@guard
+                try {
+                    val policy = PolicyManager(ctx)
+                    policy.refreshInstallRestriction()
+                    if (!UpdateFlowManager.mustKeepPlayStoreOpen(ctx) &&
+                        !com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(ctx) &&
+                        !policy.isPlayStoreOpenNoImagesEffective()
+                    ) {
+                        policy.restoreInstallRestrictions()
+                    }
+                    UpdateFlowManager.refreshKioskForUpdate(ctx)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error restaurando políticas tras sesión Play: ${e.message}")
+                }
+            }
         }
     }
 
@@ -707,12 +723,22 @@ object PlayStoreSurgicalManager {
     }
 
     private fun openStoreListing(context: Context, packageName: String): Boolean {
-        return try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        val uri = Uri.parse("market://details?id=$packageName")
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 setPackage(PKG_PLAY_STORE)
             }
             context.startActivity(intent)
+            return true
+        } catch (e: Exception) {
+            Log.w(TAG, "market:// con paquete fijo falló para $packageName (${e.message}); probando sin fijar paquete")
+        }
+        return try {
+            val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(fallback)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Error abriendo ficha market:// para $packageName: ${e.message}")

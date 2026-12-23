@@ -25,8 +25,10 @@ object PlayStoreSurgicalPolicy {
     const val PKG_GSF_LOGIN = "com.google.android.gsf.login"
 
     const val LAUNCH_TIMEOUT_MS = 15_000L
+    const val LAUNCH_NAV_SHELL_GRACE_MS = 6_000L
+    const val LAUNCH_TRANSIENT_HOME_GRACE_MS = 1_200L
     const val STALE_PREVIOUS_APP_GRACE_MS = 3_500L
-    const val LOCALIZED_ANCHOR_SETTLE_MS = 1_500L
+    const val LOCALIZED_ANCHOR_SETTLE_MS = 900L
     const val MISSING_HEADER_GRACE_MS = 400L
     const val HANDED_OFF_NO_SESSION_TIMEOUT_MS = 45_000L
     const val HANDED_OFF_ABORT_GRACE_MS = 6_000L
@@ -199,7 +201,16 @@ object PlayStoreSurgicalPolicy {
             "Contacts", "Contactos", "אנשי קשר"
         ),
         "com.google.android.apps.messaging" to listOf(
-            "Messages", "Mensajes", "Google Messages", "הודעות"
+            "Messages", "Mensajes", "Google Messages", "Mensajes de Google", "הודעות"
+        ),
+        "com.google.android.apps.tachyon" to listOf(
+            "Meet", "Google Meet", "Duo"
+        ),
+        "com.google.android.apps.walletnfcrel" to listOf(
+            "Wallet", "Google Wallet", "Billetera", "Billetera de Google", "ארנק"
+        ),
+        "com.google.android.apps.nbu.files" to listOf(
+            "Files", "Files by Google", "Files de Google", "Archivos"
         ),
         "com.google.android.dialer" to listOf(
             "Phone", "Teléfono", "Telefono", "טלפון"
@@ -298,7 +309,7 @@ object PlayStoreSurgicalPolicy {
         "categories" to setOf("categories", "categorias", "קטגוריות")
     )
 
-    // Strict escape sections (never bare "play protect" or global "similar apps"/"more by")
+    // Strict escape sections (never bare "play protect", never bare "play points", never global "similar apps"/"more by")
     private val ESCAPE_SECTION_PHRASES = listOf(
         "search apps & games", "search apps and games",
         "buscar apps y juegos", "buscar aplicaciones y juegos",
@@ -310,11 +321,46 @@ object PlayStoreSurgicalPolicy {
         "pagos y suscripciones", "תשלומים ומנויים",
         "budget & order history", "presupuesto e historial", "היסטוריית הזמנות",
         "notifications & offers", "notificaciones y ofertas", "התראות והצעות",
-        "play points",
         "redeem gift card", "canjear tarjeta", "מימוש כרטיס מתנה",
         "my apps & games", "mis apps y juegos", "האפליקציות והמשחקים שלי",
         "family library", "biblioteca familiar",
         "general settings", "configuracion general", "הגדרות כלליות"
+    )
+
+    private val PLAY_POINTS_SCREEN_MARKERS = listOf(
+        "earn", "ganar", "perks", "beneficios",
+        "join for free", "unirse gratis",
+        "bronze", "silver", "gold", "platinum",
+        "bronce", "plata", "oro", "platino",
+        "הצטרפות בחינם", "הטבות"
+    )
+
+    private val HOME_FEED_MARKERS = listOf(
+        "for you", "para ti", "בשבילך",
+        "top charts", "listas de exitos", "מצעדים",
+        "categories", "categorias", "קטגוריות",
+        "recommended for you", "recomendado para ti",
+        "suggested for you", "sugerencias para ti",
+        "popular apps", "apps populares",
+        "events", "eventos",
+        "sponsored", "patrocinado",
+        "search apps", "buscar apps"
+    )
+
+    private val TOP_BAR_CHROME_DESC_MARKERS = listOf(
+        "account", "cuenta", "חשבון",
+        "notification", "notificacion", "התראות",
+        "play points",
+        "profile", "perfil", "פרופיל",
+        "close", "cerrar", "סגור"
+    )
+
+    private val SHEET_CLOSE_MARKERS = setOf(
+        "close sheet", "cerrar hoja", "סגור גיליון"
+    )
+
+    private val MORE_DETAILS_PHRASES = setOf(
+        "more details", "mas detalles", "see more details", "ver mas detalles", "פרטים נוספים"
     )
 
     private val ESCAPE_SECTION_EXACT_SHORT = setOf(
@@ -342,7 +388,8 @@ object PlayStoreSurgicalPolicy {
         "settings", "configuracion", "הגדרות",
         "search", "buscar", "חיפוש",
         "top charts", "listas de exitos", "מצעדים",
-        "categories", "categorias", "קטגוריות"
+        "categories", "categorias", "קטגוריות",
+        "play points"
     )
 
     private val BODY_SECTION_HEADERS = listOf(
@@ -398,18 +445,22 @@ object PlayStoreSurgicalPolicy {
     )
 
     private val PROMO_SHEET_MARKERS = listOf(
-        "play pass", "play points", "ask play", "preguntale a play",
+        "play pass", "join play points", "unete a play points",
+        "ask play", "preguntale a play",
         "try it free", "try free", "probar gratis", "subscribe", "suscribirse",
         "turn on notifications", "activar notificaciones", "הפעל התראות",
-        "close sheet", "cerrar hoja", "סגור גיליון", "נסה בחינם"
+        "נסה בחינם"
     )
 
     private val PROMO_DISMISS_BUTTONS = setOf(
         "no thanks", "no, thanks", "no gracias", "no, gracias",
         "not now", "ahora no", "maybe later", "quizas mas tarde", "mas adelante",
-        "close sheet", "cerrar hoja", "close", "cerrar", "dismiss", "descartar",
-        "skip", "omitir",
-        "לא תודה", "לא, תודה", "לא עכשיו", "אולי אחר כך", "דלג", "סגור", "סגור גיליון"
+        "לא תודה", "לא, תודה", "לא עכשיו", "אולי אחר כך"
+    )
+
+    private val NON_UNINSTALL_PRIMARY_WORDS = setOf(
+        "install", "instalar", "update", "actualizar", "open", "abrir",
+        "התקנה", "התקן", "עדכון", "עדכן", "פתיחה", "פתח"
     )
 
     private val PRIMARY_ACTION_WORDS = setOf(
@@ -457,7 +508,10 @@ object PlayStoreSurgicalPolicy {
         "editor's choice", "government", "gobierno",
         "official government app", "app oficial del gobierno",
         "teacher approved", "aprobada por profesores",
-        "top free", "trending"
+        "top free", "trending",
+        "close sheet", "cerrar hoja", "סגור גיליון",
+        "more details", "mas detalles", "see more details", "ver mas detalles", "פרטים נוספים",
+        "view in play store", "ver en google play"
     )
 
     private val METRICS_REGEX = Regex(
@@ -472,7 +526,9 @@ object PlayStoreSurgicalPolicy {
     private val TOOLBAR_DESC_MARKERS = setOf(
         "navigate up", "back", "atras", "חזרה", "ניווט למעלה",
         "search", "buscar", "חיפוש",
-        "more options", "mas opciones", "עוד אפשרויות", "more", "mas"
+        "more options", "mas opciones", "עוד אפשרויות", "more", "mas",
+        "close sheet", "cerrar hoja", "סגור גיליון",
+        "close", "cerrar", "סגור"
     )
 
     // ── Text normalization & Unicode script helpers ──────────────────────────────────────────
@@ -692,6 +748,22 @@ object PlayStoreSurgicalPolicy {
         return f.isNotEmpty() && f in PROMO_DISMISS_BUTTONS
     }
 
+    /**
+     * Returns true for clicks that are expected before the listing header is anchored
+     * (e.g. fast tap on Install/Update/More details/dialog buttons) so we don't treat
+     * them as a user escape before localized anchoring.
+     */
+    fun isSafePreAnchorClick(texts: Collection<String>): Boolean {
+        for (raw in texts) {
+            val f = fold(raw)
+            if (f.isEmpty()) continue
+            if (f in PRIMARY_ACTION_WORDS || f in CANCEL_WORDS || f in DIALOG_ACTION_BUTTONS || f in MORE_DETAILS_PHRASES) {
+                return true
+            }
+        }
+        return false
+    }
+
     // ── Main policy evaluation ───────────────────────────────────────────────────────────────
 
     fun evaluateScreen(snapshot: ScreenSnapshot, state: SessionState): EvaluationResult {
@@ -716,6 +788,8 @@ object PlayStoreSurgicalPolicy {
         }
 
         // 2. Hard escape: >= 2 distinct Play Store navigation tabs
+        // During cold-start LAUNCHING, Play Store briefly renders its empty bottom-nav shell
+        // (Games | Apps | Search | Books | You + spinner) or warm Home before pushing the listing.
         val matchedTabBuckets = HashSet<String>()
         for (line in allLines) {
             if (line.folded.length > 26) continue
@@ -725,7 +799,25 @@ object PlayStoreSurgicalPolicy {
                 }
             }
             if (matchedTabBuckets.size >= 2) {
-                return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "play_nav_tabs")
+                if (state.phase != Phase.LAUNCHING || state.userInteractedBeforeAnchor) {
+                    return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "play_nav_tabs")
+                }
+                val hasInstallBtn = allLines.any { it.folded in INSTALL_BUTTON_WORDS }
+                val hasHomeFeedContent = hasInstallBtn ||
+                    foldedTexts.any { txt -> HOME_FEED_MARKERS.any { txt.contains(it) } }
+                return if (hasHomeFeedContent) {
+                    if (state.elapsedSinceLaunchMs < LAUNCH_TRANSIENT_HOME_GRACE_MS) {
+                        EvaluationResult(ScreenDecision.WAIT_LOADING, "launching_transient_home")
+                    } else {
+                        EvaluationResult(ScreenDecision.EXIT_ESCAPE, "play_nav_tabs")
+                    }
+                } else {
+                    if (state.elapsedSinceLaunchMs < LAUNCH_NAV_SHELL_GRACE_MS) {
+                        EvaluationResult(ScreenDecision.WAIT_LOADING, "launching_nav_shell")
+                    } else {
+                        EvaluationResult(ScreenDecision.EXIT_ESCAPE, "play_nav_tabs")
+                    }
+                }
             }
         }
 
@@ -760,13 +852,27 @@ object PlayStoreSurgicalPolicy {
         ) {
             return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "play_protect_screen")
         }
+        if (foldedTexts.any { it.contains("play points") } &&
+            foldedTexts.any { txt -> PLAY_POINTS_SCREEN_MARKERS.any { txt == it || txt.contains(it) } }
+        ) {
+            return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "play_points_screen")
+        }
 
-        // 5. Dynamic toolbar measurement
-        val toolbarBottomPx = measureToolbarBottomPx(snapshot, d)
+        // 5. Dynamic toolbar or inline details bottom-sheet header measurement
+        val (toolbarBottomPx, isInlineDetailsSheet) = measureToolbarAndSheet(snapshot, d)
         val toolbarTitleLines = allLines.filter { line ->
+            val isAvatarInitial = line.rawText.length == 1 &&
+                line.width <= dp(52f) &&
+                line.isClickable &&
+                (state.anchoredTitle.isNullOrBlank() || fold(state.anchoredTitle) != line.folded)
+            val isTopBarChromeDesc = line.isFromContentDescOnly &&
+                TOP_BAR_CHROME_DESC_MARKERS.any { line.folded.contains(it) }
             line.bottom <= toolbarBottomPx + dp(8f) &&
                 line.centerY <= toolbarBottomPx &&
                 !isToolbarIconOrControl(line, dp(6f)) &&
+                !isTopBarChromeDesc &&
+                !isAvatarInitial &&
+                !isMetricText(line.rawText, line.folded) &&
                 !isActionOrCancelButton(line.folded) &&
                 !isBoilerplateNoise(line.folded) &&
                 line.rawText.length in 1..75
@@ -779,11 +885,13 @@ object PlayStoreSurgicalPolicy {
 
         // 6. Check action buttons, metrics, and download progress
         val primaryActions = allLines.filter { it.folded in PRIMARY_ACTION_WORDS && it.top >= toolbarBottomPx - dp(8f) }
+        val hasNonUninstallPrimaryAction = primaryActions.any { it.folded in NON_UNINSTALL_PRIMARY_WORDS }
         val installButtonsCount = allLines.count { it.folded in INSTALL_BUTTON_WORDS && it.top >= toolbarBottomPx - dp(8f) }
         val hasPrimaryListingAction = primaryActions.isNotEmpty()
+        val metricsMaxTop = toolbarBottomPx + max(dp(380f), (snapshot.windowHeight * 0.55f).toInt())
         val hasListingMetrics = allLines.any {
             it.top >= toolbarBottomPx - dp(8f) &&
-                it.top <= snapshot.windowTop + (snapshot.windowHeight * 0.65f).toInt() &&
+                it.top <= metricsMaxTop &&
                 isMetricText(it.rawText, it.folded)
         }
         val (hasDownloadProgress, progressPct) = detectDownloadProgress(allLines, toolbarBottomPx, dp(8f))
@@ -821,9 +929,16 @@ object PlayStoreSurgicalPolicy {
             }
         }
 
-        // 9. Legitimate confirmation dialogs
+        // 9. Legitimate confirmation dialogs (never confuse inline details bottom sheet with a dialog)
         val hasDialogButton = allLines.any { it.folded in DIALOG_ACTION_BUTTONS }
-        if ((isFloatingMenu && !isPromoSheet) ||
+        val isFloatingDialog = snapshot.hasBackingListingWindow &&
+            snapshot.windowHeight < (snapshot.screenHeightPx * 0.75f).toInt() &&
+            !isInlineDetailsSheet &&
+            !isPromoSheet &&
+            !hasListingMetrics &&
+            !hasNonUninstallPrimaryAction &&
+            hasDialogButton
+        if (isFloatingDialog ||
             (hasDialogPhrase && !hasListingMetrics && hasDialogButton)
         ) {
             return EvaluationResult(ScreenDecision.ALLOW_DIALOG, "confirmation_dialog")
@@ -840,17 +955,19 @@ object PlayStoreSurgicalPolicy {
         val scrolledBodySectionAtTop = minBodySectionTopPx <= toolbarBottomPx + dp(110f)
 
         // 11. Detect developer page (even when Developer Name == App Name, e.g., Waze)
-        val devCutoffY = snapshot.windowTop + (snapshot.windowHeight * 0.55f).toInt()
-        val hasDeveloperMarker = allLines.any { line ->
-            line.top >= toolbarBottomPx - dp(8f) &&
-                line.top <= devCutoffY &&
-                DEVELOPER_PAGE_MARKERS.any { m -> line.folded == m }
-        }
-        if (hasDeveloperMarker && (!hasListingMetrics || installButtonsCount >= 2)) {
-            return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "developer_page")
-        }
-        if (installButtonsCount >= 2 && !hasListingMetrics) {
-            return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "multi_install_list")
+        if (!isInlineDetailsSheet) {
+            val devCutoffY = toolbarBottomPx + (snapshot.windowHeight * 0.48f).toInt()
+            val hasDeveloperMarker = allLines.any { line ->
+                line.top >= toolbarBottomPx - dp(8f) &&
+                    line.top <= devCutoffY &&
+                    DEVELOPER_PAGE_MARKERS.any { m -> line.folded == m }
+            }
+            if (hasDeveloperMarker && (!hasListingMetrics || installButtonsCount >= 2)) {
+                return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "developer_page")
+            }
+            if (installButtonsCount >= 2 && !hasListingMetrics) {
+                return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "multi_install_list")
+            }
         }
 
         // 12. Extract header candidates strictly BELOW toolbar
@@ -1053,7 +1170,7 @@ object PlayStoreSurgicalPolicy {
         return EvaluationResult(ScreenDecision.EXIT_ESCAPE, "other_package:${snapshot.packageName}")
     }
 
-    private fun measureToolbarBottomPx(snapshot: ScreenSnapshot, density: Float): Int {
+    private fun measureToolbarAndSheet(snapshot: ScreenSnapshot, density: Float): Pair<Int, Boolean> {
         fun dp(v: Float): Int = (v * density).toInt()
         val effectiveStatusBar = if (snapshot.windowTop >= snapshot.statusBarHeightPx / 2) {
             0
@@ -1075,12 +1192,41 @@ object PlayStoreSurgicalPolicy {
                 if (n.bottom > maxBottom) maxBottom = n.bottom
             }
         }
-        return if (maxBottom > snapshot.windowTop) {
-            maxBottom.coerceIn(snapshot.windowTop + dp(36f), snapshot.windowTop + dp(124f))
-        } else {
-            (snapshot.windowTop + effectiveStatusBar + dp(56f))
-                .coerceIn(snapshot.windowTop + dp(36f), snapshot.windowTop + dp(124f))
+        if (maxBottom > snapshot.windowTop) {
+            return maxBottom.coerceIn(snapshot.windowTop + dp(36f), snapshot.windowTop + dp(124f)) to false
         }
+
+        // Check for inline details bottom-sheet header ("Google Play | ⋮ | ✕ Close sheet")
+        val sheetMaxTop = snapshot.windowTop + (snapshot.windowHeight * 0.65f).toInt()
+        var sheetTop = Int.MAX_VALUE
+        var sheetBottom = -1
+        for (n in snapshot.nodes) {
+            if (n.top < snapshot.windowTop || n.top > sheetMaxTop) continue
+            val txtFold = fold(n.text)
+            val descFold = fold(n.contentDescription)
+            val isSheetHeaderNode = (txtFold.isNotEmpty() && isGenericPlayBranding(txtFold)) ||
+                (descFold.isNotEmpty() && (isGenericPlayBranding(descFold) || descFold in SHEET_CLOSE_MARKERS))
+            if (isSheetHeaderNode) {
+                if (n.top < sheetTop) sheetTop = n.top
+                if (n.bottom > sheetBottom) sheetBottom = n.bottom
+            }
+        }
+        if (sheetTop != Int.MAX_VALUE && sheetBottom > sheetTop) {
+            for (n in snapshot.nodes) {
+                if (n.height > dp(72f)) continue
+                if (abs(n.top - sheetTop) <= dp(32f) && n.bottom > sheetBottom) {
+                    sheetBottom = n.bottom
+                }
+            }
+            val clamped = sheetBottom.coerceIn(
+                snapshot.windowTop + dp(36f),
+                snapshot.windowTop + (snapshot.windowHeight * 0.72f).toInt()
+            )
+            return clamped to true
+        }
+
+        return (snapshot.windowTop + effectiveStatusBar + dp(56f))
+            .coerceIn(snapshot.windowTop + dp(36f), snapshot.windowTop + dp(124f)) to false
     }
 
     private fun decomposeLines(nodes: List<NodeSnapshot>): List<VirtualLine> {

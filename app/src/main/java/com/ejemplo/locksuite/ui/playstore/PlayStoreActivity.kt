@@ -255,6 +255,9 @@ class PlayStoreActivity : Activity() {
     override fun onResume() {
         super.onResume()
         lastSignature = ""
+        if (!PlayStoreSurgicalManager.isActive(applicationContext) && snapshot != null) {
+            renderCurrent()
+        }
         refresh()
         scheduleRefresh(100L)
     }
@@ -262,6 +265,7 @@ class PlayStoreActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        lastSignature = ""
         refresh()
     }
 

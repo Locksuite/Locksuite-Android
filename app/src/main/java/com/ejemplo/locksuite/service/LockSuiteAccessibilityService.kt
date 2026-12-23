@@ -1161,7 +1161,18 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     when (eventType) {
                         AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                             if (surgicalAnchoredTitle == null) {
-                                surgicalUserInteractedBeforeAnchor = true
+                                val clickedTexts = ArrayList<String>(4)
+                                try {
+                                    ev.text?.forEach { cs ->
+                                        val t = cs?.toString()?.trim().orEmpty()
+                                        if (t.isNotEmpty()) clickedTexts.add(t)
+                                    }
+                                    val cd = ev.contentDescription?.toString()?.trim().orEmpty()
+                                    if (cd.isNotEmpty()) clickedTexts.add(cd)
+                                } catch (_: Exception) { }
+                                if (!PlayStoreSurgicalPolicy.isSafePreAnchorClick(clickedTexts)) {
+                                    surgicalUserInteractedBeforeAnchor = true
+                                }
                             }
                             mainHandler.removeCallbacks(surgicalDeferredEvalRunnable)
                             mainHandler.postDelayed(surgicalDeferredEvalRunnable, 120L)
@@ -6770,8 +6781,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
             val (hasSplit, hasBackingListing) = inspectSurgicalWindows(realH)
 
-            val nodes = ArrayList<PlayStoreSurgicalPolicy.NodeSnapshot>(96)
-            val maxNodes = 260
+            val nodes = ArrayList<PlayStoreSurgicalPolicy.NodeSnapshot>(128)
+            val maxNodes = 350
             val maxDepth = 30
             val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
             val obtained = ArrayList<AccessibilityNodeInfo>(96)
@@ -6879,10 +6890,24 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                         surgicalAnchoredWindowWidthPx = snapshot.windowWidth
                         PlayStoreSurgicalManager.recordAnchor(targetPkg, result.observedTitle)
                         PlayStoreSurgicalManager.setPhase(ctx, PlayStoreSurgicalPolicy.Phase.LISTING)
-                    } else if (phase == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH &&
-                        !surgicalAnchoredTitle.isNullOrBlank()
-                    ) {
-                        PlayStoreSurgicalManager.setPhase(ctx, PlayStoreSurgicalPolicy.Phase.LISTING)
+                        com.ejemplo.locksuite.diag.DiagLog.i(
+                            "play-guard",
+                            "Anclado pkg=$targetPkg title=${result.observedTitle} top=${result.observedHeaderTopPx} reason=${result.reason}"
+                        )
+                    } else {
+                        if (result.observedHeaderTopPx >= 0 &&
+                            surgicalAnchoredHeaderTopPx >= 0 &&
+                            snapshot.windowWidth == surgicalAnchoredWindowWidthPx &&
+                            result.observedHeaderTopPx < surgicalAnchoredHeaderTopPx
+                        ) {
+                            surgicalAnchoredHeaderTopPx = result.observedHeaderTopPx
+                            surgicalAnchoredHeaderBottomPx = result.observedHeaderBottomPx
+                        }
+                        if (phase == PlayStoreSurgicalPolicy.Phase.PASS_THROUGH_AUTH &&
+                            !surgicalAnchoredTitle.isNullOrBlank()
+                        ) {
+                            PlayStoreSurgicalManager.setPhase(ctx, PlayStoreSurgicalPolicy.Phase.LISTING)
+                        }
                     }
                     if (result.hasDownloadProgress) {
                         PlayStoreSurgicalManager.noteUiDownloadProgress(ctx, result.detectedProgressPct)
@@ -6915,7 +6940,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 PlayStoreSurgicalPolicy.ScreenDecision.EXIT_ESCAPE -> {
                     com.ejemplo.locksuite.diag.DiagLog.i(
                         "play-guard",
-                        "Salida ficha Play pkg=$targetPkg decision=${result.decision} reason=${result.reason}"
+                        "Salida ficha Play pkg=$targetPkg phase=$phase elapsed=${elapsed}ms nodes=${nodes.size} decision=${result.decision} reason=${result.reason}"
                     )
                     Layer3Audit.anotar(
                         ctx, "play-store", windowPkg, null,
