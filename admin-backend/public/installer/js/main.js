@@ -18,11 +18,22 @@ import {
     toggleTheme,
     setTheme
 } from './ui.js';
-import { connectAdb, initUsbConnectionDaemon, connectManuallyForReboot } from './adb-client.js';
-import { checkAccounts, runAccountBypass, restoreAccounts, getBypassPreview, removeSecondaryUser, openDeviceAccountSettings } from './accounts.js';
-import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.1.1';
+import { connectAdb, executeAdbShellRaw, initUsbConnectionDaemon, connectManuallyForReboot } from './adb-client.js';
+import {
+    checkAccounts,
+    runAccountBypass,
+    restoreAccounts,
+    getBypassPreview,
+    removeSecondaryUser,
+    openDeviceAccountSettings,
+    startAccountPolling,
+    stopAccountPolling,
+    toggleAccountPolling
+} from './accounts.js';
+import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.2.0';
 import { appState, restoreSessionState, loadPostRebootState } from './state.js';
-import { escapeHtml } from './bypass-logic.js';
+import { CONFIG } from './config.js';
+import { escapeHtml, isCve202548633Patched, canUseSetupStateBypass } from './bypass-logic.js';
 
 // --- Rescue Banner Management ---
 export function updateRescueBanner() {
@@ -66,22 +77,41 @@ window.updateRescueBanner = updateRescueBanner;
 window.openBypassModal = async () => {
     const modal = document.getElementById('modal-bypass-confirm');
     const previewBox = document.getElementById('bypass-package-preview');
+    const previewTitle = document.getElementById('bypass-preview-title');
+    const setupStateNotice = document.getElementById('bypass-setup-state-notice');
     const sdk14Notice = document.getElementById('bypass-sdk14-notice');
     const rebootChk = document.getElementById('chk-allow-auto-reboot');
     const unbypassableBox = document.getElementById('bypass-unbypassable-warning');
     if (!modal) return;
 
-    const isSdk14 = (appState.sdkVersion || 0) >= 34;
-    if (sdk14Notice) sdk14Notice.style.display = isSdk14 ? 'block' : 'none';
+    const sdk = appState.sdkVersion || 0;
+    const canSetup = canUseSetupStateBypass(sdk);
+    const isCvePatched = isCve202548633Patched(sdk, appState.securityPatch);
+    const showFallbackRebootNotice = sdk >= 34 && !isCvePatched;
+
+    if (setupStateNotice) setupStateNotice.style.display = canSetup ? 'block' : 'none';
+    if (sdk14Notice) sdk14Notice.style.display = showFallbackRebootNotice ? 'block' : 'none';
     if (rebootChk) rebootChk.checked = appState.allowAutoReboot !== false;
     if (unbypassableBox) {
         unbypassableBox.style.display = 'none';
         unbypassableBox.innerHTML = '';
     }
 
+    if (previewTitle) {
+        if (canSetup && isCvePatched) {
+            previewTitle.textContent = 'סטטוס השבתת אפליקציות:';
+        } else if (canSetup) {
+            previewTitle.textContent = 'רכיבי גיבוי (יושבתו רק אם המצב המהיר ייחסם):';
+        } else {
+            previewTitle.textContent = 'רכיבים שיושבתו זמנית לצורך ההתקנה:';
+        }
+    }
+
     modal.classList.add('active');
     if (previewBox) {
-        previewBox.innerHTML = '<div class="preview-loading"><span class="spin-icon material-symbols-rounded">sync</span> סורק רכיבים להשבתה...</div>';
+        previewBox.innerHTML = canSetup && isCvePatched
+            ? '<div style="color: #A5D6A7; padding: 4px 0;">אף אפליקציה לא תושבת — המערכת תשתמש בהפעלה מהירה אטומית (Setup-State) ללא אתחול.</div>'
+            : '<div class="preview-loading"><span class="spin-icon material-symbols-rounded">sync</span> סורק רכיבים להשבתה...</div>';
     }
 
     if (!appState.adbConnected || !appState.adbInstance) {
@@ -93,14 +123,21 @@ window.openBypassModal = async () => {
 
     try {
         const preview = await getBypassPreview();
-        if (unbypassableBox && preview.unbypassableAccounts && preview.unbypassableAccounts.length > 0) {
+        const warnings = [];
+        if (canSetup && (preview.isXiaomiDevice || preview.hasXiaomiAccount)) {
+            warnings.push(`<strong>שימו לב למכשיר Xiaomi / HyperOS:</strong> ודאו שהאפשרות <strong>"ניפוי באגים ב-USB (הגדרות אבטחה)"</strong> מופעלת באפשרויות מפתחים כדי שהמצב המהיר יצליח.`);
+        }
+        if (!canSetup && preview.unbypassableAccounts && preview.unbypassableAccounts.length > 0) {
             const items = preview.unbypassableAccounts
                 .map(a => `${escapeHtml(a.name)} (${escapeHtml(a.type)})`)
                 .join(', ');
-            unbypassableBox.style.display = 'block';
-            unbypassableBox.innerHTML = `<span class="material-symbols-rounded">warning</span><div><strong>חשבונות שדורשים הסרה ידנית:</strong> ${items}.<br>חשבונות Xiaomi Mi או פרופילי עבודה אינם מושבתים אוטומטית מטעמי בטיחות.</div>`;
+            warnings.push(`<strong>חשבונות שדורשים הסרה ידנית:</strong> ${items}.<br>חשבונות Xiaomi Mi או פרופילי עבודה אינם מושבתים אוטומטית מטעמי בטיחות.`);
         }
-        if (previewBox) {
+        if (unbypassableBox && warnings.length > 0) {
+            unbypassableBox.style.display = 'block';
+            unbypassableBox.innerHTML = `<span class="material-symbols-rounded">warning</span><div>${warnings.join('<br><br>')}</div>`;
+        }
+        if (previewBox && !(canSetup && isCvePatched)) {
             if (preview.packages.length === 0) {
                 previewBox.innerHTML = '<div style="color: #A5D6A7; padding: 4px 0;">לא נמצאו רכיבים שניתן להשבית אוטומטית.</div>';
             } else {
@@ -113,7 +150,7 @@ window.openBypassModal = async () => {
         }
     } catch (e) {
         console.warn("Bypass preview error:", e);
-        if (previewBox) {
+        if (previewBox && !(canSetup && isCvePatched)) {
             previewBox.innerHTML = '<div style="color: #FFB4AB;">שירותי Google / Samsung / Microsoft וחשבונות המערכת המזוהים.</div>';
         }
     }
@@ -142,12 +179,7 @@ window.handleBypassTriggerClick = (event) => {
     if (event && typeof event.stopPropagation === 'function') {
         event.stopPropagation();
     }
-    // Android 16+ (SDK >= 36) patched via CVE-2025-48633; Android <= 15 uses automatic bypass
-    if ((appState.sdkVersion || 0) >= 36) {
-        window.openAndroid14Modal();
-    } else {
-        window.openBypassModal();
-    }
+    window.openBypassModal();
 };
 // Backward compatibility alias
 window.toggleBypassWarning = window.handleBypassTriggerClick;
@@ -180,6 +212,9 @@ window.triggerManualRebootReconnect = async () => {
 
 window.cancelRebootFlow = cancelRebootFlow;
 window.openDeviceAccountSettings = openDeviceAccountSettings;
+window.startAccountPolling = startAccountPolling;
+window.stopAccountPolling = stopAccountPolling;
+window.toggleAccountPolling = toggleAccountPolling;
 
 window.removeSecondaryUserPrompt = async (userId) => {
     const id = parseInt(userId, 10);
@@ -207,6 +242,23 @@ window.emergencyRestoreAccounts = async () => {
         return;
     }
     await restoreAccounts();
+    try {
+        const dexPath = CONFIG.SETUP_HELPER_DEVICE_PATH || '/data/local/tmp/.locksuite_setup_helper.dex';
+        const cur = await executeAdbShellRaw("settings --user 0 get secure user_setup_complete 2>/dev/null || true", "בדיקת user_setup_complete", true, 8000);
+        if ((cur.trimmed || '') === '0') {
+            await executeAdbShellRaw(
+                `settings --user 0 put secure user_setup_complete 1; if [ -f '${dexPath}' ]; then CLASSPATH='${dexPath}' app_process /system/bin com.locksuite.SetupHelper 0; fi; rm -f '${dexPath}' 2>/dev/null || true`,
+                "שחזור user_setup_complete",
+                true,
+                12000
+            );
+            log("שוחזר מצב הגדרה ראשונית (user_setup_complete = 1).", 'success');
+        } else {
+            await executeAdbShellRaw(`rm -f '${dexPath}' 2>/dev/null || true`, "ניקוי קובץ עזר", true, 6000);
+        }
+    } catch (e) {
+        console.warn("SetupHelper emergency cleanup warning:", e);
+    }
     updateRescueBanner();
     showToast("כל הרכיבים שוחזרו בהצלחה");
     if (document.getElementById('page-accounts')?.classList.contains('active')) {

@@ -8,6 +8,8 @@ export const appState = {
     webUsbInstance: null,
     sdkVersion: 0, // Track Android SDK Version
     androidRelease: "", // Track Android release string (e.g. "14", "15")
+    securityPatch: "", // Track ro.build.version.security_patch (e.g. "2025-12-01")
+    setupStateTouched: false, // Track whether SetupHelper touched user_setup_complete
     deviceManufacturer: "", // Track device manufacturer
     deviceModel: "", // Track connected device model name
     deviceSerial: "", // Track WebUSB serial for post-reboot reconnect
@@ -110,6 +112,8 @@ export function clearSessionState() {
     appState.awaitingReboot = false;
     appState.skippedDisablePackages = [];
     appState.secondaryUsers = [];
+    appState.securityPatch = "";
+    appState.setupStateTouched = false;
     appState.isLockSuiteInstalled = false;
     appState.isLockSuiteDeviceOwner = false;
     appState.isOtherMdmActive = false;

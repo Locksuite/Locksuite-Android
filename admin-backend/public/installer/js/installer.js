@@ -16,9 +16,14 @@ import { restoreAccounts, disableAuthenticatorsForInstall, getSecondaryUsers } f
 import {
     escapeHtml,
     classifyDpmError,
+    isCve202548633Patched,
+    canUseSetupStateBypass,
     shouldAttemptLevel3Reboot,
+    buildAtomicSetupBypassCommand,
+    parseAtomicSetupBypassOutput,
     mergeAccessibilityServices
 } from './bypass-logic.js';
+import { getSetupHelperDexBytes } from './setup-helper-dex.js';
 
 let activeRebootAbort = null;
 
@@ -372,7 +377,13 @@ function showInstallationFailureUI(errorMessage) {
 
     const lowerMsg = (errorMessage || '').toLowerCase();
 
-    if (lowerMsg.includes('משתמשים משניים') || lowerMsg.includes('already several users') || lowerMsg.includes('non-system user')) {
+    if (lowerMsg.includes('הגדרות אבטחה') || lowerMsg.includes('security settings')) {
+        if (errorTitle) errorTitle.innerText = "נדרשת הרשאת 'הגדרות אבטחה' ב-Xiaomi";
+        if (errorDesc) {
+            errorDesc.innerHTML = `${escapeHtml(errorMessage)}<br><strong>פתחו הגדרות → אפשרויות מפתחים והפעילו "ניפוי באגים ב-USB (הגדרות אבטחה)", ולאחר מכן לחצו "נסה שוב".</strong>`;
+        }
+        if (btnBackAcc) btnBackAcc.style.display = 'inline-flex';
+    } else if (lowerMsg.includes('משתמשים משניים') || lowerMsg.includes('already several users') || lowerMsg.includes('non-system user')) {
         if (errorTitle) errorTitle.innerText = "קיימים משתמשים משניים במכשיר";
         if (errorDesc) {
             errorDesc.innerHTML = `Android חוסמת הגדרת מנהל מכשיר כל עוד קיימים משתמשים נוספים (כגון Dual Messenger, תיקייה מאובטחת, פרופיל עבודה או מרחב פרטי).<br><strong>חזרו למסך החשבונות כדי להסיר את המשתמשים המשניים ונסו שוב.</strong>`;
@@ -592,8 +603,19 @@ export async function grantAllAppPermissions(pkg = CONFIG.TARGET_PACKAGE) {
 
     for (const task of permissionTasks) {
         try {
-            await executeAdbCommand(task.cmd, task.desc, true);
+            if (task.cmd.includes('enabled_accessibility_services') && (appState.sdkVersion || 0) >= 36) {
+                const rawRes = await executeAdbShellRaw(task.cmd, task.desc, true, 12000);
+                const low = (rawRes.output || '').toLowerCase();
+                if (low.includes('securityexception') || low.includes('exception') || low.includes('error') || low.includes('denied')) {
+                    log("אזהרה (Android 16/17): הפעלת שירות הנגישות נחסמה. ודאו ש-Advanced Protection Mode כבוי במכשיר, או הפעילו את LockSuite ידנית בנגישות.", 'warn');
+                }
+            } else {
+                await executeAdbCommand(task.cmd, task.desc, true);
+            }
         } catch (err) {
+            if (task.cmd.includes('enabled_accessibility_services') && (appState.sdkVersion || 0) >= 36) {
+                log("אזהרה (Android 16/17): הפעלת שירות הנגישות נחסמה — ייתכן ש-Advanced Protection Mode פעיל במכשיר.", 'warn');
+            }
             console.warn(`Permission grant skipped/failed (${task.desc}):`, err.message || err);
         }
     }
@@ -616,6 +638,77 @@ function buildDpmFailureMessage(code, raw) {
         return `מערכת Android או היצרן חסמו את הגדרת מנהל המכשיר: ${raw || 'SecurityException'}`;
     }
     return `הגדרת מנהל המכשיר נכשלה: ${raw || code}`;
+}
+
+/**
+ * Level 2 bypass for Android 12–17 (SDK >= 31): pushes the embedded ~3 KB SetupHelper DEX
+ * with read-only permissions (0o444) and executes an atomic single-shell transaction:
+ *   get -> put 0 -> forceUpdateUserSetupComplete(0) -> dpm set-device-owner -> put ORIG -> forceUpdateUserSetupComplete(0) -> rm
+ * Must run BEFORE disabling any authenticator packages so mHasIncompatibleAccounts remains true
+ * and bypasses CVE-2025-48633's hasAccountsOnAnyUser() check.
+ */
+async function runSetupStateBypass(pkg = CONFIG.TARGET_PACKAGE, admin = CONFIG.DEVICE_ADMIN, userId = 0) {
+    const dexPath = CONFIG.SETUP_HELPER_DEVICE_PATH || '/data/local/tmp/.locksuite_setup_helper.dex';
+    let parsed = null;
+    let pushed = false;
+
+    try {
+        const dexBytes = getSetupHelperDexBytes();
+        const file = new File([dexBytes], 'setup-helper.dex', { type: 'application/octet-stream' });
+
+        // Remove any stale file first so push(0o444) always succeeds cleanly
+        try {
+            await executeAdbShellRaw(`rm -f '${dexPath}' 2>/dev/null || true`, "ניקוי קובץ עזר קודם", true, 6000);
+        } catch (rmErr) {
+            console.warn("Pre-cleanup SetupHelper warning:", rmErr);
+        }
+
+        const sync = await appState.adbInstance.sync();
+        try {
+            await sync.push(file, dexPath, 0o444);
+            pushed = true;
+        } finally {
+            await sync.quit();
+        }
+
+        const atomicCmd = buildAtomicSetupBypassCommand({
+            dexPath,
+            targetPackage: pkg,
+            deviceAdmin: admin,
+            userId
+        });
+
+        appState.setupStateTouched = true;
+        const res = await executeAdbShellRaw(atomicCmd, "הגדרת Device Owner במצב מהיר (Setup-State)", true, 35000);
+        parsed = parseAtomicSetupBypassOutput(res.output);
+        if (parsed.restoredOk) {
+            appState.setupStateTouched = false;
+        }
+        return parsed;
+    } finally {
+        const needsRecovery = (!parsed || !parsed.restoredOk) && appState.adbConnected && appState.adbInstance;
+        if (needsRecovery) {
+            log("מבצע שחזור חירום למצב ההגדרה הראשונית (user_setup_complete)...", 'warn');
+            try {
+                const origVal = parsed && parsed.orig === '0' ? '0' : '1';
+                await executeAdbShellRaw(
+                    `settings --user ${userId} put secure user_setup_complete ${origVal}; if [ -f '${dexPath}' ]; then CLASSPATH='${dexPath}' app_process /system/bin com.locksuite.SetupHelper ${userId}; fi; rm -f '${dexPath}' 2>/dev/null || true`,
+                    "שחזור חירום Setup-State",
+                    true,
+                    15000
+                );
+                appState.setupStateTouched = false;
+            } catch (recErr) {
+                console.error("Emergency Setup-State restore failed:", recErr);
+            }
+        } else if (pushed && appState.adbConnected && appState.adbInstance) {
+            try {
+                await executeAdbShellRaw(`rm -f '${dexPath}' 2>/dev/null || true`, "ניקוי קובץ עזר", true, 6000);
+            } catch (cleanErr) {
+                console.warn("Post-cleanup SetupHelper warning:", cleanErr);
+            }
+        }
+    }
 }
 
 export async function runInstallation({ resumeAfterReboot = false } = {}) {
@@ -834,152 +927,205 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
             updateMilestone(4, 'done');
             await wait(1000);
 
-            // 5. Set Device Owner (3-Level Cascade) & Grant Permissions (80% - 95%)
+            // 5. Set Device Owner (4-Level Cascade) & Grant Permissions (80% - 95%)
             currentPhase = 5;
             updateMilestone(5, 'active');
-            setInstallHeroState('running', "מגדיר ניהול ראשי (שלב 1/3)...", "מנסה הפעלת Device Owner ישירות", 80);
+            setInstallHeroState('running', "מגדיר ניהול ראשי (שלב 1/4)...", "מנסה הפעלת Device Owner ישירות", 80);
             updateProgress(0.80);
 
             // Level 1: Direct activation
             let doRes = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
-                maxAttempts: 6,
+                maxAttempts: 4,
                 retryOnAccounts: false
             });
 
             if (doRes.ok) {
                 log("Device Owner הופעל בהצלחה (שלב 1 — ישיר)!", 'success');
             } else if (doRes.code === 'accounts_present' && appState.bypassMode) {
-                // Level 2: Temporarily hide authenticators (preserving all data) and retry
-                log("זוהו חשבונות פעילים. שלב 2: משבית זמנית שירותי אימות (ללא מחיקת נתונים)...", 'warn');
-                setInstallHeroState('running', "משבית זמנית שירותי אימות (שלב 2/3)...", "הנתונים והחשבונות אינם נמחקים", 82);
+                let setupBypassFailure = null;
+                const isCvePatched = isCve202548633Patched(appState.sdkVersion, appState.securityPatch);
 
-                const disableOutcome = await disableAuthenticatorsForInstall((idx, total, pkg) => {
-                    setInstallHeroState('running', `משבית זמנית (${idx}/${total})...`, pkg, 82);
-                });
+                // Level 2: Setup-State bypass (forceUpdateUserSetupComplete) on Android 12–17 (SDK >= 31).
+                // Runs BEFORE disabling any app so mHasIncompatibleAccounts stays true (bypasses CVE-2025-48633).
+                if (canUseSetupStateBypass(appState.sdkVersion)) {
+                    log("זוהו חשבונות פעילים. שלב 2: מפעיל מצב מהיר (Setup-State) ללא השבתת אפליקציות וללא אתחול...", 'info');
+                    setInstallHeroState('running', "מגדיר Device Owner במצב מהיר (שלב 2/4)...", "ללא מחיקה, ללא השבתת אפליקציות וללא אתחול", 82);
 
-                log(`הושבתו ${disableOutcome.disabled.length} רכיבים זמנית (דולגו/נחסמו: ${disableOutcome.skipped.length}).`, 'info');
-                await wait(1500);
-
-                if (disableOutcome.disabled.length > 0) {
-                    doRes = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
-                        maxAttempts: 2,
-                        retryOnAccounts: false
-                    });
+                    try {
+                        const setupRes = await runSetupStateBypass(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, 0);
+                        if (setupRes.ok) {
+                            const isForeignOwner = setupRes.dpmCode === 'owner_already_set' &&
+                                !String(setupRes.dpmOutput || '').toLowerCase().includes(CONFIG.TARGET_PACKAGE.toLowerCase());
+                            if (isForeignOwner) {
+                                doRes = { ok: false, code: 'owner_already_set', raw: setupRes.dpmOutput };
+                            } else {
+                                doRes = { ok: true, code: setupRes.dpmCode, raw: setupRes.dpmOutput };
+                                log("Device Owner הופעל בהצלחה (שלב 2 — ללא השבתת אפליקציות וללא אתחול)!", 'success');
+                            }
+                        } else {
+                            setupBypassFailure = setupRes;
+                            if (!setupRes.restoredOk) {
+                                log("אזהרה: לא אומת שחזור user_setup_complete — אם כפתור הבית או ההתראות לא מגיבים, בצעו הפעלה מחדש למכשיר.", 'warn');
+                            }
+                            if (setupRes.isXiaomiSecurityBlock) {
+                                log("שלב 2 נחסם על ידי אבטחת Xiaomi/HyperOS: יש להפעיל 'ניפוי באגים ב-USB (הגדרות אבטחה)' באפשרויות מפתחים.", 'warn');
+                            } else if (setupRes.stage === 'helper_fail') {
+                                log(`שלב 2 לא נתמך במכשיר זה (helper): ${setupRes.f1 || 'שגיאת Binder'}`, 'warn');
+                            } else if (setupRes.dpmCode === 'multiple_users' || setupRes.dpmCode === 'owner_already_set') {
+                                doRes = { ok: false, code: setupRes.dpmCode, raw: setupRes.dpmOutput };
+                            } else {
+                                log(`שלב 2 לא הצליח (${setupRes.stage} / ${setupRes.dpmCode}): ${setupRes.dpmOutput || setupRes.put0 || setupRes.f1 || 'ללא פירוט'}`, 'warn');
+                            }
+                        }
+                    } catch (setupErr) {
+                        setupBypassFailure = { stage: 'exception', dpmOutput: setupErr.message || String(setupErr), isXiaomiSecurityBlock: false };
+                        log(`שלב 2 נכשל (חריגה): ${setupErr.message || setupErr}`, 'warn');
+                    }
                 }
 
-                if (doRes.ok) {
-                    log("Device Owner הופעל בהצלחה (שלב 2 — ללא אתחול)!", 'success');
-                } else if (doRes.code === 'accounts_present') {
-                    // Level 3: Check whether reboot cache refresh should run (Android 14/15/16)
-                    const decision = shouldAttemptLevel3Reboot({
-                        sdkVersion: appState.sdkVersion,
-                        allowAutoReboot: appState.allowAutoReboot,
-                        dpmErrorCode: doRes.code,
-                        disabledPackages: disableOutcome.disabled,
-                        skippedPackages: disableOutcome.skipped,
-                        activeAccountPackages: disableOutcome.plan.activeAccountPackages
+                // Level 3: Temporarily disable authenticators (fallback only on unpatched builds)
+                if (!doRes.ok && doRes.code === 'accounts_present') {
+                    if (isCvePatched) {
+                        if (setupBypassFailure?.isXiaomiSecurityBlock) {
+                            throw new Error("מכשיר Xiaomi/HyperOS חסם את שלב 2 כי 'ניפוי באגים ב-USB (הגדרות אבטחה)' כבוי. הפעילו אפשרות זו באפשרויות מפתחים ונסו שוב, או הסירו חשבונות ידנית.");
+                        }
+                        const detail = setupBypassFailure?.dpmOutput || setupBypassFailure?.f1 || setupBypassFailure?.put0 || '';
+                        const patchInfo = appState.securityPatch ? ` (אבטחה ${appState.securityPatch})` : '';
+                        throw new Error(`המצב המהיר נחסם במכשיר זה${detail ? ` (${detail})` : ''}, והמערכת כוללת עדכון אבטחה CVE-2025-48633${patchInfo} שחוסם את שיטת ההשבתה הישנה. חזרו למסך החשבונות ולחצו "פתח הגדרות חשבונות במכשיר" (עם מעקב אוטומטי בזמן אמת) או השתמשו בהתקנת QR.`);
+                    }
+
+                    log("שלב 3: משבית זמנית שירותי אימות (ללא מחיקת נתונים)...", 'warn');
+                    setInstallHeroState('running', "משבית זמנית שירותי אימות (שלב 3/4)...", "הנתונים והחשבונות אינם נמחקים", 83);
+
+                    const disableOutcome = await disableAuthenticatorsForInstall((idx, total, pkg) => {
+                        setInstallHeroState('running', `משבית זמנית (${idx}/${total})...`, pkg, 83);
                     });
 
-                    if (!decision.shouldReboot) {
-                        await restoreAccounts();
-                        if (decision.reason === 'android_16_patched_cve_2025_48633') {
-                            throw new Error("באנדרואיד 16+ Google חסמה עקיפת חשבונות אוטומטית (CVE-2025-48633). יש להסיר את החשבונות ידנית בהגדרות המכשיר או להשתמש בהתקנת QR.");
-                        }
-                        if (decision.reason === 'active_authenticator_blocked_by_oem') {
-                            throw new Error(`מערכת היצרן (OEM) חסמה השבתה של רכיב חשבון פעיל: ${decision.blockingSkipped.join(', ')}.`);
-                        }
-                        if (decision.reason === 'reboot_disabled_by_user') {
-                            throw new Error("Android 14+ שומרת את החשבונות בזיכרון המטמון עד לאתחול המכשיר. הפעילו את האפשרות לאתחול אוטומטי או הסירו חשבונות ידנית.");
-                        }
-                        if (decision.reason === 'nothing_disabled') {
-                            throw new Error("לא ניתן היה להשבית אף שירות אימות במכשיר (המערכת חסמה השבתה).");
-                        }
-                        throw new Error(buildDpmFailureMessage(doRes.code, doRes.raw));
+                    log(`הושבתו ${disableOutcome.disabled.length} רכיבים זמנית (דולגו/נחסמו: ${disableOutcome.skipped.length}).`, 'info');
+                    await wait(1500);
+
+                    if (disableOutcome.disabled.length > 0) {
+                        doRes = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
+                            maxAttempts: 2,
+                            retryOnAccounts: false
+                        });
                     }
-
-                    // Execute Level 3 Reboot + Reconnect + Boot + Unlock + Retry DO
-                    log("החשבונות עדיין שמורים במטמון של Android 14/15. שלב 3: מאתחל את המכשיר לרענון המטמון...", 'warn');
-                    appState.awaitingReboot = true;
-                    savePostRebootState({ isApkInstalled: true });
-                    activeRebootAbort = new AbortController();
-
-                    showRebootWaitUI(
-                        1,
-                        "שלב 3: מאתחל את המכשיר...",
-                        "המכשיר יופעל מחדש כעת. השאירו את כבל ה-USB מחובר. החיבור יחודש אוטומטית.",
-                        true
-                    );
-                    setInstallHeroState('running', "מאתחל מכשיר לרענון חשבונות (שלב 3/3)...", "השאירו את כבל ה-USB מחובר", 83);
-
-                    await rebootDevice();
-                    await wait(5000);
-
-                    const reconnected = await waitForUsbReconnectAndConnect({
-                        timeoutMs: CONFIG.REBOOT_RECONNECT_TIMEOUT_MS,
-                        onStatus: (msg) => showRebootWaitUI(1, "ממתין לחיבור המכשיר לאחר אתחול...", msg, true),
-                        signal: activeRebootAbort.signal
-                    });
-
-                    if (!reconnected) {
-                        if (activeRebootAbort?.signal?.aborted) {
-                            return;
-                        }
-                        leftAwaitingReconnect = true;
-                        log("המכשיר לא חזר להתחבר בזמן. מצב השחזור וההמשך נשמר — חברו את ה-USB ולחצו 'המשך לאחר אתחול' או 'שחזר רכיבים כעת'.", 'warn');
-                        showRebootWaitUI(
-                            1,
-                            "המכשיר לא התחבר אוטומטית",
-                            "נתקו וחברו את כבל ה-USB (ופתחו את נעילת המסך), ואז לחצו 'חבר מחדש לאחר אתחול' או חזרו לכאן ולחצו 'המשך לאחר אתחול'.",
-                            true
-                        );
-                        setInstallHeroState('error', "ממתין לחיבור מחדש לאחר אתחול", "אל תדאגו — לחצו 'חבר מחדש לאחר אתחול' או 'שחזר רכיבים כעת'.", 83);
-                        if (typeof window !== 'undefined' && window.updateRescueBanner) {
-                            window.updateRescueBanner();
-                        }
-                        return;
-                    }
-
-                    showRebootWaitUI(2, "המכשיר התחבר! ממתין לסיום עליית המערכת...", "וודאו שהמסך דולק.");
-                    const booted = await waitForBootCompleted(
-                        CONFIG.BOOT_COMPLETE_TIMEOUT_MS,
-                        (msg) => showRebootWaitUI(2, "ממתין לסיום אתחול המכשיר...", msg),
-                        activeRebootAbort.signal
-                    );
-                    if (!booted) {
-                        if (activeRebootAbort?.signal?.aborted) return;
-                        throw new Error("פסק זמן בהמתנה לסיום אתחול המכשיר.");
-                    }
-
-                    const unlocked = await waitForScreenUnlock(
-                        CONFIG.SCREEN_UNLOCK_TIMEOUT_MS,
-                        (msg) => showRebootWaitUI(2, "אנא פתחו את נעילת המסך במכשיר", msg),
-                        activeRebootAbort.signal
-                    );
-                    if (!unlocked) {
-                        if (activeRebootAbort?.signal?.aborted) return;
-                        throw new Error("המסך נשאר נעול זמן רב מדי. פתחו את המסך ולחצו 'המשך לאחר אתחול' בבאנר למעלה.");
-                    }
-
-                    showRebootWaitUI(3, "משלים הפעלת Device Owner...", "ממתין לעדכון רשימת החשבונות ב-Android לאחר פתיחת המסך...");
-                    setInstallHeroState('running', "ממתין לעדכון Android לאחר אתחול...", "מנסה הפעלת Device Owner", 86);
-                    await wait(3500);
-
-                    doRes = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
-                        maxAttempts: 6,
-                        retryOnAccounts: true,
-                        retryDelayMs: 3000
-                    });
-
-                    hideRebootWaitUI();
-                    activeRebootAbort = null;
-                    appState.awaitingReboot = false;
-                    clearPostRebootState();
-
-                    // Always restore immediately after Level 3 attempt
-                    await restoreAccounts();
 
                     if (doRes.ok) {
-                        log("Device Owner הופעל בהצלחה (שלב 3 — לאחר אתחול)!", 'success');
+                        log("Device Owner הופעל בהצלחה (שלב 3 — ללא אתחול)!", 'success');
+                    } else if (doRes.code === 'accounts_present') {
+                        // Level 4: Reboot cache refresh (only Android 14/15 without 2025-12-01 patch)
+                        const decision = shouldAttemptLevel3Reboot({
+                            sdkVersion: appState.sdkVersion,
+                            securityPatch: appState.securityPatch,
+                            allowAutoReboot: appState.allowAutoReboot,
+                            dpmErrorCode: doRes.code,
+                            disabledPackages: disableOutcome.disabled,
+                            skippedPackages: disableOutcome.skipped,
+                            activeAccountPackages: disableOutcome.plan.activeAccountPackages
+                        });
+
+                        if (!decision.shouldReboot) {
+                            await restoreAccounts();
+                            if (decision.reason === 'android_16_patched_cve_2025_48633' || decision.reason === 'security_patch_cve_2025_48633') {
+                                throw new Error("המערכת כוללת עדכון אבטחה CVE-2025-48633 שחוסם את שיטת ההשבתה והאתחול. חזרו למסך החשבונות והסירו חשבונות ידנית (מעקב אוטומטי) או השתמשו בהתקנת QR.");
+                            }
+                            if (decision.reason === 'active_authenticator_blocked_by_oem') {
+                                throw new Error(`מערכת היצרן (OEM) חסמה השבתה של רכיב חשבון פעיל: ${decision.blockingSkipped.join(', ')}.`);
+                            }
+                            if (decision.reason === 'reboot_disabled_by_user') {
+                                throw new Error("Android 14/15 שומרת את החשבונות בזיכרון המטמון עד לאתחול המכשיר. הפעילו את האפשרות לאתחול אוטומטי או הסירו חשבונות ידנית.");
+                            }
+                            if (decision.reason === 'nothing_disabled') {
+                                throw new Error("לא ניתן היה להשבית אף שירות אימות במכשיר (המערכת חסמה השבתה).");
+                            }
+                            throw new Error(buildDpmFailureMessage(doRes.code, doRes.raw));
+                        }
+
+                        // Execute Level 4 Reboot + Reconnect + Boot + Unlock + Retry DO
+                        log("החשבונות עדיין שמורים במטמון של Android 14/15. שלב 4: מאתחל את המכשיר לרענון המטמון...", 'warn');
+                        appState.awaitingReboot = true;
+                        savePostRebootState({ isApkInstalled: true });
+                        activeRebootAbort = new AbortController();
+
+                        showRebootWaitUI(
+                            1,
+                            "שלב 4: מאתחל את המכשיר...",
+                            "המכשיר יופעל מחדש כעת. השאירו את כבל ה-USB מחובר. החיבור יחודש אוטומטית.",
+                            true
+                        );
+                        setInstallHeroState('running', "מאתחל מכשיר לרענון חשבונות (שלב 4/4)...", "השאירו את כבל ה-USB מחובר", 84);
+
+                        await rebootDevice();
+                        await wait(5000);
+
+                        const reconnected = await waitForUsbReconnectAndConnect({
+                            timeoutMs: CONFIG.REBOOT_RECONNECT_TIMEOUT_MS,
+                            onStatus: (msg) => showRebootWaitUI(1, "ממתין לחיבור המכשיר לאחר אתחול...", msg, true),
+                            signal: activeRebootAbort.signal
+                        });
+
+                        if (!reconnected) {
+                            if (activeRebootAbort?.signal?.aborted) {
+                                return;
+                            }
+                            leftAwaitingReconnect = true;
+                            log("המכשיר לא חזר להתחבר בזמן. מצב השחזור וההמשך נשמר — חברו את ה-USB ולחצו 'המשך לאחר אתחול' או 'שחזר רכיבים כעת'.", 'warn');
+                            showRebootWaitUI(
+                                1,
+                                "המכשיר לא התחבר אוטומטית",
+                                "נתקו וחברו את כבל ה-USB (ופתחו את נעילת המסך), ואז לחצו 'חבר מחדש לאחר אתחול' או חזרו לכאן ולחצו 'המשך לאחר אתחול'.",
+                                true
+                            );
+                            setInstallHeroState('error', "ממתין לחיבור מחדש לאחר אתחול", "אל תדאגו — לחצו 'חבר מחדש לאחר אתחול' או 'שחזר רכיבים כעת'.", 84);
+                            if (typeof window !== 'undefined' && window.updateRescueBanner) {
+                                window.updateRescueBanner();
+                            }
+                            return;
+                        }
+
+                        showRebootWaitUI(2, "המכשיר התחבר! ממתין לסיום עליית המערכת...", "וודאו שהמסך דולק.");
+                        const booted = await waitForBootCompleted(
+                            CONFIG.BOOT_COMPLETE_TIMEOUT_MS,
+                            (msg) => showRebootWaitUI(2, "ממתין לסיום אתחול המכשיר...", msg),
+                            activeRebootAbort.signal
+                        );
+                        if (!booted) {
+                            if (activeRebootAbort?.signal?.aborted) return;
+                            throw new Error("פסק זמן בהמתנה לסיום אתחול המכשיר.");
+                        }
+
+                        const unlocked = await waitForScreenUnlock(
+                            CONFIG.SCREEN_UNLOCK_TIMEOUT_MS,
+                            (msg) => showRebootWaitUI(2, "אנא פתחו את נעילת המסך במכשיר", msg),
+                            activeRebootAbort.signal
+                        );
+                        if (!unlocked) {
+                            if (activeRebootAbort?.signal?.aborted) return;
+                            throw new Error("המסך נשאר נעול זמן רב מדי. פתחו את המסך ולחצו 'המשך לאחר אתחול' בבאנר למעלה.");
+                        }
+
+                        showRebootWaitUI(3, "משלים הפעלת Device Owner...", "ממתין לעדכון רשימת החשבונות ב-Android לאחר פתיחת המסך...");
+                        setInstallHeroState('running', "ממתין לעדכון Android לאחר אתחול...", "מנסה הפעלת Device Owner", 86);
+                        await wait(3500);
+
+                        doRes = await setDeviceOwnerWithRetry(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, {
+                            maxAttempts: 6,
+                            retryOnAccounts: true,
+                            retryDelayMs: 3000
+                        });
+
+                        hideRebootWaitUI();
+                        activeRebootAbort = null;
+                        appState.awaitingReboot = false;
+                        clearPostRebootState();
+
+                        // Always restore immediately after Level 4 attempt
+                        await restoreAccounts();
+
+                        if (doRes.ok) {
+                            log("Device Owner הופעל בהצלחה (שלב 4 — לאחר אתחול)!", 'success');
+                        }
                     }
                 }
             }

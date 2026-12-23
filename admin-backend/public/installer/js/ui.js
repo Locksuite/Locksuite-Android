@@ -236,6 +236,11 @@ export function navigateTo(pageId, stepIndex, options = {}) {
         return;
     }
 
+    // Stop background account polling when leaving the accounts screen
+    if (pageId !== 'page-accounts' && typeof window.stopAccountPolling === 'function') {
+        window.stopAccountPolling();
+    }
+
     document.body.classList.toggle('welcome-mode', pageId === 'page-main');
 
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -599,6 +604,9 @@ export function updateProgress(val, activeMilestone = null, heroTitle = null, he
 }
 
 export function startNewDeviceInstall() {
+    if (typeof window !== 'undefined' && typeof window.stopAccountPolling === 'function') {
+        window.stopAccountPolling();
+    }
     clearSessionState();
     appState.adbConnected = false;
     appState.adbInstance = null;

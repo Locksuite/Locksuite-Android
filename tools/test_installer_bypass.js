@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
@@ -334,6 +336,207 @@ async function main() {
             logic.escapeHtml('<script>"x" & \'y\'</script>'),
             '&lt;script&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/script&gt;'
         );
+    });
+
+    // 9. isCve202548633Patched
+    test('isCve202548633Patched detects Android 16+ and backports >= 2025-12-01 on SDK 33-35', () => {
+        assert.strictEqual(logic.isCve202548633Patched(32, '2026-01-01'), false);
+        assert.strictEqual(logic.isCve202548633Patched(33, '2025-11-05'), false);
+        assert.strictEqual(logic.isCve202548633Patched(34, '2025-11-01'), false);
+        assert.strictEqual(logic.isCve202548633Patched(35, '2025-11-30'), false);
+        assert.strictEqual(logic.isCve202548633Patched(33, '2025-12-01'), true);
+        assert.strictEqual(logic.isCve202548633Patched(34, '2025-12-05'), true);
+        assert.strictEqual(logic.isCve202548633Patched(35, '2026-02-01'), true);
+        assert.strictEqual(logic.isCve202548633Patched(36, ''), true);
+        assert.strictEqual(logic.isCve202548633Patched(37, ''), true);
+    });
+
+    // 10. canUseSetupStateBypass
+    test('canUseSetupStateBypass enables Android 12+ (SDK >= 31) only', () => {
+        assert.strictEqual(logic.canUseSetupStateBypass(30), false);
+        assert.strictEqual(logic.canUseSetupStateBypass(29), false);
+        assert.strictEqual(logic.canUseSetupStateBypass(31), true);
+        assert.strictEqual(logic.canUseSetupStateBypass(34), true);
+        assert.strictEqual(logic.canUseSetupStateBypass(36), true);
+        assert.strictEqual(logic.canUseSetupStateBypass(37), true);
+    });
+
+    // 11. shouldAttemptLevel3Reboot respects security_patch backport
+    test('shouldAttemptLevel3Reboot blocks reboot when SDK 34/35 has patch >= 2025-12-01', () => {
+        assert.deepStrictEqual(
+            logic.shouldAttemptLevel3Reboot({
+                sdkVersion: 34,
+                securityPatch: '2025-12-01',
+                allowAutoReboot: true,
+                dpmErrorCode: 'accounts_present',
+                disabledPackages: ['com.google.android.gms'],
+                skippedPackages: [],
+                activeAccountPackages: ['com.google.android.gms']
+            }),
+            { shouldReboot: false, reason: 'security_patch_cve_2025_48633', blockingSkipped: [] }
+        );
+        assert.deepStrictEqual(
+            logic.shouldAttemptLevel3Reboot({
+                sdkVersion: 35,
+                securityPatch: '2026-01-05',
+                allowAutoReboot: true,
+                dpmErrorCode: 'accounts_present',
+                disabledPackages: ['com.google.android.gms'],
+                skippedPackages: [],
+                activeAccountPackages: ['com.google.android.gms']
+            }),
+            { shouldReboot: false, reason: 'security_patch_cve_2025_48633', blockingSkipped: [] }
+        );
+        assert.deepStrictEqual(
+            logic.shouldAttemptLevel3Reboot({
+                sdkVersion: 35,
+                securityPatch: '2025-11-01',
+                allowAutoReboot: true,
+                dpmErrorCode: 'accounts_present',
+                disabledPackages: ['com.google.android.gms'],
+                skippedPackages: [],
+                activeAccountPackages: ['com.google.android.gms']
+            }),
+            { shouldReboot: true, reason: 'android_14_plus_account_cache', blockingSkipped: [] }
+        );
+    });
+
+    // 12. buildAtomicSetupBypassCommand
+    test('buildAtomicSetupBypassCommand builds safe atomic shell transaction and rejects bad input', () => {
+        const cmd = logic.buildAtomicSetupBypassCommand({
+            dexPath: '/data/local/tmp/.locksuite_setup_helper.dex',
+            targetPackage: 'com.ejemplo.locksuite',
+            deviceAdmin: '.receiver.DeviceAdminReceiver',
+            userId: 0
+        });
+        assert.ok(cmd.includes("trap '' HUP"));
+        assert.ok(cmd.includes('settings --user "$UID_VAL" get secure user_setup_complete'));
+        assert.ok(cmd.includes('settings --user "$UID_VAL" put secure user_setup_complete 0'));
+        assert.ok(cmd.includes('settings --user "$UID_VAL" put secure user_setup_complete "$ORIG"'));
+        assert.ok(cmd.includes('[ "$ORIG" = "0" ] || ORIG="1"'));
+        assert.ok(cmd.includes('CLASSPATH="$DEX" app_process /system/bin com.locksuite.SetupHelper "$UID_VAL"'));
+        assert.ok(cmd.includes('LOCKSUITE_SETUP_OK:$UID_VAL'));
+        assert.ok(cmd.includes('rm -f "$DEX"'));
+        assert.ok(cmd.includes('com.ejemplo.locksuite/.receiver.DeviceAdminReceiver'));
+        assert.ok(cmd.includes('com.ejemplo.locksuite/com.ejemplo.locksuite.receiver.DeviceAdminReceiver'));
+
+        assert.throws(() => logic.buildAtomicSetupBypassCommand({
+            dexPath: '/data/local/tmp/bad;rm -rf /',
+            targetPackage: 'com.ejemplo.locksuite',
+            deviceAdmin: '.receiver.DeviceAdminReceiver'
+        }));
+        assert.throws(() => logic.buildAtomicSetupBypassCommand({
+            dexPath: '/data/local/tmp/.ok.dex',
+            targetPackage: 'bad pkg',
+            deviceAdmin: '.receiver.DeviceAdminReceiver'
+        }));
+        assert.throws(() => logic.buildAtomicSetupBypassCommand({
+            dexPath: '/data/local/tmp/.ok.dex',
+            targetPackage: 'com.ejemplo.locksuite',
+            deviceAdmin: '.bad$(id)'
+        }));
+        assert.throws(() => logic.buildAtomicSetupBypassCommand({
+            dexPath: '/data/local/tmp/.ok.dex',
+            targetPackage: 'com.ejemplo.locksuite',
+            deviceAdmin: '.receiver.DeviceAdminReceiver',
+            userId: -1
+        }));
+    });
+
+    // 13. parseAtomicSetupBypassOutput
+    test('parseAtomicSetupBypassOutput handles success, Xiaomi block, helper failure, accounts error, and broken restore', () => {
+        const okOut = [
+            'LS_ORIG=1',
+            'LS_PUT0_RC=0',
+            'LS_PUT0=',
+            'LS_F1_RC=0',
+            'LS_F1=LOCKSUITE_SETUP_OK:0',
+            'LS_STAGE=DPM_ATTEMPTED',
+            'LS_RESTORE_PUT_RC=0',
+            'LS_RESTORE_PUT=',
+            'LS_F2_RC=0',
+            'LS_F2=LOCKSUITE_SETUP_OK:0',
+            'LS_DPM_RC=0',
+            'LS_DPM_BEGIN',
+            'Success: Device owner set to package com.ejemplo.locksuite',
+            'LS_DPM_END'
+        ].join('\n');
+        const pOk = logic.parseAtomicSetupBypassOutput(okOut);
+        assert.strictEqual(pOk.ok, true);
+        assert.strictEqual(pOk.stage, 'dpm_attempted');
+        assert.strictEqual(pOk.dpmCode, 'success');
+        assert.strictEqual(pOk.restoredOk, true);
+        assert.strictEqual(pOk.isXiaomiSecurityBlock, false);
+
+        const xiaomiOut = [
+            'LS_ORIG=1',
+            'LS_PUT0_RC=255',
+            'LS_PUT0=Exception occurred while executing: java.lang.SecurityException: Permission denial: writing to settings requires:android.permission.WRITE_SECURE_SETTINGS',
+            'LS_STAGE=PUT0_FAIL'
+        ].join('\n');
+        const pXiaomi = logic.parseAtomicSetupBypassOutput(xiaomiOut);
+        assert.strictEqual(pXiaomi.ok, false);
+        assert.strictEqual(pXiaomi.stage, 'put0_fail');
+        assert.strictEqual(pXiaomi.restoredOk, true);
+        assert.strictEqual(pXiaomi.isXiaomiSecurityBlock, true);
+
+        const helperFailOut = [
+            'LS_ORIG=1',
+            'LS_PUT0_RC=0',
+            'LS_PUT0=',
+            'LS_F1_RC=1',
+            'LS_F1=LOCKSUITE_SETUP_ERR:java.lang.SecurityException:denied',
+            'LS_STAGE=HELPER_FAIL',
+            'LS_RESTORE_PUT_RC=0',
+            'LS_RESTORE_PUT=',
+            'LS_F2_RC=0',
+            'LS_F2=LOCKSUITE_SETUP_OK:0',
+            'LS_DPM_RC=1',
+            'LS_DPM_BEGIN',
+            '',
+            'LS_DPM_END'
+        ].join('\n');
+        const pHelper = logic.parseAtomicSetupBypassOutput(helperFailOut);
+        assert.strictEqual(pHelper.ok, false);
+        assert.strictEqual(pHelper.stage, 'helper_fail');
+        assert.strictEqual(pHelper.restoredOk, true);
+
+        const accountsOut = [
+            'LS_ORIG=1',
+            'LS_PUT0_RC=0',
+            'LS_PUT0=',
+            'LS_F1_RC=0',
+            'LS_F1=LOCKSUITE_SETUP_OK:0',
+            'LS_STAGE=DPM_ATTEMPTED',
+            'LS_RESTORE_PUT_RC=0',
+            'LS_RESTORE_PUT=',
+            'LS_F2_RC=1',
+            'LS_F2=LOCKSUITE_SETUP_ERR:DeadObject',
+            'LS_DPM_RC=1',
+            'LS_DPM_BEGIN',
+            'java.lang.IllegalStateException: Not allowed to set the device owner because there are already some accounts on the device.',
+            'LS_DPM_END'
+        ].join('\n');
+        const pAcc = logic.parseAtomicSetupBypassOutput(accountsOut);
+        assert.strictEqual(pAcc.ok, false);
+        assert.strictEqual(pAcc.dpmCode, 'accounts_present');
+        assert.strictEqual(pAcc.restoredOk, false);
+    });
+
+    // 14. Embedded SetupHelper DEX integrity
+    const dexModPath = path.resolve(__dirname, '../admin-backend/public/installer/js/setup-helper-dex.js');
+    const dexFilePath = path.resolve(__dirname, '../admin-backend/public/installer/assets/setup-helper.dex');
+    const dexMod = await import(pathToFileURL(dexModPath).href);
+    test('setup-helper-dex.js matches assets/setup-helper.dex header, size, and SHA-256', () => {
+        const diskBytes = fs.readFileSync(dexFilePath);
+        const jsBytes = Buffer.from(dexMod.getSetupHelperDexBytes());
+        assert.strictEqual(diskBytes.subarray(0, 4).toString('ascii'), 'dex\n');
+        assert.strictEqual(jsBytes.subarray(0, 4).toString('ascii'), 'dex\n');
+        assert.strictEqual(jsBytes.length, diskBytes.length);
+        assert.strictEqual(dexMod.SETUP_HELPER_DEX_SIZE, diskBytes.length);
+        const sha = crypto.createHash('sha256').update(diskBytes).digest('hex');
+        assert.strictEqual(dexMod.SETUP_HELPER_DEX_SHA256, sha);
+        assert.ok(diskBytes.equals(jsBytes));
     });
 
     console.log(`\nAll ${passed} bypass-logic tests passed!`);

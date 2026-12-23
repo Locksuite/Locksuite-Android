@@ -3795,20 +3795,43 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
   4. Probar en Xiaomi con Cuenta Mi o `ProtectedPackages` que avisa sin reiniciar en vano.
   5. Probar recargar la pestaña tras el reinicio y verificar el banner con «המשך לאחר אתחול» y «שחזר רכיבים כעת».
 
+### B.166 — Bypass atómico Setup-State (`forceUpdateUserSetupComplete`) para Android 12–17, detección de backport `CVE-2025-48633` (`security_patch >= 2025-12-01`), live auto-polling y avisos Android 16/17 (`/installer/` `v=2.2.0`) (`22/12/2026`) — implementado y verificado en PC; pendiente verificación en equipo físico
+
+- **Hallazgos verificados en AOSP real (`android-11.0.0_r1` → `android-17.0.0_r2`, `android-security-13.0.0_r33`, `14.0.0_r32`, `15.0.0_r20`, `16.0.0_r11`):**
+  1. **Corrección sobre `CVE-2025-48633` (`2025-12-01`, CISA KEV):** el parche `AccountManagerService.getAllAccountsForSystemProcess()` **SÍ fue backporteado** a `android-security-14.0.0_r32` y `android-security-15.0.0_r20` (y OEMs como Samsung también lo listaron en Android 13), no solo en Android 16/17. El corte real de la técnica vieja (`pm disable-user` + reinicio) es `SDK >= 36` **o** `SDK 33–35` con `ro.build.version.security_patch >= 2025-12-01`.
+  2. **Bypass Setup-State verificado en Android 12–17 (API 31–37):** `packages/Shell/AndroidManifest.xml` otorga `MANAGE_PROFILE_AND_DEVICE_OWNERS` a `SHELL_UID` (WebADB), y desde `android-12.0.0_r1` hasta `android-17.0.0_r2` `IDevicePolicyManager.forceUpdateUserSetupComplete(int userId)` **no** exige `isBuildDebuggable()` (en Android 11 / SDK 30 sí lo exigía). Al ejecutarse **antes de deshabilitar apps**, `hasIncompatibleAccountsOnAnyUser()` da `true`, `setDeviceOwner()` saltea el `if (!hasIncompatibleAccountsOrNonAdb)` donde vive `hasAccountsOnAnyUser()` (`CVE-2025-48633`), y `checkDeviceOwnerProvisioningPreConditionLocked()` devuelve `STATUS_OK` porque `hasUserSetupCompleted(0)` es `false`.
+  3. **Android 17 (API 37) / ecosistema 2026–2027:** verificados `ProvisioningPreconditionChecker`, `secureAdbRoleBypassing`, **Advanced Protection Mode (AAPM)** bloqueando `AccessibilityService` (solo herramientas de accesibilidad verificadas) y datos USB, **Android Developer Verification** (ADB sin cambios; QR/auto-updates fuera de Play requieren registro en Android Developer Console hacia 2027), Certificate Transparency, ECH, AI Agents/App Functions (`setAppFunctionsPolicy`), loopback `127.0.0.1`, `ACCESS_LOCAL_NETWORK`, Theft Protection y demora 3 h en SMS OTP.
+- **Implementación en `/installer/` (`v=2.2.0`):**
+  - **`tools/setup-helper/src/com/locksuite/SetupHelper.java` + `tools/build_setup_helper.py`:** compila un `.dex` mínimo (**2.996 bytes**, `sha256=b0a84cca6cf00ad1dbdeb14d3997f29d1da9c411026424faa304293e81f71173`) a `admin-backend/public/installer/assets/setup-helper.dex` y lo embebe en Base64 dentro de `admin-backend/public/installer/js/setup-helper-dex.js` (anti-bloqueo ISP/NetFree sobre `.dex`). Soporta `--check`.
+  - **Cascada segura de 4 niveles (`installer.js` + `bypass-logic.js`):**
+    1. Nivel 1: `dpm set-device-owner` directo.
+    2. Nivel 2 (`SDK >= 31`, antes de deshabilitar nada): sube `.dex` con permisos `0o444` y corre una **única transacción shell atómica** con `trap '' HUP` y sintaxis verificada en `SettingsService.java` (`settings --user 0 get/put secure user_setup_complete`): `get -> put 0 -> SetupHelper 0 -> dpm set-device-owner -> put ORIG -> SetupHelper 0 -> rm`, más `finally` de emergencia en JS.
+    3. Nivel 3 (`pm disable-user --user 0`): solo si **NO** tiene `CVE-2025-48633` parcheado (`SDK >= 36` o `SDK 33–35` con `security_patch >= 2025-12-01`). En Xiaomi sin *"Depuración USB (Ajustes de seguridad)"* muestra instrucción exacta.
+    4. Nivel 4 (reinicio automático): solo Android 14/15 sin parche `2025-12-01` (ahora `shouldAttemptLevel3Reboot` devuelve `security_patch_cve_2025_48633` cuando corresponde).
+  - **Live Auto-Polling (`accounts.js`, `ui.js`, `main.js`, `index.html`, `css/styles.css`):** al abrir Ajustes de cuentas (`am start -a android.settings.SYNC_SETTINGS`) o quedar cuentas visibles en `#page-accounts`, pollea cada `3s` sobre `dumpsys account` + `pm list users` (sin parpadeos ni pisar comandos en curso), muestra contador vivo con pausa/reanudación y **continúa automáticamente** a instalación apenas llega a `0`.
+  - **Avisos de Advanced Protection Mode (`SDK >= 36`):** en `#page-adb`, `#page-accounts` (`#aapm-warning-box`) y log específico en `grantAllAppPermissions()` si falla `enabled_accessibility_services`.
+  - **Rescate de emergencia (`main.js`):** `emergencyRestoreAccounts()` ahora verifica también `user_setup_complete` y restaura `1` + limpia `/data/local/tmp/.locksuite_setup_helper.dex` si hiciera falta.
+  - **Documentación actualizada:** `GUIA_INSTALACION_MDM_CON_CUENTAS_ANDROID.md` (`v=2.2.0`) con tabla 11–17, código AOSP real, diagrama de 4 niveles y sección Android 17.
+- **Pendiente para confirmar en equipo físico antes de tachar `B.166`:**
+  1. Probar Nivel 2 (`Setup-State`) en un Android 16/17 real (y en Android 14/15 con parche ≥ `2025-12-01`) con Google/WhatsApp activos: confirmar `Success` sin deshabilitar apps ni reiniciar, y que Home, notificaciones, ajustes rápidos y pantalla de bloqueo sigan intactos.
+  2. Probar en Samsung One UI 8/9 (Knox) y en Xiaomi/HyperOS (con y sin *"Depuración USB (Ajustes de seguridad)"*).
+  3. Probar el fallback de remoción manual con live auto-polling abriendo Ajustes desde el botón y verificando que continúe solo al llegar a `0`.
+  4. Verificar que si algún equipo bloquea `enabled_accessibility_services` bajo Advanced Protection Mode, el aviso aparezca claro en UI y log.
+
 ---
 
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**22/12 — `B.165`: bypass automático Android ≤ 15 en el instalador web (`/installer/` `v=2.1.1`), bloqueo explícito en Android 16+ por `CVE-2025-48633` y guía `GUIA_INSTALACION_MDM_CON_CUENTAS_ANDROID.md`.**
+**22/12 — `B.166`: bypass atómico *Setup-State* (`forceUpdateUserSetupComplete`, Android 12–17), detección de backport `CVE-2025-48633` (`security_patch >= 2025-12-01`), live auto-polling, avisos Android 16/17 (`/installer/` `v=2.2.0`) y actualización de `GUIA_INSTALACION_MDM_CON_CUENTAS_ANDROID.md`.**
 
 - **Qué se cambió y por qué:**
-  - Verificado en AOSP (`android-13.0.0_r1` → `android-16.0.0_r4`, `android-security-14.0.0_r9`, `15.0.0_r9`, `16.0.0_r9`/`r11` y `android16-qpr2-release`) que `pm disable-user --user 0` sigue permitido para `SHELL_UID` y conserva cuentas (`FLAG_INSTALLED`); en Android 14–15 el bypass funciona con 1 reinicio + desbloqueo (refresca caché `mHasIncompatibleAccounts`), pero en **Android 16 parcheado (`r4`+, `security-r9`+, `QPR2+`)** Google cerró el camino vía **`CVE-2025-48633`** (`getAllAccountsForSystemProcess()`).
-  - Se actualizó el instalador web (`v=2.1.1`) para mantener la cascada 1→2→3 en Android ≤ 15 (corrigiendo los 5 fallos de `DO Studio`: WhatsApp seguro, `query-services`, filtro `-e`, reintentos post-desbloqueo, freno OEM, reconexión WebUSB, doble snapshot y restauración verificada) y **bloquear el bypass automático en Android 16+ (`SDK >= 36`)** mostrando aviso claro de `CVE-2025-48633` + botón directo para abrir Ajustes de cuentas o usar QR.
-  - Se redactó la guía técnica y operativa completa en `GUIA_INSTALACION_MDM_CON_CUENTAS_ANDROID.md`.
-- **Verificación en PC:** `node --check` en los 10 `.js`, `test_installer_bypass.js` (**11/11 PASS** incl. SDK 34/35 vs SDK 36), `check_command_sync.py`, `check_panel_commands.py` y `test_functions_index.js` (`39` pruebas) en verde. No se tocó Kotlin/APK (sin bump de `versionCode`).
-- **Pendiente en equipo físico:** probar `B.165` en Android 14, 15 y 16 reales (sin equipos ADB conectados en esta sesión; ningún ítem `B.*` fue tachado).
+  - Se verificaron en AOSP real (`android-11.0.0_r1` → `android-17.0.0_r2`) las dos hipótesis recibidas: (a) `CVE-2025-48633` (`2025-12-01`) **sí** se backporteó a `android-security-14.0.0_r32` y `15.0.0_r20` (corte real `SDK >= 36` o `SDK 33–35` con `security_patch >= 2025-12-01`); (b) `forceUpdateUserSetupComplete(int)` **sí** funciona desde `SHELL_UID` sin `ro.debuggable=1` en Android 12–17 (`MANAGE_PROFILE_AND_DEVICE_OWNERS`) y saltea `hasAccountsOnAnyUser()` cuando se ejecuta antes de deshabilitar autenticadores.
+  - Se compiló `SetupHelper.java` → `assets/setup-helper.dex` (`2.996 bytes`) + módulo embebido `js/setup-helper-dex.js` (`tools/build_setup_helper.py`), se cableó la cascada segura de 4 niveles en `/installer/` (`v=2.2.0`) con transacción shell atómica (`trap '' HUP` + `settings --user 0`), se agregó auto-polling vivo en remoción manual y avisos de **Advanced Protection Mode** (Android 16/17).
+  - Se actualizó `GUIA_INSTALACION_MDM_CON_CUENTAS_ANDROID.md` con toda la comparativa AOSP 11–17, la arquitectura de 4 niveles y los cambios clave de Android 17 (API 37).
+- **Verificación en PC:** `build_setup_helper.py --check`, `node --check` en todos los `.js` del instalador, `test_installer_bypass.js` (todas las pruebas + integridad SHA-256 del `.dex`), `check_command_sync.py`, `check_panel_commands.py` y `test_functions_index.js`. No se tocó Kotlin/APK (sin bump de `versionCode`).
+- **Pendiente en equipo físico:** probar `B.166` en Android 14/15/16/17 reales (incl. Samsung One UI y Xiaomi HyperOS). Ningún ítem `B.*` fue tachado en esta sesión.
 
 
 

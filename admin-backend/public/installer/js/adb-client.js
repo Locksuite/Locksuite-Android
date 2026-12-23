@@ -1,7 +1,7 @@
 import { appState, restoreSessionState, saveSessionState } from './state.js';
 import { log, showToast, updateStatusBadge, notifyDeviceDisconnected, notifyDevicePluggedIn, hideDisconnectAlert } from './ui.js';
 import { ADB_ERRORS, CONFIG } from './config.js';
-import { VALID_PKG_RE, isDeviceUnlockedFromDumps } from './bypass-logic.js';
+import { VALID_PKG_RE, isDeviceUnlockedFromDumps, isCve202548633Patched, canUseSetupStateBypass } from './bypass-logic.js';
 
 // Helper to wait
 export const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -92,6 +92,10 @@ export function handleDeviceDisconnect(reason = "המכשיר נותק מהמח�
     appState.adbInstance = null;
     appState.webUsbInstance = null;
     appState.lastDisconnectReason = reason;
+
+    if (typeof window !== 'undefined' && typeof window.stopAccountPolling === 'function') {
+        window.stopAccountPolling();
+    }
 
     log(`אזהרה: ${reason}. התקשורת הופסקה.`, 'warn');
 
@@ -394,9 +398,17 @@ export async function checkDeviceIntegrity() {
             appState.deviceManufacturer = "";
         }
 
+        try {
+            const patchOut = await executeAdbCommand("getprop ro.build.version.security_patch", "בדיקת רמת עדכון אבטחה", true);
+            appState.securityPatch = (patchOut || "").trim();
+        } catch (patchErr) {
+            appState.securityPatch = "";
+        }
+
         if (!appState.sdkVersion && appState.androidRelease) {
             const relNum = parseInt(appState.androidRelease, 10);
-            if (relNum >= 16) appState.sdkVersion = 36;
+            if (relNum >= 17) appState.sdkVersion = 37;
+            else if (relNum === 16) appState.sdkVersion = 36;
             else if (relNum === 15) appState.sdkVersion = 35;
             else if (relNum === 14) appState.sdkVersion = 34;
             else if (relNum === 13) appState.sdkVersion = 33;
@@ -405,12 +417,17 @@ export async function checkDeviceIntegrity() {
             else appState.sdkVersion = 29;
         }
 
+        const patchLabel = appState.securityPatch ? `, אבטחה ${appState.securityPatch}` : '';
+        const isPatchedCve = isCve202548633Patched(appState.sdkVersion, appState.securityPatch);
         if (appState.sdkVersion >= 36) {
-            log(`זוהה Android ${appState.androidRelease || '16+'} (SDK ${appState.sdkVersion}). עקב עדכון אבטחה של Google (CVE-2025-48633), עקיפת חשבונות אוטומטית אינה זמינה ונדרשת הסרה ידנית בהגדרות.`, 'warn');
-        } else if (appState.sdkVersion >= 34) {
-            log(`זוהה Android ${appState.androidRelease || '14/15'} (SDK ${appState.sdkVersion}). זמין מצב התקנה ללא הסרת חשבונות (כולל אתחול רענון אוטומטי במידת הצורך).`, 'info');
+            log(`זוהה Android ${appState.androidRelease || '16+'} (SDK ${appState.sdkVersion}${patchLabel}). זמין מצב עקיפה מהיר ללא השבתת אפליקציות וללא אתחול (Setup-State). שימו לב: ב-Android 16/17 יש לוודא ש-Advanced Protection Mode כבוי (עלול לחסום USB ושירות נגישות).`, 'info');
+        } else if (canUseSetupStateBypass(appState.sdkVersion)) {
+            const backportNote = isPatchedCve
+                ? ' זוהה עדכון אבטחה CVE-2025-48633 (>= 2025-12-01), לכן אתחול רענון אינו נדרש/זמין — נשתמש במצב המהיר ללא השבתת אפליקציות.'
+                : '';
+            log(`זוהה Android ${appState.androidRelease || '12–15'} (SDK ${appState.sdkVersion}${patchLabel}). זמין מצב עקיפה מהיר ללא השבתת אפליקציות וללא אתחול.${backportNote}`, 'info');
         } else {
-            log(`גרסת מערכת זוהתה: Android ${appState.androidRelease || ''} (SDK ${appState.sdkVersion})`, 'info');
+            log(`גרסת מערכת זוהתה: Android ${appState.androidRelease || ''} (SDK ${appState.sdkVersion}${patchLabel})`, 'info');
         }
 
         // Check on-device authgate recovery snapshot (merges with localStorage)

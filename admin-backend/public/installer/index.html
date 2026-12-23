@@ -16,7 +16,7 @@
         rel="stylesheet" />
 
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="css/styles.css?v=2.1.1">
+    <link rel="stylesheet" href="css/styles.css?v=2.2.0">
 
     <!-- Anti-flash Theme Init -->
     <script>
@@ -144,6 +144,10 @@
                     <span class="material-symbols-rounded">usb</span>
                     <div>יש להפעיל "אפשרויות מפתחים" ו"ניפוי באגים ב-USB" כדי לאפשר לתוכנה לתקשר עם המכשיר.</div>
                 </div>
+                <div class="adb-aapm-note">
+                    <span class="material-symbols-rounded">shield</span>
+                    <span><strong>Android 16/17:</strong> אם <em>Advanced Protection Mode</em> מופעל במכשיר, השביתו אותו זמנית לפני ההתקנה (עלול לחסום USB ושירותי נגישות).</span>
+                </div>
 
                 <div style="flex-grow: 1;">
                     <div class="list-item">
@@ -202,6 +206,26 @@
                         <div id="account-hero-title" class="hero-title">סורק חשבונות פעילים במכשיר...</div>
                         <div id="account-hero-desc" class="hero-desc">מבצע בדיקת עומק של חשבונות המערכת דרך ADB</div>
                     </div>
+                </div>
+
+                <!-- Android 16/17 Advanced Protection Mode Warning -->
+                <div id="aapm-warning-box" class="aapm-warning-box" style="display: none;">
+                    <span class="material-symbols-rounded">shield_lock</span>
+                    <div>
+                        <strong>Android 16/17 — שימו לב ל-Advanced Protection Mode:</strong>
+                        אם מצב ההגנה המתקדמת מופעל, הוא עלול לחסום גישת USB כשהמסך נעול וב-Android 17 לחסום גם שירותי נגישות (AccessibilityService) של אפליקציות שאינן מסווגות ככלי נגישות. השאירו את המסך פתוח והשביתו Advanced Protection לפני ההתקנה במידת הצורך.
+                    </div>
+                </div>
+
+                <!-- Live Account Removal Auto-Polling Bar -->
+                <div id="live-account-poll-bar" class="live-poll-bar" style="display: none;">
+                    <div class="live-poll-info">
+                        <span id="live-poll-dot" class="live-poll-dot"></span>
+                        <span id="live-poll-status-text">מעקב חי פעיל — מתרענן אוטומטית כל 3 שניות</span>
+                    </div>
+                    <button id="btn-toggle-account-poll" class="btn btn-tonal btn-sm" type="button" onclick="toggleAccountPolling()">
+                        <span class="material-symbols-rounded">pause</span> השהה מעקב
+                    </button>
                 </div>
 
                 <!-- Secondary Users Warning Container -->
@@ -660,23 +684,33 @@
                     </div>
                 </div>
 
+                <div id="bypass-setup-state-notice" class="bypass-setup-state-box" style="display: none;">
+                    <div class="bypass-setup-state-header">
+                        <span class="material-symbols-rounded">bolt</span>
+                        <strong>מצב מהיר (Android 12–17) — ללא השבתת אפליקציות וללא אתחול</strong>
+                    </div>
+                    <p>
+                        LockSuite מבצעת רענון אטומי וקצר (~שנייה אחת) של דגל ההגדרה הראשונית במכשיר דרך Binder (<code>forceUpdateUserSetupComplete</code>), מגדירה Device Owner, ומשחזרת את הדגל מיד באותה פקודה. אף חשבון או אפליקציה לא נמחקים ולא מושבתים.
+                    </p>
+                </div>
+
                 <div id="bypass-sdk14-notice" class="bypass-sdk14-box" style="display: none;">
                     <div class="bypass-sdk14-header">
                         <span class="material-symbols-rounded">restart_alt</span>
-                        <strong>מכשיר Android 14/15 זוהה — אתחול קצר אוטומטי במידת הצורך</strong>
+                        <strong>גיבוי אוטומטי ל-Android 14/15 (ללא עדכון אבטחה 2025-12-01)</strong>
                     </div>
                     <p>
-                        ב-Android 14+, מערכת ההפעלה שומרת את רשימת החשבונות בזיכרון המטמון עד לאתחול. התהליך מתקין קודם את LockSuite, משבית זמנית את שירותי האימות, ואם נדרש מבצע אתחול קצר ומחזיר את כל הרכיבים אוטומטית מיד בסיום.
+                        רק אם המצב המהיר (שלב 2) ייחסם במכשיר זה, התהליך ישתמש בשיטת הגיבוי: ישבית זמנית שירותי אימות ואם יידרש יבצע אתחול קצר ויחזיר את כל הרכיבים אוטומטית מיד בסיום.
                     </p>
                     <label class="bypass-reboot-toggle">
                         <input type="checkbox" id="chk-allow-auto-reboot" checked>
-                        <span>אפשר אתחול קצר אוטומטי של המכשיר (שלב 3)</span>
+                        <span>אפשר אתחול קצר אוטומטי במקרה של נפילה לשלב הגיבוי (שלב 4)</span>
                     </label>
                 </div>
 
                 <div id="bypass-unbypassable-warning" class="bypass-unbypassable-box" style="display: none;"></div>
 
-                <div class="modal-section-title">רכיבים שיושבתו זמנית לצורך ההתקנה:</div>
+                <div id="bypass-preview-title" class="modal-section-title">רכיבים שיושבתו זמנית לצורך ההתקנה:</div>
                 <div id="bypass-package-preview" class="bypass-preview-box">
                     <div class="preview-loading">
                         <span class="spin-icon material-symbols-rounded">sync</span> מכין רשימת רכיבים...
@@ -704,7 +738,7 @@
             <div class="modal-header">
                 <div class="modal-title-wrap">
                     <span class="material-symbols-rounded modal-icon-info">shield</span>
-                    <h3>הגבלת אבטחה ב-Android 16 ומעלה</h3>
+                    <h3>הסרה ידנית ועדכון אבטחה CVE-2025-48633</h3>
                 </div>
                 <button class="btn-close-modal" onclick="closeAndroid14Modal()" aria-label="סגור">
                     <span class="material-symbols-rounded">close</span>
@@ -712,7 +746,7 @@
             </div>
             <div class="modal-body">
                 <p class="modal-lead">
-                    ב-Android 16 (תיקון אבטחה <strong>CVE-2025-48633</strong>), מערכת ניהול המכשיר (Device Policy Manager) קוראת ישירות את מסד נתוני החשבונות הפנימי גם כאשר שירותי האימות מושבתים. לכן העקיפה האוטומטית זמינה עד Android 15 בלבד, וב-Android 16+ חובה להסיר את החשבונות ידנית בהגדרות המכשיר (או לבצע איפוס יצרן והתקנה דרך QR).
+                    תיקון האבטחה <strong>CVE-2025-48633</strong> (מ-<code>2025-12-01</code> ב-Android 13–16 ובבסיס של Android 17) חסם את שיטת ההשבתה הישנה. במכשירי Android 12–17 LockSuite מנסה קודם את המצב המהיר (<code>Setup-State</code>), ובמקרה שיצרן חסם גם אותו או ש-<strong>Advanced Protection Mode</strong> פעיל, ניתן להסיר חשבונות ידנית עם מעקב חי או להשתמש בהתקנת QR.
                 </p>
                 <div class="modal-instruction-card">
                     <h4>כיצד להסיר את החשבונות כעת:</h4>
@@ -831,8 +865,8 @@
     <!-- Snackbar for Notifications -->
     <div id="snackbar"></div>
 
-    <script src="js/webadb.js?v=2.1.1"></script>
-    <script type="module" src="js/main.js?v=2.1.1"></script>
+    <script src="js/webadb.js?v=2.2.0"></script>
+    <script type="module" src="js/main.js?v=2.2.0"></script>
 
 </body>
 

@@ -2,6 +2,9 @@
 // unlock detection, and accessibility merging (zero DOM/WebUSB dependencies).
 
 export const VALID_PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+export const VALID_DEX_PATH_RE = /^\/data\/local\/tmp\/[a-zA-Z0-9._-]+$/;
+export const VALID_ADMIN_CLASS_RE = /^\.?[a-zA-Z0-9_.]+$/;
+export const CVE_2025_48633_PATCH_DATE = '2025-12-01';
 
 const KEYBOARD_SAFETY_RE = /inputmethod|honeyboard|gboard|swiftkey|ime\b/i;
 const UNBYPASSABLE_TYPE_RE = /work|knox|enterprise|mdm|xiaomi|miui/i;
@@ -345,8 +348,27 @@ export function isDeviceUnlockedFromDumps(windowDump, userDump = '') {
     return true;
 }
 
+export function isCve202548633Patched(sdkVersion = 0, securityPatch = '') {
+    const sdk = Number(sdkVersion) || 0;
+    if (sdk >= 36) {
+        return true;
+    }
+    if (sdk >= 33) {
+        const match = String(securityPatch || '').trim().match(/^(\d{4}-\d{2}-\d{2})/);
+        if (match && match[1] >= CVE_2025_48633_PATCH_DATE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+export function canUseSetupStateBypass(sdkVersion = 0) {
+    return (Number(sdkVersion) || 0) >= 31;
+}
+
 export function shouldAttemptLevel3Reboot({
     sdkVersion = 0,
+    securityPatch = '',
     allowAutoReboot = false,
     dpmErrorCode = '',
     disabledPackages = [],
@@ -365,6 +387,9 @@ export function shouldAttemptLevel3Reboot({
     if ((sdkVersion || 0) >= 36) {
         return { shouldReboot: false, reason: 'android_16_patched_cve_2025_48633', blockingSkipped: [] };
     }
+    if (isCve202548633Patched(sdkVersion, securityPatch)) {
+        return { shouldReboot: false, reason: 'security_patch_cve_2025_48633', blockingSkipped: [] };
+    }
     if (!Array.isArray(disabledPackages) || disabledPackages.length === 0) {
         return { shouldReboot: false, reason: 'nothing_disabled', blockingSkipped: [] };
     }
@@ -382,6 +407,131 @@ export function shouldAttemptLevel3Reboot({
     }
 
     return { shouldReboot: true, reason: 'android_14_plus_account_cache', blockingSkipped: [] };
+}
+
+export function buildAtomicSetupBypassCommand({
+    dexPath = '/data/local/tmp/.locksuite_setup_helper.dex',
+    targetPackage = '',
+    deviceAdmin = '',
+    userId = 0
+} = {}) {
+    const cleanDex = String(dexPath || '').trim();
+    const cleanPkg = String(targetPackage || '').trim();
+    const cleanAdmin = String(deviceAdmin || '').trim();
+    const uid = Number.isInteger(userId) && userId >= 0 ? userId : -1;
+
+    if (!VALID_DEX_PATH_RE.test(cleanDex)) {
+        throw new Error(`Invalid dexPath: ${cleanDex}`);
+    }
+    if (!VALID_PKG_RE.test(cleanPkg)) {
+        throw new Error(`Invalid targetPackage: ${cleanPkg}`);
+    }
+    if (!VALID_ADMIN_CLASS_RE.test(cleanAdmin)) {
+        throw new Error(`Invalid deviceAdmin: ${cleanAdmin}`);
+    }
+    if (uid < 0) {
+        throw new Error(`Invalid userId: ${userId}`);
+    }
+
+    const shortAdmin = cleanAdmin.startsWith('.') ? cleanAdmin : `.${cleanAdmin}`;
+    const fullAdmin = cleanAdmin.startsWith('.') ? `${cleanPkg}${cleanAdmin}` : cleanAdmin;
+    const compShort = `${cleanPkg}/${shortAdmin}`;
+    const compFull = `${cleanPkg}/${fullAdmin}`;
+
+    // Single atomic POSIX sh block: zero USB round-trips while user_setup_complete == 0.
+    // `settings --user <uid>` MUST precede the verb (get/put) per SettingsService.java.
+    return [
+        "trap '' HUP",
+        `DEX='${cleanDex}'`,
+        `UID_VAL='${uid}'`,
+        `COMP_SHORT='${compShort}'`,
+        `COMP_FULL='${compFull}'`,
+        `ORIG=$(settings --user "$UID_VAL" get secure user_setup_complete 2>/dev/null | tr -d '\\r\\n')`,
+        `[ "$ORIG" = "0" ] || ORIG="1"`,
+        `printf 'LS_ORIG=%s\\n' "$ORIG"`,
+        `PUT0=$(settings --user "$UID_VAL" put secure user_setup_complete 0 2>&1); PUT0_RC=$?`,
+        `printf 'LS_PUT0_RC=%s\\nLS_PUT0=%s\\n' "$PUT0_RC" "$PUT0"`,
+        `case "$PUT0" in *[Ee]xception*|*[Ee]rror*|*[Dd]enied*|*SECURITY*) PUT0_BAD=1 ;; *) PUT0_BAD=0 ;; esac`,
+        `if [ "$PUT0_RC" -ne 0 ] || [ "$PUT0_BAD" -eq 1 ]; then printf 'LS_STAGE=PUT0_FAIL\\n'; rm -f "$DEX" 2>/dev/null || true; exit 0; fi`,
+        `F1=$(CLASSPATH="$DEX" app_process /system/bin com.locksuite.SetupHelper "$UID_VAL" 2>&1); F1_RC=$?`,
+        `printf 'LS_F1_RC=%s\\nLS_F1=%s\\n' "$F1_RC" "$F1"`,
+        `DPM_RC=1; DPM_OUT=""`,
+        `case "$F1" in *"LOCKSUITE_SETUP_OK:$UID_VAL"*) F1_OK=1 ;; *) F1_OK=0 ;; esac`,
+        `if [ "$F1_RC" -eq 0 ] && [ "$F1_OK" -eq 1 ]; then`,
+        `  printf 'LS_STAGE=DPM_ATTEMPTED\\n'`,
+        `  DPM_OUT=$(dpm set-device-owner --user "$UID_VAL" "$COMP_SHORT" 2>&1); DPM_RC=$?`,
+        `  case "$DPM_OUT" in *"Unknown admin"*|*"unknown admin"*|*"Invalid component"*|*"invalid component"*) DPM_OUT=$(dpm set-device-owner --user "$UID_VAL" "$COMP_FULL" 2>&1); DPM_RC=$? ;; esac`,
+        `else`,
+        `  printf 'LS_STAGE=HELPER_FAIL\\n'`,
+        `fi`,
+        `PUT1=$(settings --user "$UID_VAL" put secure user_setup_complete "$ORIG" 2>&1); PUT1_RC=$?`,
+        `F2=$(CLASSPATH="$DEX" app_process /system/bin com.locksuite.SetupHelper "$UID_VAL" 2>&1); F2_RC=$?`,
+        `printf 'LS_RESTORE_PUT_RC=%s\\nLS_RESTORE_PUT=%s\\n' "$PUT1_RC" "$PUT1"`,
+        `printf 'LS_F2_RC=%s\\nLS_F2=%s\\n' "$F2_RC" "$F2"`,
+        `printf 'LS_DPM_RC=%s\\nLS_DPM_BEGIN\\n%s\\nLS_DPM_END\\n' "$DPM_RC" "$DPM_OUT"`,
+        `rm -f "$DEX" 2>/dev/null || true`
+    ].join('; ');
+}
+
+export function parseAtomicSetupBypassOutput(rawOutput) {
+    const raw = String(rawOutput || '').replace(/\r/g, '');
+    const getField = (name) => {
+        const re = new RegExp(`^${name}=(.*)$`, 'm');
+        const m = raw.match(re);
+        return m ? m[1].trim() : '';
+    };
+
+    const orig = getField('LS_ORIG') || '1';
+    const stageRaw = getField('LS_STAGE').toUpperCase();
+    const put0 = getField('LS_PUT0');
+    const f1 = getField('LS_F1');
+    const f2 = getField('LS_F2');
+    const restorePut = getField('LS_RESTORE_PUT');
+    const restorePutRcStr = getField('LS_RESTORE_PUT_RC');
+    const dpmRcStr = getField('LS_DPM_RC');
+    const dpmRc = dpmRcStr !== '' ? parseInt(dpmRcStr, 10) : -1;
+
+    let stage = 'unknown';
+    if (stageRaw === 'PUT0_FAIL') stage = 'put0_fail';
+    else if (stageRaw === 'HELPER_FAIL') stage = 'helper_fail';
+    else if (stageRaw === 'DPM_ATTEMPTED') stage = 'dpm_attempted';
+
+    let dpmOutput = '';
+    const dpmMatch = raw.match(/LS_DPM_BEGIN\n([\s\S]*?)\nLS_DPM_END/);
+    if (dpmMatch) {
+        dpmOutput = dpmMatch[1].trim();
+    }
+
+    const dpmCode = stage === 'dpm_attempted' ? classifyDpmError(dpmOutput) : 'unknown';
+
+    const restorePutHasError = /exception|error|denied|security/i.test(restorePut) ||
+        (restorePutRcStr !== '' && parseInt(restorePutRcStr, 10) !== 0);
+    const f2Ok = f2.includes('LOCKSUITE_SETUP_OK:');
+
+    const restoredOk = stage === 'put0_fail'
+        ? true
+        : (f2Ok && !restorePutHasError);
+
+    const isXiaomiSecurityBlock = stage === 'put0_fail' &&
+        /securityexception|permission|write_secure_settings|denied/i.test(raw);
+
+    const ok = stage === 'dpm_attempted' &&
+        (dpmCode === 'success' || dpmCode === 'owner_already_set');
+
+    return {
+        ok,
+        orig,
+        stage,
+        put0,
+        f1,
+        f2,
+        restorePut,
+        dpmRc,
+        dpmOutput,
+        dpmCode,
+        restoredOk,
+        isXiaomiSecurityBlock
+    };
 }
 
 export function mergeAccessibilityServices(currentVal, targetComponent) {

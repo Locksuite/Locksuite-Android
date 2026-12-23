@@ -9,7 +9,9 @@ import {
     parseQueryServicesPackages,
     parsePackageListOutput,
     resolvePackageForAccountType,
-    buildBypassPlan
+    buildBypassPlan,
+    isCve202548633Patched,
+    canUseSetupStateBypass
 } from './bypass-logic.js';
 
 // --- Modern Standard CDN-Delivered Brand Logos & Material 3 System ---
@@ -473,13 +475,137 @@ export async function removeSecondaryUser(userId) {
     return { ok, output: res.trimmed || '' };
 }
 
+// --- Live Account Polling State ---
+let pollTimer = null;
+let pollInFlight = false;
+let pollAutoContinue = false;
+let pollPaused = false;
+let lastPollSignature = '';
+
+function updateLivePollBar({ visible = false, active = false, text = '' } = {}) {
+    const bar = document.getElementById('live-account-poll-bar');
+    const textEl = document.getElementById('live-poll-status-text');
+    const dotEl = document.getElementById('live-poll-dot');
+    const btnEl = document.getElementById('btn-toggle-account-poll');
+
+    if (bar) bar.style.display = visible ? 'flex' : 'none';
+    if (textEl && text) textEl.textContent = text;
+    if (dotEl) dotEl.classList.toggle('paused', !active);
+    if (btnEl) {
+        btnEl.innerHTML = active
+            ? '<span class="material-symbols-rounded">pause</span> השהה מעקב'
+            : '<span class="material-symbols-rounded">play_arrow</span> הפעל מעקב';
+    }
+}
+
+export function stopAccountPolling() {
+    if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+    }
+    pollInFlight = false;
+    pollAutoContinue = false;
+    pollPaused = false;
+    lastPollSignature = '';
+    updateLivePollBar({ visible: false, active: false });
+}
+
+export function startAccountPolling({ autoContinue = false } = {}) {
+    if (!appState.adbConnected || !appState.adbInstance) return;
+    if (autoContinue) {
+        pollAutoContinue = true;
+    }
+    pollPaused = false;
+
+    const intervalMs = CONFIG.ACCOUNT_POLL_INTERVAL_MS || 3000;
+    const statusLabel = pollAutoContinue
+        ? 'מעקב חי פעיל — ממשיך אוטומטית ברגע שכל החשבונות יוסרו'
+        : 'מעקב חי פעיל — מתרענן אוטומטית כל 3 שניות';
+    updateLivePollBar({ visible: true, active: true, text: statusLabel });
+
+    if (pollTimer) return;
+
+    pollTimer = setInterval(async () => {
+        const accountsPage = document.getElementById('page-accounts');
+        if (!accountsPage || !accountsPage.classList.contains('active')) {
+            stopAccountPolling();
+            return;
+        }
+        if (!appState.adbConnected || !appState.adbInstance || appState.isExecutingCommand || pollInFlight) {
+            return;
+        }
+
+        pollInFlight = true;
+        try {
+            const [accRes, usrRes] = await Promise.all([
+                executeAdbShellRaw("dumpsys account", "סריקת חשבונות ברקע", true, 8000),
+                executeAdbShellRaw("pm list users", "סריקת משתמשים ברקע", true, 8000)
+            ]);
+            const accounts = parseActiveAccounts(accRes.output);
+            const parsedUsers = parseUsersOutput(usrRes.output);
+            const secondaryUsers = parsedUsers.secondaryUsers || [];
+            const signature = [
+                accounts.map(a => `${a.name}|${a.type}`).sort().join(','),
+                secondaryUsers.map(u => `${u.id}|${u.name}`).sort().join(',')
+            ].join('::');
+
+            if (accounts.length === 0 && secondaryUsers.length === 0) {
+                const shouldContinue = pollAutoContinue;
+                stopAccountPolling();
+                showToast("כל החשבונות הוסרו!", 'check_circle');
+                log("מעקב חי: זוהה 0 חשבונות ו-0 משתמשים משניים!", 'success');
+                await checkAccounts();
+                if (shouldContinue && appState.adbConnected && appState.accountsClean) {
+                    setTimeout(() => {
+                        const page = document.getElementById('page-accounts');
+                        if (page && page.classList.contains('active') && appState.adbConnected && appState.accountsClean) {
+                            navigateTo('page-update', 3);
+                        }
+                    }, 1200);
+                }
+                return;
+            }
+
+            const countSummary = `נותרו ${accounts.length} חשבונות` +
+                (secondaryUsers.length > 0 ? ` ו-${secondaryUsers.length} משתמשים משניים` : '') +
+                (pollAutoContinue ? ' — ימשיך אוטומטית בהגעה ל-0' : '');
+            updateLivePollBar({ visible: true, active: true, text: countSummary });
+
+            if (lastPollSignature && signature !== lastPollSignature) {
+                lastPollSignature = signature;
+                await checkAccounts({ silentRefresh: true });
+            } else if (!lastPollSignature) {
+                lastPollSignature = signature;
+            }
+        } catch (err) {
+            console.warn("Account live poll warning:", err);
+        } finally {
+            pollInFlight = false;
+        }
+    }, intervalMs);
+}
+
+export function toggleAccountPolling() {
+    if (pollTimer && !pollPaused) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        pollPaused = true;
+        updateLivePollBar({ visible: true, active: false, text: 'המעקב החי מושהה — לחצו "הפעל מעקב" או "בדוק שוב"' });
+    } else {
+        startAccountPolling({ autoContinue: pollAutoContinue });
+    }
+}
+
 /**
  * Open Android Account / Sync settings screen on the connected device
+ * and automatically start live polling with auto-continue at 0 accounts.
  */
 export async function openDeviceAccountSettings() {
     try {
         await executeAdbShellRaw("am start -a android.settings.SYNC_SETTINGS", "פתיחת הגדרות חשבונות", false, 10000);
-        showToast("נפתח מסך החשבונות במכשיר");
+        showToast("נפתח מסך החשבונות — מעקב חי הופעל!");
+        log("נפתח מסך הגדרות החשבונות במכשיר. מעקב אוטומטי חי הופעל (ימשיך לבד ברגע שיגיעו ל-0 חשבונות).", 'info');
+        startAccountPolling({ autoContinue: true });
     } catch (e) {
         showToast("לא ניתן לפתוח את הגדרות החשבונות");
     }
@@ -552,6 +678,9 @@ export async function getBypassPreview() {
     const activeAccounts = parseActiveAccounts(rawDump);
     const isSdk14 = (appState.sdkVersion || 0) >= 34;
     const isSdk16 = (appState.sdkVersion || 0) >= 36;
+    const canSetupBypass = canUseSetupStateBypass(appState.sdkVersion);
+    const isCvePatched = isCve202548633Patched(appState.sdkVersion, appState.securityPatch);
+    const isXiaomiDevice = /xiaomi|redmi|poco/i.test(appState.deviceManufacturer || '');
 
     if (activeAccounts.length === 0) {
         return {
@@ -561,11 +690,13 @@ export async function getBypassPreview() {
             unbypassableAccounts: [],
             unresolvedAccounts: [],
             hasXiaomiAccount: false,
-            isXiaomiDevice: /xiaomi|redmi|poco/i.test(appState.deviceManufacturer || ''),
+            isXiaomiDevice,
             isSdk14,
             isSdk16,
+            canSetupBypass,
+            isCvePatched,
             isBlockedSdk14: false,
-            isBlockedSdk16: isSdk16
+            isBlockedSdk16: false
         };
     }
 
@@ -598,8 +729,10 @@ export async function getBypassPreview() {
         isXiaomiDevice: plan.isXiaomiDevice,
         isSdk14,
         isSdk16,
+        canSetupBypass,
+        isCvePatched,
         isBlockedSdk14: false,
-        isBlockedSdk16: isSdk16
+        isBlockedSdk16: false
     };
 }
 
@@ -657,7 +790,7 @@ function renderSecondaryUsersBox(secondaryUsers) {
 
 // --- Public Operations ---
 
-export async function checkAccounts() {
+export async function checkAccounts({ silentRefresh = false } = {}) {
     if (!appState.adbConnected) return showToast("ADB לא מחובר");
 
     const listDiv = document.getElementById('account-list');
@@ -671,16 +804,23 @@ export async function checkAccounts() {
     const optBypassCard = document.getElementById('opt-bypass-card');
     const optManualCard = document.getElementById('opt-manual-card');
     const manualHeading = document.getElementById('manual-choice-heading');
+    const aapmBox = document.getElementById('aapm-warning-box');
 
-    updateStatusBadge('account-status', '<span class="spin-icon material-symbols-rounded">sync</span> בודק חשבונות...', '');
-    if (heroStatus) heroStatus.className = 'account-hero-card checking';
-    if (heroTitle) heroTitle.textContent = 'סורק חשבונות פעילים במכשיר...';
-    if (heroDesc) heroDesc.textContent = 'מבצע בדיקת עומק של חשבונות המערכת דרך ADB';
-    if (heroIcon) heroIcon.textContent = 'sync';
+    if (aapmBox) {
+        aapmBox.style.display = (appState.sdkVersion || 0) >= 36 ? 'flex' : 'none';
+    }
 
-    if (actionOptions) actionOptions.style.display = 'none';
-    if (bypassBtn) bypassBtn.style.display = 'none';
-    if (listDiv) listDiv.innerHTML = '<div class="account-skeleton-loader"><div class="skeleton-row"></div><div class="skeleton-row"></div></div>';
+    if (!silentRefresh) {
+        updateStatusBadge('account-status', '<span class="spin-icon material-symbols-rounded">sync</span> בודק חשבונות...', '');
+        if (heroStatus) heroStatus.className = 'account-hero-card checking';
+        if (heroTitle) heroTitle.textContent = 'סורק חשבונות פעילים במכשיר...';
+        if (heroDesc) heroDesc.textContent = 'מבצע בדיקת עומק של חשבונות המערכת דרך ADB';
+        if (heroIcon) heroIcon.textContent = 'sync';
+
+        if (actionOptions) actionOptions.style.display = 'none';
+        if (bypassBtn) bypassBtn.style.display = 'none';
+        if (listDiv) listDiv.innerHTML = '<div class="account-skeleton-loader"><div class="skeleton-row"></div><div class="skeleton-row"></div></div>';
+    }
 
     try {
         await checkDeviceMdmAndPackageStatus();
@@ -689,13 +829,17 @@ export async function checkAccounts() {
             appState.isLockSuiteDeviceOwner ? Promise.resolve([]) : getSecondaryUsers()
         ]);
         const accounts = parseActiveAccounts(rawDump);
-        const isSdk16 = (appState.sdkVersion || 0) >= 36;
-        const isSdk14To15 = (appState.sdkVersion || 0) >= 34 && !isSdk16;
-        const releaseLabel = appState.androidRelease || (isSdk16 ? '16+' : '14/15');
+        const sdk = appState.sdkVersion || 0;
+        const canSetupBypass = canUseSetupStateBypass(sdk);
+        const isCvePatched = isCve202548633Patched(sdk, appState.securityPatch);
+        const isSdk14To15Unpatched = sdk >= 34 && !isCvePatched;
+        const releaseLabel = appState.androidRelease || (sdk >= 37 ? '17' : (sdk >= 36 ? '16' : (sdk >= 34 ? '14/15' : '')));
+        const isXiaomiDevice = /xiaomi|redmi|poco/i.test(appState.deviceManufacturer || '');
 
         renderSecondaryUsersBox(appState.isLockSuiteDeviceOwner ? [] : secondaryUsers);
 
         if (appState.isOtherMdmActive && appState.activeMdmPackage && appState.activeMdmPackage !== 'null') {
+            stopAccountPolling();
             const safeMdm = escapeHtml(appState.activeMdmPackage || 'מנהל אחר');
             updateStatusBadge('account-status', '<span class="material-symbols-rounded">gpp_bad</span> קיים מנהל מכשיר', 'error');
             if (nextBtn) nextBtn.disabled = true;
@@ -741,6 +885,7 @@ export async function checkAccounts() {
         }
 
         if (accounts.length === 0) {
+            stopAccountPolling();
             updateStatusBadge('account-status', '<span class="material-symbols-rounded">check_circle</span> מכשיר נקי', 'success');
             if (nextBtn) nextBtn.disabled = false;
             appState.accountsClean = true;
@@ -771,76 +916,87 @@ export async function checkAccounts() {
             const count = accounts.length;
             const countText = count === 1 ? 'חשבון 1' : `${count} חשבונות`;
             const visualsList = accounts.map(acc => getAccountVisuals(acc.type));
-            const allUnbypassable = visualsList.every(v => !v.canBypass);
+            const allUnbypassable = !canSetupBypass && visualsList.every(v => !v.canBypass);
 
             updateStatusBadge('account-status', `<span class="material-symbols-rounded">warning</span> נמצאו ${countText}`, 'error');
             appState.accountsClean = false;
             if (nextBtn) nextBtn.disabled = true;
 
-            if (heroStatus) heroStatus.className = `account-hero-card ${isSdk16 ? 'blocked-sdk14' : 'detected'}`;
+            if (heroStatus) heroStatus.className = 'account-hero-card detected';
             if (heroTitle) heroTitle.textContent = count === 1 ? 'זוהה חשבון פעיל 1 במכשיר' : `זוהו ${count} חשבונות פעילים במכשיר`;
             if (heroDesc) {
-                if (isSdk16) {
-                    heroDesc.innerHTML = `<strong>Android 16+ מזוהה:</strong> עקב עדכון אבטחה של Google (CVE-2025-48633), לא ניתן לעקוף חשבונות אוטומטית. יש להסיר את החשבונות ידנית בהגדרות המכשיר (או לבצע איפוס יצרן והתקנת QR).`;
+                if (canSetupBypass) {
+                    const verText = releaseLabel ? `Android ${releaseLabel}` : `SDK ${sdk}`;
+                    const cveNote = isCvePatched && appState.securityPatch ? ` (אבטחה ${appState.securityPatch})` : '';
+                    heroDesc.textContent = `${verText}${cveNote} זוהה: ניתן להפעיל את המצב המהיר ללא השבתת אפליקציות וללא אתחול, או להסיר ידנית בהגדרות עם מעקב אוטומטי חי.`;
                 } else if (allUnbypassable) {
                     heroDesc.textContent = 'החשבונות שזוהו מחייבים הסרה ידנית בהגדרות המכשיר לפני ההתקנה.';
-                } else if (isSdk14To15) {
-                    heroDesc.textContent = `Android ${releaseLabel} זוהה: ניתן להתקין ללא הסרת חשבונות (כולל אתחול קצר אוטומטי במידת הצורך), או להסיר ידנית בהגדרות.`;
                 } else {
-                    heroDesc.textContent = 'הסר את החשבונות בהגדרות המכשיר, או השתמש במצב עקיפה זמנית (Beta).';
+                    heroDesc.textContent = 'הסר את החשבונות בהגדרות המכשיר (עם מעקב אוטומטי חי), או השתמש במצב עקיפה זמנית (Beta).';
                 }
             }
-            if (heroIcon) heroIcon.textContent = isSdk16 ? 'gpp_maybe' : 'manage_accounts';
+            if (heroIcon) heroIcon.textContent = 'manage_accounts';
 
-            // Configure Choice Cards (automatic bypass enabled on Android <= 15; blocked on Android 16+ due to CVE-2025-48633)
+            // Configure Choice Cards (unified Setup-State bypass on Android 12–17; disable-user on <= 11)
             if (actionOptions) actionOptions.style.display = 'flex';
             if (optBypassCard) {
-                optBypassCard.style.display = (isSdk16 || allUnbypassable) ? 'none' : 'flex';
+                optBypassCard.style.display = allUnbypassable ? 'none' : 'flex';
                 const pillEl = optBypassCard.querySelector('.choice-pill-recommended');
                 const descEl = optBypassCard.querySelector('.choice-desc');
                 if (pillEl) {
-                    pillEl.textContent = isSdk14To15 ? `Android ${releaseLabel} (Beta)` : 'מומלץ (Beta)';
+                    if (canSetupBypass) {
+                        pillEl.textContent = `Android ${releaseLabel || '12+'} — מהיר ללא אתחול`;
+                    } else {
+                        pillEl.textContent = 'מומלץ (Beta)';
+                    }
                 }
                 if (descEl) {
-                    descEl.textContent = isSdk14To15
-                        ? 'מתקין את LockSuite, משבית זמנית שירותי אימות ומבצע אתחול קצר אוטומטי במידת הצורך כדי לרענן את זיכרון החשבונות ב-Android 14/15. כל הנתונים והחשבונות חוזרים אוטומטית בסיום.'
-                        : 'השבתה זמנית של שירותי האימות בלחיצה אחת, ללא מחיקת נתונים, ושחזורם האוטומטי בסיום.';
+                    if (canSetupBypass && isSdk14To15Unpatched) {
+                        descEl.textContent = 'מנסה תחילה הפעלה מהירה ללא מחיקה, ללא השבתת אפליקציות וללא אתחול (Setup-State). שומר גיבוי אוטומטי של השבתה/אתחול אם יידרש.';
+                    } else if (canSetupBypass) {
+                        descEl.textContent = 'מפעיל Device Owner במצב מהיר ללא מחיקת חשבונות, ללא השבתת אפליקציות וללא אתחול (Setup-State).';
+                    } else {
+                        descEl.textContent = 'השבתה זמנית של שירותי האימות בלחיצה אחת, ללא מחיקת נתונים, ושחזורם האוטומטי בסיום.';
+                    }
                 }
             }
             if (optManualCard) {
-                optManualCard.open = isSdk16 || allUnbypassable;
+                if (!silentRefresh) {
+                    optManualCard.open = allUnbypassable;
+                }
                 if (manualHeading) {
-                    if (isSdk16) {
-                        manualHeading.textContent = 'חובה להסיר חשבונות ידנית בהגדרות המכשיר (Android 16+)';
-                    } else if (allUnbypassable) {
+                    if (allUnbypassable) {
                         manualHeading.textContent = 'חובה להסיר חשבונות אלו ידנית בהגדרות המכשיר';
                     } else {
-                        manualHeading.textContent = 'או בצע הסרה ידנית בהגדרות המכשיר';
+                        manualHeading.textContent = 'או הסרה ידנית בהגדרות המכשיר (עם מעקב חי אוטומטי)';
                     }
                 }
             }
 
             if (bypassBtn) {
-                if (isSdk16) {
-                    bypassBtn.style.display = 'inline-flex';
-                    bypassBtn.classList.add('btn-calm-info');
-                    bypassBtn.innerHTML = `<span class="material-symbols-rounded">info</span> למה נדרשת הסרה ידנית ב-Android 16?`;
-                } else {
-                    bypassBtn.style.display = allUnbypassable ? 'none' : 'inline-flex';
-                    bypassBtn.classList.remove('btn-calm-info');
-                    bypassBtn.innerHTML = `<span class="material-symbols-rounded">bolt</span> הפעל עקיפה`;
-                }
+                bypassBtn.style.display = allUnbypassable ? 'none' : 'inline-flex';
+                bypassBtn.classList.remove('btn-calm-info');
+                bypassBtn.innerHTML = `<span class="material-symbols-rounded">bolt</span> הפעל עקיפה`;
             }
 
             let html = '';
             accounts.forEach((acc, idx) => {
                 const vis = visualsList[idx];
-                const isManualOnly = !vis.canBypass;
-                const statusTag = isSdk16
-                    ? '<span class="acc-tag tag-manual">נדרשת הסרה</span>'
-                    : (isManualOnly
+                const isXiaomiAcc = (acc.type || '').toLowerCase().includes('xiaomi') || (acc.type || '').toLowerCase().includes('miui');
+                let statusTag = '';
+                if (canSetupBypass) {
+                    if (isXiaomiAcc || isXiaomiDevice) {
+                        statusTag = isXiaomiAcc
+                            ? '<span class="acc-tag tag-bypassable">דורש \'הגדרות אבטחה\' ב-Xiaomi</span>'
+                            : '<span class="acc-tag tag-bypassable">ניתן לעקיפה</span>';
+                    } else {
+                        statusTag = '<span class="acc-tag tag-bypassable">ניתן לעקיפה</span>';
+                    }
+                } else {
+                    statusTag = !vis.canBypass
                         ? '<span class="acc-tag tag-manual">חובה להסיר ידנית</span>'
-                        : '<span class="acc-tag tag-bypassable">ניתן לעקיפה</span>');
+                        : '<span class="acc-tag tag-bypassable">ניתן לעקיפה</span>';
+                }
 
                 html += `
                     <div class="account-card ${vis.class}">
@@ -859,6 +1015,15 @@ export async function checkAccounts() {
                 `;
             });
             if (listDiv) listDiv.innerHTML = html;
+
+            lastPollSignature = [
+                accounts.map(a => `${a.name}|${a.type}`).sort().join(','),
+                secondaryUsers.map(u => `${u.id}|${u.name}`).sort().join(',')
+            ].join('::');
+
+            if (!pollPaused && !silentRefresh) {
+                startAccountPolling({ autoContinue: pollAutoContinue });
+            }
         }
     } catch (e) {
         showToast("שגיאה בבדיקת החשבונות: " + (e.message || "תקלת תקשורת"));
@@ -973,19 +1138,17 @@ export async function disableAuthenticatorsForInstall(onProgress = null) {
 export async function runAccountBypass() {
     if (!appState.adbConnected) return;
 
-    if ((appState.sdkVersion || 0) >= 36) {
-        showToast("באנדרואיד 16+ נדרשת הסרה ידנית של החשבונות בהגדרות המכשיר");
-        const warnBox = document.getElementById('bypass-warning');
-        if (warnBox) warnBox.style.display = 'none';
-        return;
-    }
+    stopAccountPolling();
 
     const warnBox = document.getElementById('bypass-warning');
     if (warnBox) warnBox.style.display = 'none';
 
     appState.bypassMode = true;
     appState.accountsClean = true;
-    log("מצב התקנה ללא הסרת חשבונות הופעל. ההתקנה תתחיל מיד (השבתה זמנית תתבצע רק לאחר התקנת ה-APK במידת הצורך).", 'info');
+    const msg = canUseSetupStateBypass(appState.sdkVersion)
+        ? "מצב עקיפה מהיר (Android 12–17 Setup-State) הופעל. ההתקנה תתחיל מיד ללא השבתת אפליקציות וללא אתחול."
+        : "מצב התקנה ללא הסרת חשבונות הופעל. ההתקנה תתחיל מיד (השבתה זמנית תתבצע רק לאחר התקנת ה-APK במידת הצורך).";
+    log(msg, 'info');
     navigateTo('page-update', 3);
 }
 
