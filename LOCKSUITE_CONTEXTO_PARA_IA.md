@@ -3889,16 +3889,11 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**23/12 — `B.168`: Tienda Camino A (descarga directa desde Google Play FDFE), Pool multi-cuenta y liberación de servidores hacia cuota gratuita.**
+**27/12 — Handoff completo `Mikud` (`org.mikud.app`) y backport hacia `LockSuite` (ver [HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md](HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md)).**
 
-- **Qué se implementó:**
-  - Backend: `aurora_dispenser.js` (pool LRU + fallback `legacy` + caché checkin 24 h / auth 40 min + circuit breaker + rate limit 20/h), `BulkDetails`/`Offer` en `aurora_proto.js`, perfiles dinámicos en `aurora_devices.js`, endpoints `dispenseToken`/`reportDispenserFailure`/`pool*`/`setLegacySyncConfig` en `index.js`, `auroraSyncCatalogScheduled` pasado a `every 168 hours` / `256MiB` mantenimiento-only, `disableLegacyDeviceSync` y `INSTALL_APP` directo para `vc >= 193`.
-  - Panel web: checkbox `Play (PairIP)` (`requiresPlayLicense`) por app y tarjeta **Pool de cuentas Google Play** en `tienda.html`.
-  - Android: paquete puro `app/.../store/fdfe/` (`ProtoWire`, `FdfeModels`, `FdfeHeaders`, `PlayDirectUrlPolicy`, `FdfeDeliveryParser`, `FdfeSessionCache`, `FdfeClient`, `PlayDirectDownloader`, `PlayDirectFdfeInstaller`), `BinaryManifestParser.containsString` (PairIP), `SplitApkInstaller.commitApkFiles` (zero-ZIP), `SelfUpdater.commitLocalApkFiles`, integración en Tienda Unificada (`PlayStoreActivity`, `UnifiedStoreLogic`, `StoreInstallManager`, `PlayStoreText`, `PlayStoreRows`) y `RemoteAppInstaller`.
-  - Limpieza: `tools/cleanup_bloat_post_fdfe.py` (Etapa 1 segura hoy + Etapa 2 tras promover y actualizar flota).
-- **Verificación en PC:** `node --check` OK; `test_aurora_dispenser.js` (5/5), `test_aurora_gplay.js` (9/9), `test_functions_index.js` (40/40), `test_tienda_logic.js` (49/49); 5/5 `check_*_sync.py` OK; Gradle `:app:testDebugUnitTest :app:assembleRelease --no-daemon` `BUILD SUCCESSFUL`.
-- **Pendiente:** probar Camino A en equipo físico (`B.168`), sumar 2–5 cuentas dedicadas al Pool, y ejecutar Etapa 2 (`--purge-all-non-custom`) recién después de promover a estable y actualizar la flota.
-
-
-
-
+- **Estado de los repos:**
+  - `Locksuite/Mikud` (`main` @ `89b5740`): limpio en GitHub, sin cambios a medio hacer (todavía usa `org.nivut.app`).
+  - `Locksuite/Locksuite-Android` (`main` @ `1b059c1`, `0.7.30` / `vc 193`): limpio en GitHub, sin cambios a medio hacer; `B.168` (Tienda Camino A FDFE) sigue implementado en PC y pendiente de verificación en equipo físico.
+- **Qué se dejó listo:**
+  - Se creó `HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md` (solo en `Locksuite-Android`, nunca en `Mikud`) con todas las decisiones ya confirmadas (`A1–A4`), la auditoría completa y bugs críticos detectados en `Mikud` (bug de Perfil 2 que anulaba el filtrado DNS, `BootReceiver`, presets, 12 IDs de `IsraeliAppCatalog`, `values-iw`/`values-he`, `PlayStoreModeGroup`, `EmergencyActivity`, `BlockAccessibilityActivity`, `LoginActivity`, `WhatsAppMediaCleaner`, `B.158`, `B.161`, `B.163`, `B.164 rev.3`, `B.167B`, WebADB y SOS), el plan exacto de backport hacia `LockSuite` (manteniendo su UI actual y compatibilidad con `pin_security.js` / flota) y los comandos de verificación obligatoria.
+- **Pendiente:** ejecutar el plan de `HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md`, probar `B.168` en equipo físico, sumar 2–5 cuentas dedicadas al Pool, y ejecutar Etapa 2 (`--purge-all-non-custom`) recién después de promover a estable y actualizar la flota.
