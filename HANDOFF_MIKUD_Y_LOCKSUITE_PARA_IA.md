@@ -10,13 +10,27 @@ Este documento resume exactamente el estado en GitHub, todas las decisiones ya c
 
 Ambos repositorios están **limpios** en `main` (sin código roto ni cambios a medio hacer):
 
-- **`Locksuite/Mikud`** (`main` @ `89b5740`):
-  - Último commit: `89b5740 Unit tests for new media policies + translate comments to English`.
-  - Todavía usa el paquete antiguo `org.nivut.app` y conserva los bugs listados en la sección 4.
-  - **Importante:** Las claves privadas temporales generadas en una sesión previa en la VM **no** están en git ni en esta VM; al compilar `Mikud` se debe generar un keystore de release nuevo y un par de claves Ed25519 SOS nuevo (guardando siempre las claves privadas **fuera** del repo público).
-- **`Locksuite/Locksuite-Android`** (`main` @ `1b059c1`):
+- **`Locksuite/Mikud`** (`main` @ `1d899ce`):
+  - **✅ Pasos 1–4 COMPLETADOS, VERIFICADOS y PUSHEADOS en `main`** (NO rehacerlos).
+  - Incluye: migración completa `org.nivut.app` → **`org.mikud.app`** (6 clases `Mikud*`, `MIKUD-SOS-v1`, `MSOS1C:`/`MSOS1R:`, `*#*#64583#*#*` / `*#*#76700#*#*`, `Mikud_Preset_Integrity_Key_2026_v1`, `versionCode = 2`, `versionName = "1.0.0"`), Perfil 3 (`internet_filtrado` / `NetworkMode.DNS_FILTER`) + fix del bypass DNS en Perfil 2 + conectividad temporal de Google Play en `PlayStoreSurgicalManager`/`UpdateFlowManager`, `BootReceiver` completo, presets `.mikud` completos, restricciones Android 14/15 (`no_assist_content`, `no_add_clone_profile`, `no_add_private_space` con gating `sdkInt`), módulos offline (`ChromePolicy` B.161, `AssistantBlockPolicy` B.163, `ShopAppsNoImagesPolicy` B.167B, `PlayStoreSurgicalPolicy` B.164 rev.3 + `PlayStoreModeGroup` offline, fixes `B.158`), 12 IDs corregidos de `IsraeliAppCatalog`, `LocaleManager` + paridad de **1.183 claves** en `values`/`values-en`/`values-iw`/`values-he`, `EmergencyActivity`, `BlockAccessibilityActivity`, `LoginActivity`, `WhatsAppMediaCleaner`, `WhitelistCatalogIo`, `appType` en inglés (`user`/`preinstalled`/`system`), y `PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM` estampado en `docs/index.html`.
+  - **Verificación ejecutada sobre `1d899ce`:**
+    - `rg -i "nivut|nsos1|64888|78742|locksuite|kosherlock|lockfox|chueke"` = **0 matches**.
+    - `rg -i "mercadopago|mercadolibre|santander"` (excluyendo `hagezi-light.txt`) = **0 matches**.
+    - `node --check docs/js/main.js docs/js/lang-early.js docs/js/qr.js` = **OK**.
+    - `:app:testDebugUnitTest`: **56 suites, 599/599 tests PASS** (`failures=0, errors=0, skipped=0`).
+    - `:app:assembleRelease` (R8 + `lintVitalRelease`): **BUILD SUCCESSFUL** (`app-release.apk` 5.5 MB, SHA-256 `97f71143e809d4b72298f044aebab00c87fdf0a12a213a7e4368dfa458769068`), verificado con `apksigner verify --print-certs` (`CN=Mikud, O=Mikud`, cert SHA-256 `b314586c16b56f42ff6eb529f1db99041c9f4d61d16ea3f4d627f1cb9c20e746`).
+  - **Claves públicas ya estampadas (NO hay claves privadas en git):**
+    - `PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM`: `sxRYbBa1b0L_brUp8duZBByfTWHRbqP01ifxy5wg50Y`
+    - `SOS_RELEASE_PUBKEY` (Ed25519): `0IXFElv/X5mSRBxRhzshe1mcrS42oppQfWaI/ZtNC24=`
+    - Las claves privadas viven fuera de git (en la VM original en `/home/antigravity/mikud-private-keys/`, nunca commiteadas). Si la próxima IA compila un release firmado en otra máquina sin acceso a ese keystore, deberá generar un keystore y/o par Ed25519 SOS nuevos y actualizar esos dos valores públicos.
+- **`Locksuite/Locksuite-Android`** (`main` @ previo a este doc update):
   - Versión actual: `0.7.30` (`versionCode 193`), con `B.168` (Tienda Camino A FDFE) implementado en PC pero pendiente de verificación en equipo físico.
   - Sin backports de `Mikud` todavía.
+
+### Qué LE FALTA ejecutar a la próxima IA (NO rehacer Pasos 1–4 de `Mikud`)
+1. **`Mikud` — Paso 5 únicamente:** instalador WebADB bilingüe HE/EN (`docs/installer/`), pulido final de `docs/index.html`, `support/sos-signer.html` bilingüe, `installer/Mikud-Installer.cmd`, `.github/workflows/release.yml` y `README.md` limpio.
+2. **`LockSuite` — Sección 4 completa:** backport de las funciones y mejoras de seguridad de `Mikud` hacia `Locksuite/Locksuite-Android` (conservando la UI actual de LockSuite y compatibilidad `pin_security.js`/flota) + checks Python/Node + Gradle tests y Release R8 (y par Ed25519 SOS para LockSuite).
+3. **Auditoría Red-Team final de ambas apps (`Mikud` y `LockSuite`):** estabilidad (0 crashes, 0 caídas DNS/VPN o internet), anti-evasión (cerrar cualquier bypass del filtro) y seguridad criptográfica/PINs/secretos (0 rastros en `Mikud`).
 
 ---
 
@@ -49,7 +63,7 @@ Ambos repositorios están **limpios** en `main` (sin código roto ni cambios a m
 
 ## 3. Plan paso a paso para `Mikud` (`Locksuite/Mikud`)
 
-### Paso 1 — Migración total `org.nivut.app` -> `org.mikud.app`
+### Paso 1 — Migración total `org.nivut.app` -> `org.mikud.app` ✅ [COMPLETADO en `main` @ `1d899ce`]
 - Mover `app/src/{main,test}/java/org/nivut/app` -> `org/mikud/app`.
 - Renombrar las 6 clases `Nivut*` -> `Mikud*`:
   - `NivutApplication` -> `MikudApplication`
@@ -67,7 +81,7 @@ Ambos repositorios están **limpios** en `main` (sin código roto ni cambios a m
   - `GitHubReleaseChecker.kt`: quitar cualquier repo hardcoded de `nivut` y no abrir navegador bloqueado.
   - Verificar `rg -i "nivut|nsos1|64888|78742"` = **0 resultados**.
 
-### Paso 2 — Bugs críticos de red, VPN, arranque y presets en `Mikud`
+### Paso 2 — Bugs críticos de red, VPN, arranque y presets en `Mikud` ✅ [COMPLETADO en `main` @ `1d899ce`]
 1. **Bug grave en Perfil 2 (`ALLOWLIST`) que anulaba el 100% del filtrado DNS (`InternetAccessPolicy.kt` + `MikudVpnService.kt`):**
    - Hoy en Perfil 2 se pone `fullBlock = true` (`0.0.0.0/0` agujero negro) y cada app permitida sale con `builder.addDisallowedApplication(pkg)`, mientras `MikudVpnService.handleDnsQuery` responde bloqueado inmediatamente si `activeFullBlock == true`.
    - Resultado real: al vencer los 3 días de gracia, **ningún filtro DNS** (HaGeZi, Spotify, Maps, WhatsApp media/links/GIFs, SHEIN/AliExpress, whitelist) ve tráfico de las apps permitidas, y **Google Play (`com.android.vending`) queda sin internet** durante `PlayStoreSurgicalManager` y `UpdateFlowManager`.
@@ -85,7 +99,7 @@ Ambos repositorios están **limpios** en `main` (sin código roto ni cambios a m
    - Añadir `RESTRICTION_ADD_CLONE_PROFILE to true` y `RESTRICTION_ADD_PRIVATE_SPACE to true` a `ANTI_TAMPER` en `EnrollmentProfiles.kt`, y `"blockAssistant" to true` en `COMMON_SWITCHES`.
    - En `PolicyManager.applyContentProtectionPolicy(block)`: aplicar/limpiar `UserManager.DISALLOW_CONTENT_CAPTURE` (API 29+) y `PolicySpec.RESTRICTION_ASSIST_CONTENT` (API 35+) con `try/catch`, respetando si el usuario fijó las restricciones extra por separado.
 
-### Paso 3 — Portar módulos offline desde `LockSuite` a `Mikud`
+### Paso 3 — Portar módulos offline desde `LockSuite` a `Mikud` ✅ [COMPLETADO en `main` @ `1d899ce`]
 1. `ChromePolicy.kt` + `ChromePolicyTest.kt` (sin reglas de Mercado Libre/Argentina), `WhitelistManager.allowedDomainsForChrome()`, `PolicyManager.syncChromeManagedRestrictions()` / `clearChromeManagedRestrictions()` (invocados en `reapplyAllRestrictions` y `liftAllForSuspension`) y switches en `DashboardActivity`.
 2. `AssistantBlockPolicy.kt` + `AssistantBlockPolicyTest.kt`, conectado a `MikudAccessibilityService` (`Flags.assistantBlocked`, `triggerAssistantBounce`).
 3. `ShopAppsNoImagesPolicy.kt` + `ShopAppsNoImagesPolicyTest.kt` (SHEIN + AliExpress DNS), `MikudVpnService.syncHotPolicyCacheNow()` + `liveInstance` + caché `cachedSheinImagesBlocked` / `cachedAliExpressImagesBlocked` + switches en `DashboardActivity`.
@@ -101,7 +115,7 @@ Ambos repositorios están **limpios** en `main` (sin código roto ni cambios a m
    - `GoogleQrScanner.kt`: bandera `disposed` en `QrFrameAnalyzer` y callbacks, `analysisExecutor.shutdownNow()`.
    - `EmbeddedBrowserDetector.kt`: quitar exclusión `browseractivity` y agregar `isBlockedGoogleAccountsPath`.
 
-### Paso 4 — Correcciones de catálogo, idiomas (HE/EN) y UI/UX en `Mikud`
+### Paso 4 — Correcciones de catálogo, idiomas (HE/EN) y UI/UX en `Mikud` ✅ [COMPLETADO en `main` @ `1d899ce`]
 1. **12 package IDs incorrectos en `IsraeliAppCatalog.kt`** (corregir a los verificados en Google Play):
    - `clalit.android`, `org.meuhedet.android`, `leumit.mobile`, `com.ideomobile.leumicard`, `com.isracard.hatavot`, `com.ideomobile.mercantile`, `il.co.yahav.mobbanking`, `com.pcentra.ravkavonlinemobile`, `air.com.cellogroup.Cellopark`, `com.moblin.israeltrain`, `com.israelpost.israelpost`, `com.govil.mygov`.
 2. **Idioma Hebreo/Inglés:**

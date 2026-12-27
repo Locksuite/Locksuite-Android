@@ -3889,11 +3889,13 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**27/12 — Handoff completo `Mikud` (`org.mikud.app`) y backport hacia `LockSuite` (ver [HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md](HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md)).**
+**27/12 — `Mikud` (`org.mikud.app`) Pasos 1–4 completados, verificados y pusheados (`1d899ce`); handoff actualizado (ver [HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md](HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md)).**
 
 - **Estado de los repos:**
-  - `Locksuite/Mikud` (`main` @ `89b5740`): limpio en GitHub, sin cambios a medio hacer (todavía usa `org.nivut.app`).
-  - `Locksuite/Locksuite-Android` (`main` @ `1b059c1`, `0.7.30` / `vc 193`): limpio en GitHub, sin cambios a medio hacer; `B.168` (Tienda Camino A FDFE) sigue implementado en PC y pendiente de verificación en equipo físico.
-- **Qué se dejó listo:**
-  - Se creó `HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md` (solo en `Locksuite-Android`, nunca en `Mikud`) con todas las decisiones ya confirmadas (`A1–A4`), la auditoría completa y bugs críticos detectados en `Mikud` (bug de Perfil 2 que anulaba el filtrado DNS, `BootReceiver`, presets, 12 IDs de `IsraeliAppCatalog`, `values-iw`/`values-he`, `PlayStoreModeGroup`, `EmergencyActivity`, `BlockAccessibilityActivity`, `LoginActivity`, `WhatsAppMediaCleaner`, `B.158`, `B.161`, `B.163`, `B.164 rev.3`, `B.167B`, WebADB y SOS), el plan exacto de backport hacia `LockSuite` (manteniendo su UI actual y compatibilidad con `pin_security.js` / flota) y los comandos de verificación obligatoria.
-- **Pendiente:** ejecutar el plan de `HANDOFF_MIKUD_Y_LOCKSUITE_PARA_IA.md`, probar `B.168` en equipo físico, sumar 2–5 cuentas dedicadas al Pool, y ejecutar Etapa 2 (`--purge-all-non-custom`) recién después de promover a estable y actualizar la flota.
+  - `Locksuite/Mikud` (`main` @ `1d899ce`): **Pasos 1–4 COMPLETADOS, VERIFICADOS y PUSHEADOS** (migración completa `org.mikud.app`, Perfil 3 `internet_filtrado` + fix bypass DNS en Perfil 2 + conectividad temporal Google Play, `BootReceiver`, presets, 12 IDs `IsraeliAppCatalog`, `LocaleManager` + paridad 1.183 claves HE/EN/IW, `ChromePolicy` B.161, `AssistantBlockPolicy` B.163, `ShopAppsNoImagesPolicy` B.167B, `PlayStoreSurgicalPolicy` B.164 rev.3 + `PlayStoreModeGroup` offline, fixes `B.158`, restricciones Android 14/15; **599/599 unit tests PASS**, Release APK R8 compilado y verificado con `apksigner`, **0 rastros** de LockSuite/Nivut/Argentina; sin claves privadas ni `local.properties` en git).
+  - `Locksuite/Locksuite-Android` (`0.7.30` / `vc 193`): limpio en `main` (solo docs de handoff actualizados); `B.168` (Tienda Camino A FDFE) sigue implementado en PC y pendiente de verificación en equipo físico (sin tachar en Sección B).
+- **Qué queda para la próxima IA:**
+  - `Mikud` **Paso 5** únicamente (WebADB bilingüe HE/EN en `docs/installer/`, pulido de `docs/index.html`, `support/sos-signer.html`, `installer/Mikud-Installer.cmd`, `.github/workflows/release.yml`, `README.md`).
+  - `LockSuite` **Sección 4** (backport de funciones y mejoras de seguridad de `Mikud` conservando la UI actual y compatibilidad `pin_security.js`/flota, checks Python/Node + Gradle tests y Release R8).
+  - Auditoría Red-Team final de ambas apps (estabilidad/cero caídas VPN, anti-evasión, seguridad criptográfica/PINs/secretos).
+  - Además (físico/operación): probar `B.168` en equipo físico, sumar 2–5 cuentas dedicadas al Pool, y ejecutar Etapa 2 (`--purge-all-non-custom`) recién después de promover a estable y actualizar la flota.
