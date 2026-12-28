@@ -1254,10 +1254,14 @@ class PolicyManager(private val context: Context) {
                     .remove(KEY_HOME_PPA_TS)
                     .apply()
 
-                // Detener servicio de la marca de agua
+                // Detener servicio de la marca de agua solo si la marca de agua configurable está apagada
                 try {
-                    val intent = Intent(context, com.ejemplo.locksuite.service.WatermarkService::class.java)
-                    context.stopService(intent)
+                    if (WatermarkConfig.isEnabled(context)) {
+                        com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+                    } else {
+                        val intent = Intent(context, com.ejemplo.locksuite.service.WatermarkService::class.java)
+                        context.stopService(intent)
+                    }
                 } catch (_: Exception) {}
 
                 // Solo redirigir al launcher nativo cuando viene de FCM/UI y antes estaba activo
@@ -4815,6 +4819,10 @@ class PolicyManager(private val context: Context) {
             if (!PolicyReconciler.mismoConjunto(permitidos, listOf(context.packageName))) {
                 applyAccessibilityProtection(true)
             }
+        }
+        // Re-aplicar marca de agua configurable si está habilitada
+        if (WatermarkConfig.isEnabled(context)) {
+            safely { com.ejemplo.locksuite.service.WatermarkService.refresh(context) }
         }
         timer.mark("instalación y accesibilidad")
         if (timer.totalMs() > 30_000L) {

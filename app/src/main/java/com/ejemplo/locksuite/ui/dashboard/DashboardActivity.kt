@@ -352,15 +352,20 @@ fun DashboardScreen(
                 Button(
                     enabled = !reauthBusy,
                     onClick = {
-                        if (com.ejemplo.locksuite.security.PinManager.verifyPin(context, reauthPinInput)) {
-                            com.ejemplo.locksuite.security.PinManager.resetAttempts(context)
-                            val isRevokeOnly = showReauthDialogForPermissions
-                            val isUninstall = showReauthDialogForUninstall
-                            val appCtx = context.applicationContext
-                            reauthPinInput = ""
-                            reauthBusy = true
-                            dashboardScope.launch {
-                                try {
+                        val enteredPin = reauthPinInput
+                        if (enteredPin.isEmpty() || reauthBusy) return@Button
+                        val isRevokeOnly = showReauthDialogForPermissions
+                        val isUninstall = showReauthDialogForUninstall
+                        val appCtx = context.applicationContext
+                        reauthBusy = true
+                        dashboardScope.launch {
+                            try {
+                                val ok = withContext(Dispatchers.IO) {
+                                    com.ejemplo.locksuite.security.PinManager.verifyPin(appCtx, enteredPin)
+                                }
+                                if (ok) {
+                                    com.ejemplo.locksuite.security.PinManager.resetAttempts(appCtx)
+                                    reauthPinInput = ""
                                     val released = withContext(Dispatchers.IO) {
                                         com.ejemplo.locksuite.mdm.DeviceRelease.releaseAndPrepareUninstall(
                                             context = appCtx,
@@ -381,23 +386,24 @@ fun DashboardScreen(
                                     } else if (isUninstall) {
                                         (context as? Activity)?.finish()
                                     }
-                                } catch (e: Exception) {
+                                } else {
                                     reauthBusy = false
-                                    reauthError = "Error: ${e.message ?: e.javaClass.simpleName}"
+                                    reauthPinInput = ""
+                                    when (val status = com.ejemplo.locksuite.security.PinManager.recordFailedAttempt(appCtx)) {
+                                        is com.ejemplo.locksuite.security.LockoutStatus.LockedOut -> {
+                                            showReauthDialogForPermissions = false
+                                            showReauthDialogForUninstall = false
+                                            com.ejemplo.locksuite.security.SessionManager.closeSession()
+                                            (context as? Activity)?.finish()
+                                        }
+                                        is com.ejemplo.locksuite.security.LockoutStatus.Warning -> {
+                                            reauthError = "PIN incorrecto. Intentos restantes: ${status.remainingAttempts}"
+                                        }
+                                    }
                                 }
-                            }
-                        } else {
-                            reauthPinInput = ""
-                            when (val status = com.ejemplo.locksuite.security.PinManager.recordFailedAttempt(context)) {
-                                is com.ejemplo.locksuite.security.LockoutStatus.LockedOut -> {
-                                    showReauthDialogForPermissions = false
-                                    showReauthDialogForUninstall = false
-                                    com.ejemplo.locksuite.security.SessionManager.closeSession()
-                                    (context as? Activity)?.finish()
-                                }
-                                is com.ejemplo.locksuite.security.LockoutStatus.Warning -> {
-                                    reauthError = "PIN incorrecto. Intentos restantes: ${status.remainingAttempts}"
-                                }
+                            } catch (e: Exception) {
+                                reauthBusy = false
+                                reauthError = "Error: ${e.message ?: e.javaClass.simpleName}"
                             }
                         }
                     },
@@ -1807,6 +1813,68 @@ fun PoliciesTabContent(context: Context) {
                             enabled = switchItem.enabled,
                             onCheckedChange = switchItem.onCheckedChange
                         )
+                        if (switchItem.key == "watermarkEnabled" && switchItem.isChecked) {
+                            val wmStyle = com.ejemplo.locksuite.mdm.WatermarkConfig.getStyle(context)
+                            val wmPos = com.ejemplo.locksuite.mdm.WatermarkConfig.getPosition(context)
+                            var wmOpacity by remember(refreshKey) {
+                                mutableFloatStateOf(com.ejemplo.locksuite.mdm.WatermarkConfig.getOpacity(context).toFloat())
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Estilo de marca de agua", color = Color(0xFFF5C438), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Style.CIRCLE to "Sello",
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Style.LABEL to "Etiqueta",
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Style.LOGO to "Logo"
+                                    ).forEach { (style, label) ->
+                                        FilterChip(
+                                            selected = wmStyle == style,
+                                            onClick = {
+                                                com.ejemplo.locksuite.mdm.WatermarkConfig.setStyle(context, style)
+                                                com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+                                                refreshKey++
+                                            },
+                                            label = { Text(label, fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
+                                Text("Esquina en pantalla", color = Color(0xFFF5C438), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Position.TOP_START to "Arr-Izq",
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Position.TOP_END to "Arr-Der",
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Position.BOTTOM_START to "Abj-Izq",
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Position.BOTTOM_END to "Abj-Der"
+                                    ).forEach { (pos, label) ->
+                                        FilterChip(
+                                            selected = wmPos == pos,
+                                            onClick = {
+                                                com.ejemplo.locksuite.mdm.WatermarkConfig.setPosition(context, pos)
+                                                com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+                                                refreshKey++
+                                            },
+                                            label = { Text(label, fontSize = 10.sp) }
+                                        )
+                                    }
+                                }
+                                Text("Opacidad: ${wmOpacity.toInt()}%", color = Color.LightGray, fontSize = 12.sp)
+                                Slider(
+                                    value = wmOpacity,
+                                    onValueChange = { wmOpacity = it },
+                                    onValueChangeFinished = {
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.setOpacity(context, wmOpacity.toInt())
+                                        com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+                                        refreshKey++
+                                    },
+                                    valueRange = com.ejemplo.locksuite.mdm.WatermarkConfig.MIN_OPACITY.toFloat()..100f
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -3756,9 +3824,11 @@ fun ServicesTabContent(
                         var newPin by remember { mutableStateOf("") }
                         var confirmPin by remember { mutableStateOf("") }
                         var errorMsg by remember { mutableStateOf("") }
+                        var savingPin by remember { mutableStateOf(false) }
+                        val pinScope = rememberCoroutineScope()
 
                         AlertDialog(
-                            onDismissRequest = { showChangePinDialog = false },
+                            onDismissRequest = { if (!savingPin) showChangePinDialog = false },
                             containerColor = Color(0xFF0E141B),
                             title = {
                                 Text(
@@ -3816,6 +3886,7 @@ fun ServicesTabContent(
                             },
                             confirmButton = {
                                 Button(
+                                    enabled = !savingPin,
                                     onClick = {
                                         if (newPin.length < 4 || newPin.length > 16) {
                                             errorMsg = "El PIN debe tener entre 4 y 16 dígitos."
@@ -3828,12 +3899,21 @@ fun ServicesTabContent(
                                         } else if (newPin != confirmPin) {
                                             errorMsg = "Los PINs no coinciden."
                                         } else {
-                                            try {
-                                                com.ejemplo.locksuite.security.PinManager.saveAdminPin(context, newPin)
-                                                Toast.makeText(context, "PIN de Administrador cambiado con éxito", Toast.LENGTH_SHORT).show()
-                                                showChangePinDialog = false
-                                            } catch (e: Exception) {
-                                                errorMsg = "Error al guardar el PIN: ${e.message}"
+                                            val candidate = newPin
+                                            val appCtx = context.applicationContext
+                                            savingPin = true
+                                            pinScope.launch {
+                                                try {
+                                                    withContext(Dispatchers.IO) {
+                                                        com.ejemplo.locksuite.security.PinManager.saveAdminPin(appCtx, candidate)
+                                                    }
+                                                    Toast.makeText(context, "PIN de Administrador cambiado con éxito", Toast.LENGTH_SHORT).show()
+                                                    showChangePinDialog = false
+                                                } catch (e: Exception) {
+                                                    errorMsg = "Error al guardar el PIN: ${e.message}"
+                                                } finally {
+                                                    savingPin = false
+                                                }
                                             }
                                         }
                                     },
@@ -3843,7 +3923,7 @@ fun ServicesTabContent(
                                 }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showChangePinDialog = false }) {
+                                TextButton(enabled = !savingPin, onClick = { showChangePinDialog = false }) {
                                     Text("Cancelar", color = Color.LightGray)
                                 }
                             }

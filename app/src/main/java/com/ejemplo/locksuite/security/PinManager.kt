@@ -1,12 +1,14 @@
 package com.ejemplo.locksuite.security
 
 import android.content.Context
-import android.util.Base64
 import com.ejemplo.locksuite.mdm.PinCloudSyncPolicy
 import com.ejemplo.locksuite.util.Constants
 import com.ejemplo.locksuite.util.PrefsHelper
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 object PinManager {
 
@@ -17,28 +19,159 @@ object PinManager {
     @Volatile private var cachedCloudAcked: String? = null
     @Volatile private var cloudAckedLoaded = false
 
+    // Esquema dual (B.169):
+    //  - Par sincronizado (`KEY_PIN_HASH` / `KEY_PIN_SALT`): SHA-256(sal || UTF-8(pin)) en Base64
+    //    estándar, byte a byte idéntico a `admin-backend/functions/pin_security.js` y compatible
+    //    con la flota real.
+    //  - Par local reforzado (`KEY_PIN_LOCAL_HASH` / `KEY_PIN_LOCAL_SALT`): PBKDF2-HMAC-SHA256
+    //    120.000 iteraciones (con fallback PBKDF2-HMAC-SHA1 en API 24-25).
+    internal const val PBKDF2_PREFIX = "pbkdf2:"
+    internal const val PBKDF2_ITERATIONS = 120_000
+    internal const val PBKDF2_SHA256 = "PBKDF2WithHmacSHA256"
+    internal const val PBKDF2_SHA1 = "PBKDF2WithHmacSHA1"
+
+    private const val B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    /** Base64 estándar sin saltos de línea (compatible API 24+ y tests JVM puros sin mock de android.util.Base64). */
+    internal fun base64EncodeNoWrap(input: ByteArray): String {
+        if (input.isEmpty()) return ""
+        val out = StringBuilder(((input.size + 2) / 3) * 4)
+        var i = 0
+        while (i < input.size) {
+            val b0 = input[i++].toInt() and 0xFF
+            val hasB1 = i < input.size
+            val b1 = if (hasB1) input[i++].toInt() and 0xFF else 0
+            val hasB2 = i < input.size
+            val b2 = if (hasB2) input[i++].toInt() and 0xFF else 0
+
+            val triple = (b0 shl 16) or (b1 shl 8) or b2
+            out.append(B64_ALPHABET[(triple ushr 18) and 0x3F])
+            out.append(B64_ALPHABET[(triple ushr 12) and 0x3F])
+            out.append(if (hasB1) B64_ALPHABET[(triple ushr 6) and 0x3F] else '=')
+            out.append(if (hasB2) B64_ALPHABET[triple and 0x3F] else '=')
+        }
+        return out.toString()
+    }
+
+    /** Decodifica Base64 estándar ignorando espacios/saltos de línea. Lanza IllegalArgumentException si es inválido. */
+    internal fun base64Decode(input: String): ByteArray {
+        val clean = buildString(input.length) {
+            for (c in input) {
+                if (c != '\n' && c != '\r' && c != ' ' && c != '\t') append(c)
+            }
+        }
+        if (clean.isEmpty()) return ByteArray(0)
+        if (clean.length % 4 != 0) throw IllegalArgumentException("Invalid Base64 length")
+        val out = ByteArray((clean.length / 4) * 3 - (if (clean.endsWith("==")) 2 else if (clean.endsWith("=")) 1 else 0))
+        var outIdx = 0
+        var i = 0
+        while (i < clean.length) {
+            val c0 = decodeB64Char(clean[i])
+            val c1 = decodeB64Char(clean[i + 1])
+            val ch2 = clean[i + 2]
+            val ch3 = clean[i + 3]
+            val c2 = if (ch2 == '=') 0 else decodeB64Char(ch2)
+            val c3 = if (ch3 == '=') 0 else decodeB64Char(ch3)
+            if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) throw IllegalArgumentException("Invalid Base64 char")
+            val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+            out[outIdx++] = ((triple ushr 16) and 0xFF).toByte()
+            if (ch2 != '=') out[outIdx++] = ((triple ushr 8) and 0xFF).toByte()
+            if (ch3 != '=') out[outIdx++] = (triple and 0xFF).toByte()
+            i += 4
+        }
+        return out
+    }
+
+    private fun decodeB64Char(c: Char): Int = when (c) {
+        in 'A'..'Z' -> c - 'A'
+        in 'a'..'z' -> (c - 'a') + 26
+        in '0'..'9' -> (c - '0') + 52
+        '+' -> 62
+        '/' -> 63
+        else -> -1
+    }
+
     private fun generateSalt(): ByteArray {
         val salt = ByteArray(16)
         SecureRandom().nextBytes(salt)
         return salt
     }
 
-    private fun hashPin(pin: String, salt: ByteArray): String {
+    internal fun pbkdf2(pin: String, salt: ByteArray, iterations: Int, algo: String, keyBits: Int): ByteArray {
+        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, keyBits)
+        return try {
+            SecretKeyFactory.getInstance(algo).generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    /** Hash legacy SHA-256(sal || UTF-8(PIN)) en Base64 estándar. Exacto respecto a `pin_security.js`. */
+    internal fun hashPinLegacy(pin: String, salt: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(salt)
-        digest.update(pin.toByteArray())
-        return Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
+        digest.update(pin.toByteArray(Charsets.UTF_8))
+        return base64EncodeNoWrap(digest.digest())
+    }
+
+    /** Hash PBKDF2 autodescriptivo (`pbkdf2:<algo>:<iteraciones>:<base64>`). */
+    internal fun hashPinPbkdf2(pin: String, salt: ByteArray): String {
+        return try {
+            val h = pbkdf2(pin, salt, PBKDF2_ITERATIONS, PBKDF2_SHA256, 256)
+            PBKDF2_PREFIX + "sha256:" + PBKDF2_ITERATIONS + ":" + base64EncodeNoWrap(h)
+        } catch (_: GeneralSecurityException) {
+            val h = pbkdf2(pin, salt, PBKDF2_ITERATIONS, PBKDF2_SHA1, 160)
+            PBKDF2_PREFIX + "sha1:" + PBKDF2_ITERATIONS + ":" + base64EncodeNoWrap(h)
+        }
+    }
+
+    internal fun isPbkdf2Format(storedHash: String): Boolean = storedHash.startsWith(PBKDF2_PREFIX)
+
+    /** Verifica [input] únicamente contra un hash en formato PBKDF2 válido (tiempo constante). */
+    internal fun matchesPbkdf2(input: String, salt: ByteArray, storedHash: String): Boolean {
+        if (!storedHash.startsWith(PBKDF2_PREFIX)) return false
+        val parts = storedHash.removePrefix(PBKDF2_PREFIX).split(":")
+        if (parts.size != 3) return false
+        val algo = when (parts[0]) {
+            "sha256" -> PBKDF2_SHA256
+            "sha1" -> PBKDF2_SHA1
+            else -> return false
+        }
+        val keyBits = if (parts[0] == "sha1") 160 else 256
+        val iterations = parts[1].toIntOrNull() ?: return false
+        if (iterations < 1_000 || iterations > 2_000_000) return false
+        val computed = try {
+            base64EncodeNoWrap(pbkdf2(input, salt, iterations, algo, keyBits))
+        } catch (_: GeneralSecurityException) {
+            return false
+        }
+        return constantTimeEquals(computed, parts[2])
+    }
+
+    internal fun matchesStored(input: String, salt: ByteArray, storedHash: String): Boolean {
+        return if (isPbkdf2Format(storedHash)) {
+            matchesPbkdf2(input, salt, storedHash)
+        } else {
+            constantTimeEquals(hashPinLegacy(input, salt), storedHash)
+        }
     }
 
     fun saveAdminPin(context: Context, pin: String) {
-        val salt = generateSalt()
-        val hash = hashPin(pin, salt)
-        val saltStr = Base64.encodeToString(salt, Base64.NO_WRAP)
+        val syncSalt = generateSalt()
+        val syncHash = hashPinLegacy(pin, syncSalt)
+        val syncSaltStr = base64EncodeNoWrap(syncSalt)
+
+        val localSalt = generateSalt()
+        val localHash = hashPinPbkdf2(pin, localSalt)
+        val localSaltStr = base64EncodeNoWrap(localSalt)
+
         synchronized(cacheLock) {
             val prefs = PrefsHelper.getEncryptedPrefs(context)
             prefs.edit()
-                .putString(Constants.KEY_PIN_HASH, hash)
-                .putString(Constants.KEY_PIN_SALT, saltStr)
+                .putString(Constants.KEY_PIN_HASH, syncHash)
+                .putString(Constants.KEY_PIN_SALT, syncSaltStr)
+                .putString(Constants.KEY_PIN_LOCAL_HASH, localHash)
+                .putString(Constants.KEY_PIN_LOCAL_SALT, localSaltStr)
                 .commit()
             PrefsHelper.getMdmPrefs(context).edit()
                 .putBoolean("pin_configured_mirror", true)
@@ -48,25 +181,17 @@ object PinManager {
         }
 
         // Generar (si todavía no existe) el código de recuperación de emergencia
-        // por dispositivo y sincronizarlo al panel web. La configuración del PIN
-        // de admin es el momento natural de aprovisionamiento del equipo.
-        //
-        // 1/11/2026 (B.104): va ANTES de publicar el PIN. La publicación manda las dos cosas
-        // juntas y las anota como una sola unidad confirmada; si el código se generara después,
-        // la primera publicación saldría sin él y habría que repetirla enseguida.
+        // por dispositivo antes de publicar las credenciales (B.104).
         try {
             getOrCreateRecoveryCode(context)
         } catch (e: Exception) {
             e.printStackTrace()
         }
 
-        // Sincronizar las credenciales del PIN con Firebase para el panel web remoto.
-        // El panel NO conoce el PIN: la Cloud Function lo verifica contra lo que el celular
-        // publica acá. Desde B.104 la publicación se confirma y se reintenta sola (ver
-        // FirebaseDeviceSync.ensurePinPublished); este es solo el primer intento, inmediato.
+        // Sincronizar el par SHA-256 compatible con pin_security.js hacia Firebase.
         if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
             try {
-                com.ejemplo.locksuite.util.FirebaseDeviceSync.syncPinCredentials(context, hash, saltStr)
+                com.ejemplo.locksuite.util.FirebaseDeviceSync.syncPinCredentials(context, syncHash, syncSaltStr)
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -74,19 +199,18 @@ object PinManager {
     }
 
     /**
-     * Pre-siembra un PIN administrativo ya hasheado (desde `/system/etc/locksuite/rom_pin_seed`)
-     * únicamente si todavía no existe ningún PIN guardado en `/data`. Si el administrador luego
-     * cambia el PIN desde el Dashboard, ese cambio se respeta hasta un Factory Reset.
+     * Pre-siembra un PIN administrativo ya hasheado (SHA-256 legacy desde ROM)
+     * únicamente si todavía no existe ningún PIN guardado en `/data`.
      */
     fun seedPrehashedAdminPinIfAbsent(context: Context, hashB64: String, saltB64: String): Boolean {
         if (isPinConfigured(context)) return false
         val salt = try {
-            Base64.decode(saltB64, Base64.NO_WRAP)
+            base64Decode(saltB64)
         } catch (_: Exception) {
             return false
         }
         val hash = try {
-            Base64.decode(hashB64, Base64.NO_WRAP)
+            base64Decode(hashB64)
         } catch (_: Exception) {
             return false
         }
@@ -97,6 +221,8 @@ object PinManager {
             prefs.edit()
                 .putString(Constants.KEY_PIN_HASH, hashB64)
                 .putString(Constants.KEY_PIN_SALT, saltB64)
+                .remove(Constants.KEY_PIN_LOCAL_HASH)
+                .remove(Constants.KEY_PIN_LOCAL_SALT)
                 .commit()
             PrefsHelper.getMdmPrefs(context).edit()
                 .putBoolean("pin_configured_mirror", true)
@@ -120,8 +246,8 @@ object PinManager {
     }
 
     /**
-     * Aplica un cambio de PIN remoto de forma atómica respecto de la caché en memoria y marca
-     * el verificador actualizado como confirmado en la nube (el panel ya lo escribió).
+     * Aplica un cambio de PIN remoto de forma atómica respecto de la caché en memoria y limpia
+     * cualquier verificador PBKDF2 local previo para impedir que el PIN viejo siga siendo aceptado.
      */
     fun applyRemotePinHash(
         context: Context,
@@ -136,6 +262,8 @@ object PinManager {
         val edit = prefs.edit()
             .putString(Constants.KEY_PIN_HASH, newHash)
             .putString(Constants.KEY_PIN_SALT, newSalt)
+            .remove(Constants.KEY_PIN_LOCAL_HASH)
+            .remove(Constants.KEY_PIN_LOCAL_SALT)
         if (newChangedAt > 0L) {
             edit.putLong(keyPinChangedAt, newChangedAt)
         }
@@ -154,8 +282,8 @@ object PinManager {
     }
 
     /**
-     * Lo que hay que tener publicado en la nube para este equipo, o `null` si todavía no tiene
-     * PIN (en ese caso no hay nada que publicar: publicar vacío borraría un verificador bueno).
+     * Lo que hay que tener publicado en la nube para este equipo (siempre el par SHA-256),
+     * o `null` si todavía no tiene PIN.
      */
     fun credentialsForSync(context: Context): PublishableCredentials? = synchronized(cacheLock) {
         credentialsForSyncLocked(context)
@@ -200,7 +328,8 @@ object PinManager {
     }
 
     fun isPinConfigured(context: Context): Boolean {
-        val encHasPin = PrefsHelper.getEncryptedPrefs(context).contains(Constants.KEY_PIN_HASH)
+        val prefs = PrefsHelper.getEncryptedPrefs(context)
+        val encHasPin = prefs.contains(Constants.KEY_PIN_HASH) || prefs.contains(Constants.KEY_PIN_LOCAL_HASH)
         val mdmPrefs = PrefsHelper.getMdmPrefs(context)
         if (encHasPin) {
             if (!mdmPrefs.getBoolean("pin_configured_mirror", false)) {
@@ -211,18 +340,57 @@ object PinManager {
         return mdmPrefs.getBoolean("pin_configured_mirror", false)
     }
 
+    /**
+     * Verifica el PIN contra el verificador PBKDF2 local si existe; de lo contrario verifica
+     * contra el hash SHA-256 sincronizado (legacy/remoto) y, si coincide, migra transparentemente
+     * el par local a PBKDF2 sin modificar el par SHA-256 de sincronización.
+     */
     fun verifyPin(context: Context, inputPin: String): Boolean {
-        val prefs = PrefsHelper.getEncryptedPrefs(context)
-        val storedHash = prefs.getString(Constants.KEY_PIN_HASH, null) ?: return false
-        val saltStr = prefs.getString(Constants.KEY_PIN_SALT, null) ?: return false
-        val salt = Base64.decode(saltStr, Base64.NO_WRAP)
+        val snapshot = synchronized(cacheLock) {
+            val prefs = PrefsHelper.getEncryptedPrefs(context)
+            val localHash = prefs.getString(Constants.KEY_PIN_LOCAL_HASH, null)
+            val localSalt = prefs.getString(Constants.KEY_PIN_LOCAL_SALT, null)
+            val syncHash = prefs.getString(Constants.KEY_PIN_HASH, null)
+            val syncSalt = prefs.getString(Constants.KEY_PIN_SALT, null)
+            arrayOf(localHash, localSalt, syncHash, syncSalt)
+        }
+        val localHash = snapshot[0]
+        val localSaltStr = snapshot[1]
+        if (!localHash.isNullOrEmpty() && !localSaltStr.isNullOrEmpty()) {
+            val localSalt = try { base64Decode(localSaltStr) } catch (_: Exception) { return false }
+            return matchesPbkdf2(inputPin, localSalt, localHash)
+        }
 
-        // Comparación en tiempo constante: evita que medir microsegundos filtre
-        // información sobre en qué posición difiere el PIN (timing attack).
-        return constantTimeEquals(hashPin(inputPin, salt), storedHash)
+        val syncHash = snapshot[2] ?: return false
+        val syncSaltStr = snapshot[3] ?: return false
+        val syncSalt = try { base64Decode(syncSaltStr) } catch (_: Exception) { return false }
+        val ok = constantTimeEquals(hashPinLegacy(inputPin, syncSalt), syncHash)
+        if (ok) {
+            // Upgrade transparente del verificador local a PBKDF2 (preservando KEY_PIN_HASH/SALT).
+            try {
+                val newLocalSalt = generateSalt()
+                val newLocalHash = hashPinPbkdf2(inputPin, newLocalSalt)
+                val newLocalSaltStr = base64EncodeNoWrap(newLocalSalt)
+                synchronized(cacheLock) {
+                    val prefs = PrefsHelper.getEncryptedPrefs(context)
+                    // Solo escribir si el hash sincronizado no cambió concurrentemente (p.ej. CHANGE_PIN remoto).
+                    if (prefs.getString(Constants.KEY_PIN_HASH, null) == syncHash &&
+                        prefs.getString(Constants.KEY_PIN_SALT, null) == syncSaltStr
+                    ) {
+                        prefs.edit()
+                            .putString(Constants.KEY_PIN_LOCAL_HASH, newLocalHash)
+                            .putString(Constants.KEY_PIN_LOCAL_SALT, newLocalSaltStr)
+                            .commit()
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return ok
     }
 
-    private fun constantTimeEquals(a: String, b: String): Boolean {
+    internal fun constantTimeEquals(a: String, b: String): Boolean {
         if (a.length != b.length) return false
         var result = 0
         for (i in a.indices) {
@@ -232,13 +400,9 @@ object PinManager {
     }
 
     /**
-     * Genera (una sola vez por dispositivo) un código de recuperación de 10
-     * dígitos al azar para la purga de emergencia, lo guarda con el mismo
-     * esquema hash+salt que el PIN (respaldado por EncryptedSharedPreferences
-     * / Android Keystore) y sincroniza el texto plano a Firebase
-     * (deviceSecrets/{id}/recoveryCode) para que el administrador lo pueda
-     * consultar desde el panel web si hace falta. Reemplaza al hash/salt
-     * "maestro" fijo que antes era igual en todos los celulares.
+     * Genera (una sola vez por dispositivo) un código de recuperación de 10 dígitos al azar
+     * para la purga de emergencia, lo guarda con PBKDF2 en EncryptedSharedPreferences y
+     * sincroniza el texto plano a Firebase (deviceSecrets/{id}/recoveryCode).
      */
     fun getOrCreateRecoveryCode(context: Context): String {
         val code = synchronized(cacheLock) {
@@ -248,8 +412,8 @@ object PinManager {
             val rng = SecureRandom()
             val generated = (1..10).map { rng.nextInt(10) }.joinToString("")
             val salt = generateSalt()
-            val hash = hashPin(generated, salt)
-            val saltStr = Base64.encodeToString(salt, Base64.NO_WRAP)
+            val hash = hashPinPbkdf2(generated, salt)
+            val saltStr = base64EncodeNoWrap(salt)
 
             prefs.edit()
                 .putString(Constants.KEY_RECOVERY_HASH, hash)
@@ -271,14 +435,63 @@ object PinManager {
         return code
     }
 
-    /** Verifica la credencial de recuperación local (por dispositivo) para la purga de emergencia. */
+    /** Verifica la credencial de recuperación local (PBKDF2 o legacy SHA-256 con migración automática). */
     fun verifyMasterPassword(context: Context, input: String): Boolean {
-        val prefs = PrefsHelper.getEncryptedPrefs(context)
-        val storedHash = prefs.getString(Constants.KEY_RECOVERY_HASH, null) ?: return false
-        val saltStr = prefs.getString(Constants.KEY_RECOVERY_SALT, null) ?: return false
-        val salt = Base64.decode(saltStr, Base64.NO_WRAP)
-        return constantTimeEquals(hashPin(input, salt), storedHash)
+        val snapshot = synchronized(cacheLock) {
+            val prefs = PrefsHelper.getEncryptedPrefs(context)
+            prefs.getString(Constants.KEY_RECOVERY_HASH, null) to
+                prefs.getString(Constants.KEY_RECOVERY_SALT, null)
+        }
+        val storedHash = snapshot.first ?: return false
+        val saltStr = snapshot.second ?: return false
+        val salt = try { base64Decode(saltStr) } catch (_: Exception) { return false }
+
+        val ok = matchesStored(input, salt, storedHash)
+        if (ok && !isPbkdf2Format(storedHash)) {
+            try {
+                val newSalt = generateSalt()
+                val newHash = hashPinPbkdf2(input, newSalt)
+                val newSaltStr = base64EncodeNoWrap(newSalt)
+                synchronized(cacheLock) {
+                    val prefs = PrefsHelper.getEncryptedPrefs(context)
+                    if (prefs.getString(Constants.KEY_RECOVERY_HASH, null) == storedHash) {
+                        prefs.edit()
+                            .putString(Constants.KEY_RECOVERY_HASH, newHash)
+                            .putString(Constants.KEY_RECOVERY_SALT, newSaltStr)
+                            .commit()
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return ok
     }
+
+    /**
+     * Claves de preferencias para un contador de bloqueo anti-fuerza-bruta.
+     * El PIN usa las claves históricas; el SOS usa el namespace `lockout_sos_*`.
+     */
+    data class LockoutKeys(
+        val count: String,
+        val time: String,
+        val elapsed: String,
+        val boot: String
+    )
+
+    val PIN_LOCKOUT = LockoutKeys(
+        count = Constants.LOCKOUT_COUNT_KEY,
+        time = Constants.LOCKOUT_TIME_KEY,
+        elapsed = Constants.LOCKOUT_ELAPSED_KEY,
+        boot = "lockout_boot_count"
+    )
+
+    val SOS_LOCKOUT = LockoutKeys(
+        count = "lockout_sos_count",
+        time = "lockout_sos_timestamp",
+        elapsed = "lockout_sos_elapsed_realtime",
+        boot = "lockout_sos_boot_count"
+    )
 
     private fun readBootCount(context: Context): Int {
         return try {
@@ -292,17 +505,15 @@ object PinManager {
         }
     }
 
-    fun recordFailedAttempt(context: Context): LockoutStatus {
+    fun recordFailedAttempt(context: Context, keys: LockoutKeys = PIN_LOCKOUT): LockoutStatus {
         val prefs = PrefsHelper.getEncryptedPrefs(context)
-        val count = prefs.getInt(Constants.LOCKOUT_COUNT_KEY, 0) + 1
-        val editor = prefs.edit().putInt(Constants.LOCKOUT_COUNT_KEY, count)
+        val count = prefs.getInt(keys.count, 0) + 1
+        val editor = prefs.edit().putInt(keys.count, count)
         return if (count >= Constants.MAX_ATTEMPTS) {
-            // Se guardan las DOS marcas de tiempo (reloj de pared y monotónico) más
-            // el BOOT_COUNT para resistir tanto cambios de hora como reinicios.
             editor
-                .putLong(Constants.LOCKOUT_TIME_KEY, System.currentTimeMillis())
-                .putLong(Constants.LOCKOUT_ELAPSED_KEY, android.os.SystemClock.elapsedRealtime())
-                .putInt("lockout_boot_count", readBootCount(context))
+                .putLong(keys.time, System.currentTimeMillis())
+                .putLong(keys.elapsed, android.os.SystemClock.elapsedRealtime())
+                .putInt(keys.boot, readBootCount(context))
                 .commit()
             LockoutStatus.LockedOut
         } else {
@@ -311,25 +522,6 @@ object PinManager {
         }
     }
 
-    /**
-     * El bloqueo de 5 minutos tras 5 PINs fallidos se medía solo con
-     * System.currentTimeMillis(), o sea con el reloj de pared del celular — y el
-     * usuario puede cambiarlo a mano desde Ajustes (el proyecto no aplica
-     * DISALLOW_CONFIG_DATE_TIME). Alcanzaba con adelantar la hora unos minutos para
-     * que el bloqueo se diera por vencido al instante: cinco intentos, adelantar el
-     * reloj, otros cinco, y así. Un PIN de 4 dígitos deja de estar protegido por
-     * límite de intentos y pasa a ser cuestión de insistir.
-     *
-     * Ahora se exige que hayan pasado los 5 minutos según AMBOS relojes:
-     *  - el de pared (que el usuario puede mover), y
-     *  - SystemClock.elapsedRealtime(), que cuenta desde el último arranque y que el
-     *    usuario no puede adelantar desde Ajustes.
-     *
-     * Si el equipo se reinició (BOOT_COUNT cambió o el contador monotónico quedó por
-     * debajo del valor guardado), se reanuda el bloqueo monotónico desde el arranque
-     * actual si el reloj de pared parece haber sido adelantado o si sigue dentro de la
-     * ventana, cerrando el bypass por reinicio + cambio de hora.
-     */
     internal fun computeLockoutRemainingMs(
         wallNow: Long,
         lockWall: Long,
@@ -350,18 +542,18 @@ object PinManager {
         return maxOf(wallRemaining, monoRemaining)
     }
 
-    fun getLockoutState(context: Context): LockoutState {
+    fun getLockoutState(context: Context, keys: LockoutKeys = PIN_LOCKOUT): LockoutState {
         val prefs = PrefsHelper.getEncryptedPrefs(context)
-        val count = prefs.getInt(Constants.LOCKOUT_COUNT_KEY, 0)
+        val count = prefs.getInt(keys.count, 0)
         if (count < Constants.MAX_ATTEMPTS) return LockoutState.Open
 
         val duration = Constants.LOCKOUT_DURATION_MS
 
         val wallNow = System.currentTimeMillis()
-        val lockWall = prefs.getLong(Constants.LOCKOUT_TIME_KEY, 0L)
+        val lockWall = prefs.getLong(keys.time, 0L)
 
-        val lockMono = prefs.getLong(Constants.LOCKOUT_ELAPSED_KEY, -1L)
-        val lockBoot = prefs.getInt("lockout_boot_count", -1)
+        val lockMono = prefs.getLong(keys.elapsed, -1L)
+        val lockBoot = prefs.getInt(keys.boot, -1)
         val currentBoot = readBootCount(context)
         val monoNow = android.os.SystemClock.elapsedRealtime()
         val sameBoot = (lockBoot == -1 || currentBoot == -1 || lockBoot == currentBoot) &&
@@ -370,12 +562,12 @@ object PinManager {
         if (!sameBoot || (lockWall > 0L && wallNow < lockWall)) {
             val edit = prefs.edit()
             if (!sameBoot) {
-                edit.putLong(Constants.LOCKOUT_ELAPSED_KEY, monoNow)
-                    .putInt("lockout_boot_count", currentBoot)
+                edit.putLong(keys.elapsed, monoNow)
+                    .putInt(keys.boot, currentBoot)
             }
             if (lockWall <= 0L || wallNow < lockWall) {
                 val elapsedOnBoot = if (sameBoot) (monoNow - lockMono).coerceAtLeast(0L) else 0L
-                edit.putLong(Constants.LOCKOUT_TIME_KEY, wallNow - elapsedOnBoot)
+                edit.putLong(keys.time, wallNow - elapsedOnBoot)
             }
             edit.commit()
         }
@@ -391,34 +583,22 @@ object PinManager {
         return if (remaining > 0) {
             LockoutState.Locked(remaining)
         } else {
-            resetAttempts(context)
+            resetAttempts(context, keys)
             LockoutState.Open
         }
     }
 
-    fun resetAttempts(context: Context) {
+    fun resetAttempts(context: Context, keys: LockoutKeys = PIN_LOCKOUT) {
         PrefsHelper.getEncryptedPrefs(context).edit()
-            .remove(Constants.LOCKOUT_COUNT_KEY)
-            .remove(Constants.LOCKOUT_TIME_KEY)
-            .remove(Constants.LOCKOUT_ELAPSED_KEY)
-            .remove("lockout_boot_count")
+            .remove(keys.count)
+            .remove(keys.time)
+            .remove(keys.elapsed)
+            .remove(keys.boot)
             .commit()
     }
 
     /**
-     * Detecta PINs triviales (todos los dígitos iguales, o secuencias
-     * ascendentes/descendentes de dígitos consecutivos como "1234" o "9876").
-     *
-     * Antes esta función solo existía como `private fun` dentro de
-     * SetupPinActivity.kt y solo se llamaba desde el botón táctil "OK" del
-     * teclado en pantalla — ni el flujo de tecla física (Key.Enter) del propio
-     * SetupPinActivity, ni el diálogo "Cambiar PIN de Administrador" del
-     * Dashboard, la usaban. Resultado: un admin podía evitar la validación de
-     * PIN débil con un teclado físico durante el setup inicial, y sobre todo
-     * podía cambiar más tarde a un PIN trivial como "1234" sin ninguna
-     * advertencia — debilitando en la práctica justo la protección que el
-     * setup inicial intentaba exigir. Se centraliza acá para que ambos lugares
-     * (y cualquier futuro) validen exactamente igual.
+     * Detecta PINs triviales (todos los dígitos iguales, o secuencias ascendentes/descendentes).
      */
     fun isTrivialPin(pin: String): Boolean {
         if (pin.isEmpty()) return true

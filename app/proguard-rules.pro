@@ -56,6 +56,11 @@
 -keep class org.bouncycastle.jcajce.provider.symmetric.ChaCha$* { *; }
 -keep class org.bouncycastle.jcajce.provider.symmetric.Poly1305$* { *; }
 -keep class org.bouncycastle.jcajce.provider.symmetric.TLSKDF$* { *; }
+# Keep BouncyCastle lightweight Ed25519 classes used directly by SosRelease
+-keep class org.bouncycastle.crypto.params.Ed25519PublicKeyParameters { *; }
+-keep class org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters { *; }
+-keep class org.bouncycastle.crypto.signers.Ed25519Signer { *; }
+-keep class org.bouncycastle.math.ec.rfc8032.Ed25519** { *; }
 -dontwarn org.bouncycastle.**
 
 # Keep LiteRT / TFLite classes for JNI runtime (on-demand Safe Shopping AI models)

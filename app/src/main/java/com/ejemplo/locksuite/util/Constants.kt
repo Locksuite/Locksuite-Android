@@ -13,6 +13,10 @@ object Constants {
     const val PREFS_NAME = "locksuite_secure_prefs"
     const val KEY_PIN_HASH = "pin_hash"
     const val KEY_PIN_SALT = "pin_salt"
+    // Verificador local reforzado (PBKDF2-HMAC-SHA256 120k) separado del par SHA-256 sincronizado
+    // para conservar compatibilidad exacta con admin-backend/functions/pin_security.js y la flota.
+    const val KEY_PIN_LOCAL_HASH = "pin_local_hash"
+    const val KEY_PIN_LOCAL_SALT = "pin_local_salt"
     // Credenciales (PIN + código de recuperación) cuya publicación en la nube CONFIRMÓ el
     // servidor. Si no coincide con lo que hay en el equipo, falta publicar. 1/11/2026, B.104:
     // ver mdm/PinCloudSyncPolicy y FirebaseDeviceSync.ensurePinPublished().

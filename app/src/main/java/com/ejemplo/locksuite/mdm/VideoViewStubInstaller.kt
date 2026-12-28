@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 
 /**
  * Habilita o deshabilita [com.ejemplo.locksuite.ui.stub.VideoViewStubActivity], el stub invisible
- * que reclama `ACTION_VIEW` para tipos MIME `video/*`. Controlado por el switch opcional
+ * que reclama `ACTION_VIEW` para tipos MIME de video. Controlado por el switch opcional
  * `whatsappExternalVideoBlocked` (apagado por defecto).
  */
 object VideoViewStubInstaller {

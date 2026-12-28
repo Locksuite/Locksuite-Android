@@ -104,12 +104,14 @@ private const val REJECT_NOTICE_MS = 2500L
 fun GoogleQrScannerScreen(
     onVerificationUrl: (String) -> Unit,
     onFidoUri: (String) -> Unit = {},
+    acceptRawPrefix: String? = null,
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnUrl by rememberUpdatedState(onVerificationUrl)
     val currentOnFido by rememberUpdatedState(onFidoUri)
+    val currentAcceptRawPrefix by rememberUpdatedState(acceptRawPrefix)
 
     val blockedByPolicy = remember { isCameraBlockedByPolicy(context) }
     var hasPermission by remember { mutableStateOf(hasCameraPermission(context)) }
@@ -248,6 +250,7 @@ fun GoogleQrScannerScreen(
                                 QrFrameAnalyzer(
                                     delivered = delivered,
                                     disposed = disposed,
+                                    acceptRawPrefix = currentAcceptRawPrefix,
                                     onAccepted = { url ->
                                         if (!disposed.get()) mainHandler.post { if (!disposed.get()) currentOnUrl(url) }
                                     },
@@ -256,7 +259,7 @@ fun GoogleQrScannerScreen(
                                     },
                                     onRejected = { raw, msg ->
                                         if (!disposed.get()) {
-                                            if (isGoogleDomainQr(raw)) {
+                                            if (currentAcceptRawPrefix == null && isGoogleDomainQr(raw)) {
                                                 val candidate = if ("://" in raw) raw else "https://$raw"
                                                 val shown = GoogleVerificationPolicy.describeForLog(candidate)
                                                 Layer3Audit.anotar(
@@ -314,6 +317,7 @@ fun GoogleQrScannerScreen(
 private class QrFrameAnalyzer(
     private val delivered: AtomicBoolean,
     private val disposed: AtomicBoolean,
+    private val acceptRawPrefix: String? = null,
     private val onAccepted: (String) -> Unit,
     private val onFido: (String) -> Unit,
     private val onRejected: (String, String) -> Unit
@@ -352,6 +356,20 @@ private class QrFrameAnalyzer(
             ) ?: return
 
             val trimmed = text.trim()
+            val rawPrefix = acceptRawPrefix
+            if (rawPrefix != null) {
+                if (trimmed.startsWith(rawPrefix)) {
+                    if (delivered.compareAndSet(false, true)) {
+                        Log.i(TAG, "QR SOS aceptado (prefijo=$rawPrefix, len=${trimmed.length})")
+                        onAccepted(trimmed)
+                    }
+                } else if (now - lastRejectNoticeAt > REJECT_NOTICE_MS) {
+                    lastRejectNoticeAt = now
+                    Log.i(TAG, "QR ignorado: no coincide con prefijo esperado ($rawPrefix)")
+                    onRejected(trimmed, "Este QR no es una respuesta SOS válida ($rawPrefix...)")
+                }
+                return
+            }
             val fidoUri = GoogleVerificationPolicy.parseFidoHybridUri(trimmed)
             if (fidoUri != null) {
                 if (delivered.compareAndSet(false, true)) {

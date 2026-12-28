@@ -91,6 +91,8 @@ class RomAutoEnrollTest {
                 UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
                 UserManager.DISALLOW_CONTENT_CAPTURE,
                 PolicySpec.RESTRICTION_ASSIST_CONTENT,
+                PolicySpec.RESTRICTION_ADD_CLONE_PROFILE,
+                PolicySpec.RESTRICTION_ADD_PRIVATE_SPACE,
                 UserManager.DISALLOW_CONFIG_WIFI,
                 "no_add_wifi_config",
                 "no_change_wifi_state",
@@ -136,6 +138,8 @@ class RomAutoEnrollTest {
                 UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
                 UserManager.DISALLOW_CONTENT_CAPTURE,
                 PolicySpec.RESTRICTION_ASSIST_CONTENT,
+                PolicySpec.RESTRICTION_ADD_CLONE_PROFILE,
+                PolicySpec.RESTRICTION_ADD_PRIVATE_SPACE,
                 UserManager.DISALLOW_CONFIG_WIFI
             ),
             result

@@ -30,9 +30,15 @@ import com.ejemplo.locksuite.security.PinManager
 import com.ejemplo.locksuite.security.SessionManager
 import com.ejemplo.locksuite.ui.dashboard.DashboardActivity
 import com.ejemplo.locksuite.util.LocaleManager
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SetupPinActivity : ComponentActivity() {
+
+    private val savingPin = java.util.concurrent.atomic.AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,12 +65,22 @@ class SetupPinActivity : ComponentActivity() {
         setContent {
             SetupPinScreen(
                 onPinSet = { pin ->
-                    PinManager.saveAdminPin(this, pin)
-                    
-                    Toast.makeText(this, "PIN de Administrador configurado", Toast.LENGTH_SHORT).show()
-                    SessionManager.openSession()
-                    startActivity(Intent(this, DashboardActivity::class.java))
-                    finish()
+                    if (!savingPin.compareAndSet(false, true)) return@SetupPinScreen
+                    val appCtx = applicationContext
+                    lifecycleScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                PinManager.saveAdminPin(appCtx, pin)
+                            }
+                            Toast.makeText(this@SetupPinActivity, "PIN de Administrador configurado", Toast.LENGTH_SHORT).show()
+                            SessionManager.openSession()
+                            startActivity(Intent(this@SetupPinActivity, DashboardActivity::class.java))
+                            finish()
+                        } catch (e: Exception) {
+                            savingPin.set(false)
+                            Toast.makeText(this@SetupPinActivity, "Error al guardar el PIN: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             )
         }

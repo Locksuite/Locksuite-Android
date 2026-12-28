@@ -21,7 +21,7 @@ import java.util.Locale
  *      dentro de WhatsApp, sin tocar fotos estáticas, PDFs, notas de voz ni chats normales.
  *
  * 3. **Opcional externo (`whatsappExternalVideoBlocked`)**: habilita `VideoViewStubActivity`
- *    para interceptar `ACTION_VIEW` de `video/*`.
+ *    para interceptar `ACTION_VIEW` de tipos MIME de video.
  */
 object WhatsAppMediaPolicy {
 
