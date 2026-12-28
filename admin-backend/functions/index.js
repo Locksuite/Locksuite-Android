@@ -293,6 +293,9 @@ const ALLOWED_COMMANDS = new Set([
   "BLOCK_OUTGOING_BEAM", "UNBLOCK_OUTGOING_BEAM",
   "BLOCK_UNMUTE_MICROPHONE", "UNBLOCK_UNMUTE_MICROPHONE",
   "BLOCK_REMOVE_MANAGED_PROFILE", "UNBLOCK_REMOVE_MANAGED_PROFILE",
+  "BLOCK_ADD_CLONE_PROFILE", "UNBLOCK_ADD_CLONE_PROFILE",
+  "BLOCK_ADD_PRIVATE_SPACE", "UNBLOCK_ADD_PRIVATE_SPACE",
+  "ENABLE_WATERMARK", "DISABLE_WATERMARK",
   // ── DIAGNÓSTICO REMOTO (6/11/2026, B.110) — ver app/diag/ ──
   // COLLECT_DIAGNOSTICS: el celular junta su logcat, los últimos cierres del proceso, el
   //   estado del sistema y el de las apps de `packages` (opcional) y lo sube a

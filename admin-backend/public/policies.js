@@ -279,6 +279,27 @@ window.LOCKSUITE_POLICIES = {
       "off": "UNBLOCK_REMOVE_MANAGED_PROFILE"
     },
     {
+      "field": "addCloneProfileBlocked",
+      "label": "Bloquear crear perfil clonado (Android 14+)",
+      "group": "Restricciones Adicionales",
+      "on": "BLOCK_ADD_CLONE_PROFILE",
+      "off": "UNBLOCK_ADD_CLONE_PROFILE"
+    },
+    {
+      "field": "addPrivateSpaceBlocked",
+      "label": "Bloquear Espacio Privado (Android 15+)",
+      "group": "Restricciones Adicionales",
+      "on": "BLOCK_ADD_PRIVATE_SPACE",
+      "off": "UNBLOCK_ADD_PRIVATE_SPACE"
+    },
+    {
+      "field": "watermarkEnabled",
+      "label": "Marca de agua de protección en pantalla",
+      "group": "Restricciones Adicionales",
+      "on": "ENABLE_WATERMARK",
+      "off": "DISABLE_WATERMARK"
+    },
+    {
       "field": "nokiaKeypadMode",
       "label": "Activar modo teléfono de teclas",
       "group": "Modo Teléfono de Teclas",

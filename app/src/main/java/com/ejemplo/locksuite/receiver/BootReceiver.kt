@@ -100,8 +100,9 @@ class BootReceiver : BroadcastReceiver() {
 
             try {
                 val policyManager = PolicyManager(context)
-                if (!policyManager.isLockSuiteSuspended() &&
-                    policyManager.isKosherLauncherEnabled() && android.provider.Settings.canDrawOverlays(context)) {
+                val wantWatermark = com.ejemplo.locksuite.mdm.WatermarkConfig.isEnabled(context) ||
+                    (!policyManager.isLockSuiteSuspended() && policyManager.isKosherLauncherEnabled())
+                if (wantWatermark && android.provider.Settings.canDrawOverlays(context)) {
                     val watermarkIntent = Intent(context, com.ejemplo.locksuite.service.WatermarkService::class.java)
                     com.ejemplo.locksuite.util.ManagedServiceStarter.start(context, watermarkIntent)
                 }

@@ -400,12 +400,13 @@ class WatchdogForegroundService : Service() {
                 e.printStackTrace()
             }
 
-            // Garantizar que la marca de agua flotante siga ejecutándose si el launcher está activo (solo con pantalla encendida)
+            // Garantizar que la marca de agua flotante siga ejecutándose si está activa o si el launcher está activo
             try {
                 if (isScreenInteractive && (forceServiceRestart || !WatermarkService.isRunning)) {
                     val policyManager = com.ejemplo.locksuite.mdm.PolicyManager(applicationContext)
-                    if (!policyManager.isLockSuiteSuspended() &&
-                        policyManager.isKosherLauncherEnabled() && Settings.canDrawOverlays(applicationContext)) {
+                    val wantWatermark = com.ejemplo.locksuite.mdm.WatermarkConfig.isEnabled(applicationContext) ||
+                        (!policyManager.isLockSuiteSuspended() && policyManager.isKosherLauncherEnabled())
+                    if (wantWatermark && Settings.canDrawOverlays(applicationContext)) {
                         val watermarkIntent = Intent(applicationContext, WatermarkService::class.java)
                         com.ejemplo.locksuite.util.ManagedServiceStarter.start(applicationContext, watermarkIntent)
                     }

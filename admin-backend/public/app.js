@@ -2058,7 +2058,10 @@ saveNameBtn.addEventListener("click", async () => {
             configCellBroadcastsBlocked: ["BLOCK_CONFIG_CELL_BROADCASTS", "UNBLOCK_CONFIG_CELL_BROADCASTS"],
             outgoingBeamBlocked: ["BLOCK_OUTGOING_BEAM", "UNBLOCK_OUTGOING_BEAM"],
             unmuteMicrophoneBlocked: ["BLOCK_UNMUTE_MICROPHONE", "UNBLOCK_UNMUTE_MICROPHONE"],
-            removeManagedProfileBlocked: ["BLOCK_REMOVE_MANAGED_PROFILE", "UNBLOCK_REMOVE_MANAGED_PROFILE"]
+            removeManagedProfileBlocked: ["BLOCK_REMOVE_MANAGED_PROFILE", "UNBLOCK_REMOVE_MANAGED_PROFILE"],
+            addCloneProfileBlocked: ["BLOCK_ADD_CLONE_PROFILE", "UNBLOCK_ADD_CLONE_PROFILE"],
+            addPrivateSpaceBlocked: ["BLOCK_ADD_PRIVATE_SPACE", "UNBLOCK_ADD_PRIVATE_SPACE"],
+            watermarkEnabled: ["ENABLE_WATERMARK", "DISABLE_WATERMARK"]
         } [n];
     if (!i) return;
     const d = a ? i[0] : i[1];
@@ -3251,7 +3254,9 @@ if (savePresetBtn) {
                 no_config_cell_broadcasts: !!dev.configCellBroadcastsBlocked,
                 no_outgoing_beam: !!dev.outgoingBeamBlocked,
                 no_unmute_microphone: !!dev.unmuteMicrophoneBlocked,
-                no_remove_managed_profile: !!dev.removeManagedProfileBlocked
+                no_remove_managed_profile: !!dev.removeManagedProfileBlocked,
+                no_add_clone_profile: !!dev.addCloneProfileBlocked,
+                no_add_private_space: !!dev.addPrivateSpaceBlocked
             },
             cameraDisabled: !!dev.cameraDisabled,
             screenCaptureBlocked: !!dev.screenCaptureBlocked,
@@ -3298,6 +3303,7 @@ if (savePresetBtn) {
             whatsappGroupLinksBlocked: !!dev.whatsappGroupLinksBlocked,
             whatsappExternalVideoBlocked: !!dev.whatsappExternalVideoBlocked,
             spotifyImagesBlocked: !!dev.spotifyImagesBlocked,
+            watermarkEnabled: !!dev.watermarkEnabled,
             mercadoLibreClipsBlocked: dev.mercadoLibreClipsBlocked !== false,
             sheinImagesBlocked: !!dev.sheinImagesBlocked,
             aliExpressImagesBlocked: !!dev.aliExpressImagesBlocked,

@@ -2362,6 +2362,28 @@ class PolicyManager(private val context: Context) {
         setDnsTogglePref(SpotifyMediaPolicy.PREF_KEY, enabled)
 
     // ─────────────────────────────────────────────
+    // MARCA DE AGUA CONFIGURABLE (ESTILO / ESQUINA / OPACIDAD / AVISO)
+    // ─────────────────────────────────────────────
+    fun isWatermarkEnabled(): Boolean = WatermarkConfig.isEnabled(context)
+
+    fun setWatermarkEnabled(enabled: Boolean): Boolean {
+        return try {
+            WatermarkConfig.setEnabled(context, enabled)
+            if (enabled) {
+                com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+            } else if (isLockSuiteSuspended() || !isKosherLauncherEnabled()) {
+                context.stopService(Intent(context, com.ejemplo.locksuite.service.WatermarkService::class.java))
+            } else {
+                com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    // ─────────────────────────────────────────────
     // MERCADO LIBRE CLIPS / MERCADO PLAY (B.163-C)
     // ─────────────────────────────────────────────
     fun isMercadoLibreClipsBlocked(): Boolean =
@@ -3145,6 +3167,10 @@ class PolicyManager(private val context: Context) {
         dataObj.put("whatsappGroupLinksBlocked", isWhatsAppGroupLinksBlocked())
         dataObj.put("whatsappExternalVideoBlocked", isWhatsAppExternalVideoBlocked())
         dataObj.put("spotifyImagesBlocked", isSpotifyImagesBlocked())
+        dataObj.put("watermarkEnabled", isWatermarkEnabled())
+        dataObj.put("watermarkStyle", WatermarkConfig.getStyle(context).name)
+        dataObj.put("watermarkOpacity", WatermarkConfig.getOpacity(context))
+        dataObj.put("watermarkPosition", WatermarkConfig.getPosition(context).name)
         dataObj.put("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked())
         dataObj.put("sheinImagesBlocked", isSheinImagesBlocked())
         dataObj.put("aliExpressImagesBlocked", isAliExpressImagesBlocked())
@@ -3421,6 +3447,18 @@ class PolicyManager(private val context: Context) {
             setWhatsAppGroupLinksBlocked(dataObj.optBoolean("whatsappGroupLinksBlocked", isWhatsAppGroupLinksBlocked()))
             setWhatsAppExternalVideoBlocked(dataObj.optBoolean("whatsappExternalVideoBlocked", isWhatsAppExternalVideoBlocked()))
             setSpotifyImagesBlocked(dataObj.optBoolean("spotifyImagesBlocked", isSpotifyImagesBlocked()))
+            if (dataObj.has("watermarkStyle")) {
+                WatermarkConfig.setStyle(context, WatermarkConfig.Style.from(dataObj.optString("watermarkStyle")))
+            }
+            if (dataObj.has("watermarkOpacity")) {
+                WatermarkConfig.setOpacity(context, dataObj.optInt("watermarkOpacity", WatermarkConfig.DEFAULT_OPACITY))
+            }
+            if (dataObj.has("watermarkPosition")) {
+                WatermarkConfig.setPosition(context, WatermarkConfig.Position.from(dataObj.optString("watermarkPosition")))
+            }
+            if (dataObj.has("watermarkEnabled")) {
+                setWatermarkEnabled(dataObj.optBoolean("watermarkEnabled", isWatermarkEnabled()))
+            }
             setMercadoLibreClipsBlocked(dataObj.optBoolean("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked()))
             setSheinImagesBlocked(dataObj.optBoolean("sheinImagesBlocked", isSheinImagesBlocked()))
             setAliExpressImagesBlocked(dataObj.optBoolean("aliExpressImagesBlocked", isAliExpressImagesBlocked()))
@@ -5058,7 +5096,11 @@ class PolicyManager(private val context: Context) {
         // reafirmarHomeSiHaceFalta().
         safely { PrefsHelper.getMdmPrefs(context).edit().remove(KEY_HOME_PPA_TS).apply() }
         safely {
-            context.stopService(Intent(context, com.ejemplo.locksuite.service.WatermarkService::class.java))
+            if (WatermarkConfig.isEnabled(context)) {
+                com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+            } else {
+                context.stopService(Intent(context, com.ejemplo.locksuite.service.WatermarkService::class.java))
+            }
         }
 
         // Protecciones anti-manipulación (decisión del 16/8/2026: se levantan)

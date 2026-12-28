@@ -91,6 +91,8 @@ object PolicySpec {
      * y la interfaz se guía por `minSdk = 35`.
      */
     const val RESTRICTION_ASSIST_CONTENT = "no_assist_content"
+    const val RESTRICTION_ADD_CLONE_PROFILE = "no_add_clone_profile"
+    const val RESTRICTION_ADD_PRIVATE_SPACE = "no_add_private_space"
 
     /**
      * Restricciones que A Bloq maneja y LockSuite no tenía. A Bloq cubre 39 constantes
@@ -313,6 +315,26 @@ object PolicySpec {
             blockCommand = "BLOCK_REMOVE_MANAGED_PROFILE",
             unblockCommand = "UNBLOCK_REMOVE_MANAGED_PROFILE",
             reportField = "removeManagedProfileBlocked"
+        ),
+        ExtraRestriction(
+            id = "addCloneProfile",
+            restriction = RESTRICTION_ADD_CLONE_PROFILE,
+            label = "Bloquear crear perfil clonado",
+            description = "Impide crear aplicaciones clonadas o perfiles duales en Android 14+.",
+            minSdk = 34,
+            blockCommand = "BLOCK_ADD_CLONE_PROFILE",
+            unblockCommand = "UNBLOCK_ADD_CLONE_PROFILE",
+            reportField = "addCloneProfileBlocked"
+        ),
+        ExtraRestriction(
+            id = "addPrivateSpace",
+            restriction = RESTRICTION_ADD_PRIVATE_SPACE,
+            label = "Bloquear Espacio Privado",
+            description = "Impide crear un Espacio Privado paralelo sin filtrar en Android 15+.",
+            minSdk = 35,
+            blockCommand = "BLOCK_ADD_PRIVATE_SPACE",
+            unblockCommand = "UNBLOCK_ADD_PRIVATE_SPACE",
+            reportField = "addPrivateSpaceBlocked"
         )
     )
 

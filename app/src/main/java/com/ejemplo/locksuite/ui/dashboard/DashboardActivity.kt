@@ -1324,6 +1324,26 @@ fun PoliciesTabContent(context: Context) {
                         }
                     ),
                     PolicySwitchItem(
+                        key = "watermarkEnabled",
+                        label = "Marca de agua de protección en pantalla (aviso rojo si se suspende)",
+                        isChecked = policyManager.isWatermarkEnabled(),
+                        onCheckedChange = {
+                            if (it && !android.provider.Settings.canDrawOverlays(context)) {
+                                try {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            android.net.Uri.parse("package:${context.packageName}")
+                                        )
+                                    )
+                                } catch (_: Exception) {}
+                            }
+                            policyManager.setWatermarkEnabled(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
                         key = "assistantBlocked",
                         label = "Bloquear Asistente / Gemini / Circle to Search",
                         isChecked = policyManager.isAssistantBlocked(),

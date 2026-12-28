@@ -414,6 +414,8 @@ class CommandProcessor(private val context: Context) {
                 "UNBLOCK_WHATSAPP_EXTERNAL_VIDEO" -> policyManager.setWhatsAppExternalVideoBlocked(false)
                 "BLOCK_SPOTIFY_IMAGES" -> policyManager.setSpotifyImagesBlocked(true)
                 "UNBLOCK_SPOTIFY_IMAGES" -> policyManager.setSpotifyImagesBlocked(false)
+                "ENABLE_WATERMARK" -> policyManager.setWatermarkEnabled(true)
+                "DISABLE_WATERMARK" -> policyManager.setWatermarkEnabled(false)
                 "BLOCK_MERCADOLIBRE_CLIPS" -> policyManager.setMercadoLibreClipsBlocked(true)
                 "UNBLOCK_MERCADOLIBRE_CLIPS" -> policyManager.setMercadoLibreClipsBlocked(false)
                 "BLOCK_SHEIN_IMAGES" -> policyManager.setSheinImagesBlocked(true)

@@ -195,6 +195,8 @@ object EnrollmentProfiles {
         UserManager.DISALLOW_CONFIG_PRIVATE_DNS to true,
         UserManager.DISALLOW_CONTENT_CAPTURE to true,
         PolicySpec.RESTRICTION_ASSIST_CONTENT to true,
+        PolicySpec.RESTRICTION_ADD_CLONE_PROFILE to true,
+        PolicySpec.RESTRICTION_ADD_PRIVATE_SPACE to true,
         UserManager.DISALLOW_CONFIG_TETHERING to false,
         UserManager.DISALLOW_SET_WALLPAPER to false,
         UserManager.DISALLOW_CONFIG_LOCALE to false,
@@ -259,12 +261,16 @@ object EnrollmentProfiles {
         "screenCaptureBlocked" to false,
         "statusBarDisabled" to false,
         "persistentNotificationsEnabled" to false,
+        "watermarkEnabled" to false,
         "keyguardDisabled" to false,
         "iabFinderEnabled" to true,
         "iabFinderSimulation" to false
     )
 
-    private val BASE_RESTRICTIONS: Map<String, Boolean> = ANTI_TAMPER
+    private val BASE_RESTRICTIONS: Map<String, Boolean> = ANTI_TAMPER + mapOf(
+        PolicySpec.RESTRICTION_ADD_CLONE_PROFILE to false,
+        PolicySpec.RESTRICTION_ADD_PRIVATE_SPACE to false
+    )
 
     private val BASE_SWITCHES: Map<String, Boolean> = mapOf(
         "playStoreAppBlocked" to false,
@@ -290,6 +296,7 @@ object EnrollmentProfiles {
         "safeShoppingMercadoLibre" to false,
         "safeShoppingShein" to false,
         "safeShoppingAliExpress" to false,
+        "watermarkEnabled" to false,
         "geminiMessagesBlocked" to true,
         "santanderBlocked" to true,
         "bootGateEnabled" to true,
