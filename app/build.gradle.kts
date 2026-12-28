@@ -29,7 +29,7 @@ android {
             val props = Properties()
             val f = project.rootProject.file("local.properties")
             if (f.exists()) f.inputStream().use { props.load(it) }
-            val defaultSosPubKey = "9sKiNxHll0srOl+nWtQjkHBtQ16A3oHEIoqZC1zMj1I="
+            val defaultSosPubKey = "us6o/uoB46mJYeJHGjgWOU6q7dqY9T8TFhUjbc65k5w="
             val sosPubKey = props.getProperty("SOS_RELEASE_PUBKEY", defaultSosPubKey).ifBlank { defaultSosPubKey }
             buildConfigField("String", "SOS_RELEASE_PUBKEY", "\"$sosPubKey\"")
         }
