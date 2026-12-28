@@ -414,6 +414,11 @@ class WatchdogForegroundService : Service() {
                 e.printStackTrace()
             }
 
+            // Sincronizar observadores de limpieza de videos/GIFs de WhatsApp (acoplado a whatsappMediaBalancedBlocked)
+            try {
+                com.ejemplo.locksuite.mdm.WhatsAppMediaCleaner.sync(applicationContext)
+            } catch (_: Throwable) {}
+
 
             // Re-imponer "DNS Privado = Desactivado" cada 60s (o 30 min si DISALLOW_CONFIG_PRIVATE_DNS está cubierto).
             // B.133: separar `lastPrivateDnsCheckAt` (chequeo de 60 s) de `lastPrivateDnsEnforceTime` (30 min),

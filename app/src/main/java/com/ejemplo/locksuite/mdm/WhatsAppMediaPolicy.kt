@@ -1,5 +1,7 @@
 package com.ejemplo.locksuite.mdm
 
+import android.os.Environment
+import java.io.File
 import java.util.Locale
 
 /**
@@ -13,8 +15,13 @@ import java.util.Locale
  *
  * 2. **Equilibrado (PDFs, fotos y audios SÍ / videos y GIFs NO)**:
  *    - DNS: bloquea `tenor.com`, `tenor.googleapis.com` y `giphy.com`.
+ *    - Limpieza de carpetas (`WhatsAppMediaCleaner`): borra videos y GIFs que llegan a
+ *      `WhatsApp Video` y `WhatsApp Animated Gifs` (incluidas `Sent` y `Private`).
  *    - Capa 3 (Accesibilidad): rebota el visor/reproductor de video y el selector de GIFs
  *      dentro de WhatsApp, sin tocar fotos estáticas, PDFs, notas de voz ni chats normales.
+ *
+ * 3. **Opcional externo (`whatsappExternalVideoBlocked`)**: habilita `VideoViewStubActivity`
+ *    para interceptar `ACTION_VIEW` de `video/*`.
  */
 object WhatsAppMediaPolicy {
 
@@ -29,6 +36,47 @@ object WhatsAppMediaPolicy {
     const val CMD_BLOCK_BALANCED = "BLOCK_WHATSAPP_MEDIA_BALANCED"
     const val CMD_UNBLOCK_BALANCED = "UNBLOCK_WHATSAPP_MEDIA_BALANCED"
     const val DEFAULT_BALANCED = false
+
+    const val PREF_EXTERNAL_VIDEO = "whatsapp_block_video_intents"
+    const val FIELD_EXTERNAL_VIDEO = "whatsappExternalVideoBlocked"
+    const val CMD_BLOCK_EXTERNAL_VIDEO = "BLOCK_WHATSAPP_EXTERNAL_VIDEO"
+    const val CMD_UNBLOCK_EXTERNAL_VIDEO = "UNBLOCK_WHATSAPP_EXTERNAL_VIDEO"
+    const val DEFAULT_EXTERNAL_VIDEO = false
+
+    private val WHATSAPP_PACKAGES = listOf("com.whatsapp", "com.whatsapp.w4b")
+    val VIDEO_GIF_EXTENSIONS = setOf("mp4", "3gp", "mkv", "mov", "avi", "webm", "gif")
+
+    fun isVideoOrGifFileName(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase(Locale.ROOT) in VIDEO_GIF_EXTENSIONS
+
+    fun mediaFolders(): List<File> {
+        val ext = try { Environment.getExternalStorageDirectory() } catch (_: Throwable) { null } ?: return emptyList()
+        val roots = ArrayList<File>(8)
+        for (pkg in WHATSAPP_PACKAGES) {
+            val label = if (pkg == "com.whatsapp.w4b") "WhatsApp Business" else "WhatsApp"
+            val videoLabel = if (pkg == "com.whatsapp.w4b") "WhatsApp Business Video" else "WhatsApp Video"
+            val gifLabel = if (pkg == "com.whatsapp.w4b") "WhatsApp Business Animated Gifs" else "WhatsApp Animated Gifs"
+
+            val modernBase = File(ext, "Android/media/$pkg/$label/Media")
+            roots.add(File(modernBase, videoLabel))
+            roots.add(File(modernBase, gifLabel))
+
+            val legacyBase = File(ext, "$label/Media")
+            roots.add(File(legacyBase, videoLabel))
+            roots.add(File(legacyBase, gifLabel))
+        }
+        val out = LinkedHashSet<File>()
+        for (dir in roots) {
+            if (dir.isDirectory) {
+                out.add(dir)
+                val sent = File(dir, "Sent")
+                if (sent.isDirectory) out.add(sent)
+                val priv = File(dir, "Private")
+                if (priv.isDirectory) out.add(priv)
+            }
+        }
+        return out.toList()
+    }
 
     private val MEDIA_HOST_REGEX =
         Regex("^media[a-z0-9-]*\\.(?:[a-z0-9-]+\\.)*whatsapp\\.net$")

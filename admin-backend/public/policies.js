@@ -587,6 +587,27 @@ window.LOCKSUITE_POLICIES = {
       "off": "UNBLOCK_WHATSAPP_MEDIA_BALANCED"
     },
     {
+      "field": "whatsappGroupLinksBlocked",
+      "label": "Bloquear enlaces a grupos (WhatsApp)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_WHATSAPP_GROUP_LINKS",
+      "off": "UNBLOCK_WHATSAPP_GROUP_LINKS"
+    },
+    {
+      "field": "whatsappExternalVideoBlocked",
+      "label": "Bloquear apertura externa de videos",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_WHATSAPP_EXTERNAL_VIDEO",
+      "off": "UNBLOCK_WHATSAPP_EXTERNAL_VIDEO"
+    },
+    {
+      "field": "spotifyImagesBlocked",
+      "label": "Bloquear imágenes/Canvas en Spotify (DNS)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_SPOTIFY_IMAGES",
+      "off": "UNBLOCK_SPOTIFY_IMAGES"
+    },
+    {
       "field": "assistantBlocked",
       "label": "Bloquear Asistente / Gemini / Circle to Search",
       "group": "Filtros de Servicios",

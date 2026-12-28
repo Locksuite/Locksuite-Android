@@ -759,6 +759,8 @@ class KosherVpnService : VpnService() {
     @Volatile private var cachedMlClipsBlocked = com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.DEFAULT_ENABLED
     @Volatile private var cachedSheinImagesBlocked = com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.DEFAULT_SHEIN
     @Volatile private var cachedAliExpressImagesBlocked = com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.DEFAULT_ALIEXPRESS
+    @Volatile private var cachedSpotifyImagesBlocked = com.ejemplo.locksuite.mdm.SpotifyMediaPolicy.DEFAULT_ENABLED
+    @Volatile private var cachedWaGroupLinksBlocked = com.ejemplo.locksuite.mdm.WhatsAppGroupLinkPolicy.DEFAULT_ENABLED
     @Volatile private var cachedSurgicalPlayActive = false
     private val validatedByNetworkHandle = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
     private var hotPrefsListenerRegistered = false
@@ -780,6 +782,8 @@ class KosherVpnService : VpnService() {
             key == com.ejemplo.locksuite.mdm.MercadoLibreClipsPolicy.PREF_KEY ||
             key == com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_SHEIN ||
             key == com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_ALIEXPRESS ||
+            key == com.ejemplo.locksuite.mdm.SpotifyMediaPolicy.PREF_KEY ||
+            key == com.ejemplo.locksuite.mdm.WhatsAppGroupLinkPolicy.PREF_KEY ||
             key == "surgical_play_active" ||
             key == "play_store_mode" ||
             key == "locksuite_suspended"
@@ -822,6 +826,8 @@ class KosherVpnService : VpnService() {
             cachedMlClipsBlocked = policyManager.isMercadoLibreClipsBlocked()
             cachedSheinImagesBlocked = policyManager.isSheinImagesBlockedEffective()
             cachedAliExpressImagesBlocked = policyManager.isAliExpressImagesBlockedEffective()
+            cachedSpotifyImagesBlocked = policyManager.isSpotifyImagesBlockedEffective()
+            cachedWaGroupLinksBlocked = policyManager.isWhatsAppGroupLinksBlockedEffective()
             cachedSurgicalPlayActive = com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isActive(this)
         } catch (_: Exception) { }
     }
@@ -1559,6 +1565,34 @@ class KosherVpnService : VpnService() {
             com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.isAliExpressBlockedMediaDomain(queriedDomain)
         ) {
             android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES ALIEXPRESS (DNS): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de portadas, videos y Canvas en Spotify (conserva el audio en scdn.co).
+        if (cachedSpotifyImagesBlocked &&
+            com.ejemplo.locksuite.mdm.SpotifyMediaPolicy.isBlockedMediaDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES SPOTIFY (DNS): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de enlaces de invitación a grupos de WhatsApp (chat.whatsapp.com).
+        if (cachedWaGroupLinksBlocked &&
+            com.ejemplo.locksuite.mdm.WhatsAppGroupLinkPolicy.isBlockedDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO ENLACE DE GRUPO WHATSAPP (DNS): $queriedDomain")
             com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
                 queriedDomain,
                 logPackage,

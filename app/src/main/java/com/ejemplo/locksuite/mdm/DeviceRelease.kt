@@ -137,6 +137,8 @@ object DeviceRelease {
             android.util.Log.w(TAG, "No se pudieron cancelar alarmas de ProcessHealth: ${e.message}")
         }
         try {
+            com.ejemplo.locksuite.mdm.WhatsAppMediaCleaner.stop()
+            com.ejemplo.locksuite.mdm.VideoViewStubInstaller.apply(appCtx, false)
             appCtx.stopService(Intent(appCtx, com.ejemplo.locksuite.service.KosherVpnService::class.java))
             appCtx.stopService(Intent(appCtx, com.ejemplo.locksuite.service.WatchdogForegroundService::class.java))
             appCtx.stopService(Intent(appCtx, com.ejemplo.locksuite.service.WatermarkService::class.java))

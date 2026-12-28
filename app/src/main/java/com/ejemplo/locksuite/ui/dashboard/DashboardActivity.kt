@@ -1272,6 +1272,53 @@ fun PoliciesTabContent(context: Context) {
                         isChecked = policyManager.isWhatsAppMediaBalancedBlocked(),
                         onCheckedChange = {
                             policyManager.setWhatsAppMediaBalancedBlocked(it)
+                            if (it && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+                                !com.ejemplo.locksuite.mdm.WhatsAppMediaCleaner.hasAllFilesAccess(context)
+                            ) {
+                                try {
+                                    val intent = android.content.Intent(
+                                        android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        android.net.Uri.parse("package:${context.packageName}")
+                                    )
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    try {
+                                        context.startActivity(
+                                            android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                        )
+                                    } catch (_: Exception) {}
+                                }
+                            }
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "whatsappGroupLinksBlocked",
+                        label = "Bloquear enlaces a grupos de WhatsApp (chat.whatsapp.com)",
+                        isChecked = policyManager.isWhatsAppGroupLinksBlocked(),
+                        onCheckedChange = {
+                            policyManager.setWhatsAppGroupLinksBlocked(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "whatsappExternalVideoBlocked",
+                        label = "Bloquear apertura externa de videos (stub video/*)",
+                        isChecked = policyManager.isWhatsAppExternalVideoBlocked(),
+                        onCheckedChange = {
+                            policyManager.setWhatsAppExternalVideoBlocked(it)
+                            refreshKey++
+                            true
+                        }
+                    ),
+                    PolicySwitchItem(
+                        key = "spotifyImagesBlocked",
+                        label = "Bloquear portadas, videos y Canvas en Spotify (DNS)",
+                        isChecked = policyManager.isSpotifyImagesBlocked(),
+                        onCheckedChange = {
+                            policyManager.setSpotifyImagesBlocked(it)
                             refreshKey++
                             true
                         }

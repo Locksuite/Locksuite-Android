@@ -2295,8 +2295,71 @@ class PolicyManager(private val context: Context) {
     fun isWhatsAppMediaBalancedBlocked(): Boolean =
         PrefsHelper.getMdmPrefs(context).getBoolean(WhatsAppMediaPolicy.PREF_BALANCED, WhatsAppMediaPolicy.DEFAULT_BALANCED)
 
-    fun setWhatsAppMediaBalancedBlocked(enabled: Boolean): Boolean =
-        setDnsTogglePref(WhatsAppMediaPolicy.PREF_BALANCED, enabled)
+    fun setWhatsAppMediaBalancedBlocked(enabled: Boolean): Boolean {
+        val ok = setDnsTogglePref(WhatsAppMediaPolicy.PREF_BALANCED, enabled)
+        try {
+            WhatsAppMediaCleaner.sync(context)
+        } catch (_: Throwable) {}
+        return ok
+    }
+
+    // ─────────────────────────────────────────────
+    // WHATSAPP — ENLACES DE GRUPOS (DNS) Y BLOQUEO DE VIDEO EXTERNO (STUB)
+    // ─────────────────────────────────────────────
+    fun isWhatsAppGroupLinksBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(
+            WhatsAppGroupLinkPolicy.PREF_KEY,
+            WhatsAppGroupLinkPolicy.DEFAULT_ENABLED
+        )
+
+    fun isWhatsAppGroupLinksBlockedEffective(): Boolean =
+        WhatsAppGroupLinkPolicy.isEffectivelyActive(
+            switchEnabled = isWhatsAppGroupLinksBlocked(),
+            lockSuiteSuspended = isLockSuiteSuspended(),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+
+    fun setWhatsAppGroupLinksBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(WhatsAppGroupLinkPolicy.PREF_KEY, enabled)
+
+    fun isWhatsAppExternalVideoBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(
+            WhatsAppMediaPolicy.PREF_EXTERNAL_VIDEO,
+            WhatsAppMediaPolicy.DEFAULT_EXTERNAL_VIDEO
+        )
+
+    fun setWhatsAppExternalVideoBlocked(enabled: Boolean): Boolean {
+        if (deferIfSuspended(WhatsAppMediaPolicy.PREF_EXTERNAL_VIDEO, enabled)) return true
+        return try {
+            PrefsHelper.getMdmPrefs(context).edit()
+                .putBoolean(WhatsAppMediaPolicy.PREF_EXTERNAL_VIDEO, enabled)
+                .apply()
+            VideoViewStubInstaller.apply(context, enabled)
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    // SPOTIFY — BLOQUEO DNS DE PORTADAS, VIDEO Y CANVAS (AUDIO INTACTO)
+    // ─────────────────────────────────────────────
+    fun isSpotifyImagesBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(
+            SpotifyMediaPolicy.PREF_KEY,
+            SpotifyMediaPolicy.DEFAULT_ENABLED
+        )
+
+    fun isSpotifyImagesBlockedEffective(): Boolean =
+        SpotifyMediaPolicy.isEffectivelyActive(
+            switchEnabled = isSpotifyImagesBlocked(),
+            lockSuiteSuspended = isLockSuiteSuspended(),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+
+    fun setSpotifyImagesBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(SpotifyMediaPolicy.PREF_KEY, enabled)
 
     // ─────────────────────────────────────────────
     // MERCADO LIBRE CLIPS / MERCADO PLAY (B.163-C)
@@ -2407,6 +2470,9 @@ class PolicyManager(private val context: Context) {
         if (deferIfSuspended(prefKey, enabled)) return true
         return try {
             PrefsHelper.getMdmPrefs(context).edit().putBoolean(prefKey, enabled).apply()
+            try {
+                com.ejemplo.locksuite.service.KosherVpnService.syncHotPolicyCacheNow()
+            } catch (_: Exception) {}
             if (enabled) {
                 try {
                     com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context)
@@ -3076,6 +3142,9 @@ class PolicyManager(private val context: Context) {
         dataObj.put("assistantBlocked", isAssistantBlocked())
         dataObj.put("whatsappMediaStrictBlocked", isWhatsAppMediaStrictBlocked())
         dataObj.put("whatsappMediaBalancedBlocked", isWhatsAppMediaBalancedBlocked())
+        dataObj.put("whatsappGroupLinksBlocked", isWhatsAppGroupLinksBlocked())
+        dataObj.put("whatsappExternalVideoBlocked", isWhatsAppExternalVideoBlocked())
+        dataObj.put("spotifyImagesBlocked", isSpotifyImagesBlocked())
         dataObj.put("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked())
         dataObj.put("sheinImagesBlocked", isSheinImagesBlocked())
         dataObj.put("aliExpressImagesBlocked", isAliExpressImagesBlocked())
@@ -3349,6 +3418,9 @@ class PolicyManager(private val context: Context) {
             setAssistantBlocked(dataObj.optBoolean("assistantBlocked", isAssistantBlocked()))
             setWhatsAppMediaStrictBlocked(dataObj.optBoolean("whatsappMediaStrictBlocked", isWhatsAppMediaStrictBlocked()))
             setWhatsAppMediaBalancedBlocked(dataObj.optBoolean("whatsappMediaBalancedBlocked", isWhatsAppMediaBalancedBlocked()))
+            setWhatsAppGroupLinksBlocked(dataObj.optBoolean("whatsappGroupLinksBlocked", isWhatsAppGroupLinksBlocked()))
+            setWhatsAppExternalVideoBlocked(dataObj.optBoolean("whatsappExternalVideoBlocked", isWhatsAppExternalVideoBlocked()))
+            setSpotifyImagesBlocked(dataObj.optBoolean("spotifyImagesBlocked", isSpotifyImagesBlocked()))
             setMercadoLibreClipsBlocked(dataObj.optBoolean("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked()))
             setSheinImagesBlocked(dataObj.optBoolean("sheinImagesBlocked", isSheinImagesBlocked()))
             setAliExpressImagesBlocked(dataObj.optBoolean("aliExpressImagesBlocked", isAliExpressImagesBlocked()))
@@ -4198,6 +4270,8 @@ class PolicyManager(private val context: Context) {
         // Auto-curación de apps esenciales/libres (Archivos, Grabadora, Google Chat, Video)
         healRestrictedEssentialApps()
         syncSafeShoppingComponents()
+        safely { WhatsAppMediaCleaner.sync(context) }
+        safely { VideoViewStubInstaller.apply(context, isWhatsAppExternalVideoBlocked()) }
         timer.mark("permisos y auto-curación")
 
         if (prefs.getBoolean("locksuite_purged", false) || isLockSuiteSuspended()) return
@@ -4994,6 +5068,8 @@ class PolicyManager(private val context: Context) {
         safely { dpm.setPermittedAccessibilityServices(adminComponent, null) }
         safely { clearFrpPolicy() }
         safely { clearChromeManagedRestrictions() }
+        safely { WhatsAppMediaCleaner.stop() }
+        safely { VideoViewStubInstaller.apply(context, false) }
         safely { KnoxHardening.setFactoryResetBlocked(context, false) }
 
         // Cortar el filtro de red
@@ -5120,6 +5196,8 @@ class PolicyManager(private val context: Context) {
         }
 
         // Reset hardware
+        safely { WhatsAppMediaCleaner.stop() }
+        safely { VideoViewStubInstaller.apply(context, false) }
         setCameraDisabled(false)
         setKeyguardDisabled(false)
         setStatusBarDisabled(false)

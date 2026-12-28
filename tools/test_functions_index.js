@@ -163,11 +163,13 @@ const fakeAdmin = {
   }),
 };
 const fakeHttps = { onRequest: (opts, handler) => { handler.__opts = opts; return handler; } };
+const fakeScheduler = { onSchedule: (opts, handler) => { handler.__opts = opts; return handler; } };
 
 const origLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === "firebase-admin") return fakeAdmin;
   if (request === "firebase-functions/v2/https") return fakeHttps;
+  if (request === "firebase-functions/v2/scheduler") return fakeScheduler;
   return origLoad.apply(this, arguments);
 };
 const fn = require(path.join(FN_DIR, "index.js"));
