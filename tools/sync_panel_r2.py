@@ -70,6 +70,7 @@ def cache_control_for(rel_posix: str) -> str:
         or lower == "firebase-config.js"
         or lower == "version.txt"
         or lower == "instalar_locksuite.bat"
+        or (lower.startswith("installer/") and lower.endswith((".html", ".js", ".css")))
     ):
         return "no-cache, must-revalidate"
     return "public, max-age=300"

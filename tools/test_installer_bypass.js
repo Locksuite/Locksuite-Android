@@ -1,10 +1,27 @@
 'use strict';
 
 const assert = require('assert');
+const { spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+
+function findPosixSh() {
+    const candidates = [
+        'sh',
+        'C:\\Users\\israe\\AppData\\Local\\hermes\\git\\bin\\sh.exe',
+        'C:\\Program Files\\Git\\bin\\sh.exe',
+        'C:\\Program Files (x86)\\Git\\bin\\sh.exe'
+    ];
+    for (const cand of candidates) {
+        const res = spawnSync(cand, ['-c', 'echo ok'], { encoding: 'utf8' });
+        if (!res.error && res.status === 0 && (res.stdout || '').trim() === 'ok') {
+            return cand;
+        }
+    }
+    return null;
+}
 
 async function main() {
     const modPath = path.resolve(__dirname, '../admin-backend/public/installer/js/bypass-logic.js');
@@ -197,6 +214,8 @@ async function main() {
         assert.strictEqual(logic.classifyDpmError('java.lang.IllegalStateException: Not allowed to set the device owner because there are already several users on the device'), 'multiple_users');
         assert.strictEqual(logic.classifyDpmError('java.lang.IllegalArgumentException: Unknown admin: ComponentInfo{...}'), 'unknown_admin');
         assert.strictEqual(logic.classifyDpmError('java.lang.SecurityException: Neither user 2000 nor current process has permission'), 'security_restriction');
+        assert.strictEqual(logic.classifyDpmError("java.lang.RuntimeException: Can't set package ComponentInfo{com.ejemplo.locksuite/com.ejemplo.locksuite.receiver.DeviceAdminReceiver} as device owner."), 'cant_set_owner');
+        assert.strictEqual(logic.classifyDpmError('Cannot set com.ejemplo.locksuite as device owner.'), 'cant_set_owner');
         assert.strictEqual(logic.classifyDpmError(''), 'unknown');
     });
 
@@ -523,7 +542,207 @@ async function main() {
         assert.strictEqual(pAcc.restoredOk, false);
     });
 
-    // 14. Embedded SetupHelper DEX integrity
+    // 14. POSIX sh syntax validation + simulated end-to-end execution of atomic command
+    const shBin = findPosixSh();
+    if (!shBin) {
+        throw new Error('No POSIX sh binary found to validate buildAtomicSetupBypassCommand()');
+    }
+
+    test('buildAtomicSetupBypassCommand passes static lint and real POSIX sh -n', () => {
+        const cmd = logic.buildAtomicSetupBypassCommand({
+            dexPath: '/data/local/tmp/.locksuite_setup_helper.dex',
+            targetPackage: 'com.ejemplo.locksuite',
+            deviceAdmin: '.receiver.DeviceAdminReceiver',
+            userId: 0
+        });
+        assert.ok(!/\b(then|else|do)\s*;/.test(cmd), `Invalid POSIX syntax token (then;/else;/do;) in: ${cmd}`);
+        const syntaxRes = spawnSync(shBin, ['-n'], { input: cmd, encoding: 'utf8' });
+        assert.strictEqual(
+            syntaxRes.status,
+            0,
+            `sh -n failed (exit ${syntaxRes.status}): ${syntaxRes.stderr || syntaxRes.stdout}`
+        );
+    });
+
+    function runAtomicWithStubs(stubFunctions) {
+        const cmd = logic.buildAtomicSetupBypassCommand({
+            dexPath: '/data/local/tmp/.locksuite_setup_helper.dex',
+            targetPackage: 'com.ejemplo.locksuite',
+            deviceAdmin: '.receiver.DeviceAdminReceiver',
+            userId: 0
+        });
+        const script = `${stubFunctions}\n${cmd}\n`;
+        const res = spawnSync(shBin, ['-c', script], { encoding: 'utf8' });
+        assert.strictEqual(res.status, 0, `Simulated sh exited ${res.status}: ${res.stderr}\n${res.stdout}`);
+        return logic.parseAtomicSetupBypassOutput(`${res.stdout || ''}\n${res.stderr || ''}`);
+    }
+
+    test('atomic Setup-State command succeeds end-to-end in POSIX sh (happy path + stubs)', () => {
+        const parsed = runAtomicWithStubs(`
+            chmod() { return 0; }
+            rm() { return 0; }
+            settings() {
+                if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                return 0;
+            }
+            app_process() {
+                echo "LOCKSUITE_SETUP_OK:$3"
+                return 0
+            }
+            dpm() {
+                echo "Success: Device owner set to package com.ejemplo.locksuite"
+                return 0
+            }
+        `);
+        assert.strictEqual(parsed.ok, true);
+        assert.strictEqual(parsed.stage, 'dpm_attempted');
+        assert.strictEqual(parsed.dpmCode, 'success');
+        assert.strictEqual(parsed.f1Ok, true);
+        assert.strictEqual(parsed.f2Ok, true);
+        assert.strictEqual(parsed.restoredOk, true);
+    });
+
+    test('atomic Setup-State command handles multiline ART warnings on F1 and F2', () => {
+        const parsed = runAtomicWithStubs(`
+            chmod() { return 0; }
+            rm() { return 0; }
+            settings() {
+                if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                return 0;
+            }
+            app_process() {
+                echo "WARNING: linker warning line 1" >&2
+                echo "WARNING: ART dex2oat note line 2" >&2
+                echo "LOCKSUITE_SETUP_OK:$3"
+                return 0
+            }
+            dpm() {
+                echo "Success: Device owner set to package com.ejemplo.locksuite"
+                return 0
+            }
+        `);
+        assert.strictEqual(parsed.ok, true);
+        assert.strictEqual(parsed.f1Ok, true);
+        assert.strictEqual(parsed.f2Ok, true);
+        assert.strictEqual(parsed.restoredOk, true);
+    });
+
+    test('atomic Setup-State command handles Xiaomi PUT0 SecurityException', () => {
+        const parsed = runAtomicWithStubs(`
+            chmod() { return 0; }
+            rm() { return 0; }
+            settings() {
+                if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                echo "java.lang.SecurityException: Permission denial: writing to settings requires:android.permission.WRITE_SECURE_SETTINGS" >&2
+                return 255;
+            }
+        `);
+        assert.strictEqual(parsed.ok, false);
+        assert.strictEqual(parsed.stage, 'put0_fail');
+        assert.strictEqual(parsed.isXiaomiSecurityBlock, true);
+        assert.strictEqual(parsed.restoredOk, true);
+    });
+
+    test('atomic Setup-State command restores user_setup_complete on helper failure', () => {
+        const parsed = runAtomicWithStubs(`
+            chmod() { return 0; }
+            rm() { return 0; }
+            settings() {
+                if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                return 0;
+            }
+            app_process() {
+                echo "LOCKSUITE_SETUP_ERR:java.lang.SecurityException:denied" >&2
+                return 1
+            }
+            dpm() {
+                echo "SHOULD_NOT_RUN"
+                return 0
+            }
+        `);
+        assert.strictEqual(parsed.ok, false);
+        assert.strictEqual(parsed.stage, 'helper_fail');
+        assert.strictEqual(parsed.f1Ok, false);
+        assert.strictEqual(parsed.restoredOk, false);
+        assert.ok(!parsed.dpmOutput.includes('SHOULD_NOT_RUN'));
+    });
+
+    test('atomic Setup-State command retries full component on Unknown admin', () => {
+        const parsed = runAtomicWithStubs(`
+            chmod() { return 0; }
+            rm() { return 0; }
+            settings() {
+                if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                return 0;
+            }
+            app_process() { echo "LOCKSUITE_SETUP_OK:$3"; return 0; }
+            dpm() {
+                case "$4" in
+                    */.receiver.DeviceAdminReceiver) echo "Unknown admin: $4"; return 1 ;;
+                    */com.ejemplo.locksuite.receiver.DeviceAdminReceiver) echo "Success: Device owner set to package com.ejemplo.locksuite"; return 0 ;;
+                esac
+                return 1
+            }
+        `);
+        assert.strictEqual(parsed.ok, true);
+        assert.strictEqual(parsed.dpmCode, 'success');
+        assert.strictEqual(parsed.restoredOk, true);
+    });
+
+    test('atomic Setup-State command falls back to cmd device_policy when dpm is missing', () => {
+        const parsed = runAtomicWithStubs(`
+            chmod() { return 0; }
+            rm() { return 0; }
+            settings() {
+                if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                return 0;
+            }
+            app_process() { echo "LOCKSUITE_SETUP_OK:$3"; return 0; }
+            dpm() { echo "dpm: not found" >&2; return 127; }
+            cmd() {
+                if [ "$1" = "device_policy" ] && [ "$2" = "set-device-owner" ]; then
+                    echo "Success: Device owner set to package com.ejemplo.locksuite"
+                    return 0
+                fi
+                return 1
+            }
+        `);
+        assert.strictEqual(parsed.ok, true);
+        assert.strictEqual(parsed.dpmCode, 'success');
+        assert.strictEqual(parsed.restoredOk, true);
+    });
+
+    test('parseAtomicSetupBypassOutput preserves rawOutput on unexpected shell failure', () => {
+        const p = logic.parseAtomicSetupBypassOutput('unexpected shell failure');
+        assert.strictEqual(p.ok, false);
+        assert.strictEqual(p.stage, 'unknown');
+        assert.strictEqual(p.rawOutput, 'unexpected shell failure');
+    });
+
+    // 15. ES module cache-busting consistency across installer
+    test('installer index.html and JS imports all share uniform ?v=2.2.1 cache tag', () => {
+        const installerDir = path.resolve(__dirname, '../admin-backend/public/installer');
+        const expectedVer = 'v=2.2.1';
+        const indexHtml = fs.readFileSync(path.join(installerDir, 'index.html'), 'utf8');
+        assert.ok(indexHtml.includes(`css/styles.css?${expectedVer}`), 'index.html missing styles.css?v=2.2.1');
+        assert.ok(indexHtml.includes(`js/webadb.js?${expectedVer}`), 'index.html missing webadb.js?v=2.2.1');
+        assert.ok(indexHtml.includes(`js/main.js?${expectedVer}`), 'index.html missing main.js?v=2.2.1');
+
+        const jsDir = path.join(installerDir, 'js');
+        const importRe = /from\s+['"](\.\/[^'"]+\.js(?:\?[^'"]*)?)['"]/g;
+        for (const file of fs.readdirSync(jsDir).filter(f => f.endsWith('.js'))) {
+            const content = fs.readFileSync(path.join(jsDir, file), 'utf8');
+            let m;
+            while ((m = importRe.exec(content)) !== null) {
+                assert.ok(
+                    m[1].endsWith(`?${expectedVer}`),
+                    `${file} import '${m[1]}' is missing '?${expectedVer}'`
+                );
+            }
+        }
+    });
+
+    // 16. Embedded SetupHelper DEX integrity
     const dexModPath = path.resolve(__dirname, '../admin-backend/public/installer/js/setup-helper-dex.js');
     const dexFilePath = path.resolve(__dirname, '../admin-backend/public/installer/assets/setup-helper.dex');
     const dexMod = await import(pathToFileURL(dexModPath).href);

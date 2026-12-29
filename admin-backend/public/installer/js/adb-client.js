@@ -1,7 +1,7 @@
-import { appState, restoreSessionState, saveSessionState } from './state.js';
-import { log, showToast, updateStatusBadge, notifyDeviceDisconnected, notifyDevicePluggedIn, hideDisconnectAlert } from './ui.js';
-import { ADB_ERRORS, CONFIG } from './config.js';
-import { VALID_PKG_RE, isDeviceUnlockedFromDumps, isCve202548633Patched, canUseSetupStateBypass } from './bypass-logic.js';
+import { appState, restoreSessionState, saveSessionState } from './state.js?v=2.2.1';
+import { log, showToast, updateStatusBadge, notifyDeviceDisconnected, notifyDevicePluggedIn, hideDisconnectAlert } from './ui.js?v=2.2.1';
+import { ADB_ERRORS, CONFIG } from './config.js?v=2.2.1';
+import { VALID_PKG_RE, isDeviceUnlockedFromDumps, isCve202548633Patched, canUseSetupStateBypass } from './bypass-logic.js?v=2.2.1';
 
 // Helper to wait
 export const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));

@@ -1,6 +1,6 @@
 // js/ui.js
-import { appState, clearSessionState } from './state.js';
-import { CONFIG } from './config.js';
+import { appState, clearSessionState } from './state.js?v=2.2.1';
+import { CONFIG } from './config.js?v=2.2.1';
 
 let logLineCount = 0;
 
@@ -436,6 +436,10 @@ export function setPhonePanelState(mode, data = {}) {
         if (badgeIconEl) badgeIconEl.textContent = 'error';
         if (titleEl) titleEl.textContent = 'תקלה בתהליך ההתקנה';
         if (infoTextEl) infoTextEl.textContent = data.desc || 'חלה שגיאה. בדקו את יומן הפקודות או נסו שוב';
+        const stepTitle = document.getElementById('phone-install-step-title');
+        const stepDesc = document.getElementById('phone-install-step-desc');
+        if (stepTitle) stepTitle.textContent = data.title || 'ההתקנה נכשלה';
+        if (stepDesc) stepDesc.textContent = data.desc || 'חלה תקלה במהלך תהליך ההתקנה';
     }
 }
 
@@ -571,6 +575,16 @@ export function setInstallHeroState(statusType, title, desc, percentVal) {
         else if (statusType === 'success') iconEl.textContent = 'check_circle';
         else if (statusType === 'error') iconEl.textContent = 'error';
         else iconEl.textContent = 'play_circle';
+    }
+
+    // Keep left phone mockup in sync with the hero status card
+    const phoneStepTitle = document.getElementById('phone-install-step-title');
+    if (phoneStepTitle && title) phoneStepTitle.textContent = title;
+    const phoneStepDesc = document.getElementById('phone-install-step-desc');
+    if (phoneStepDesc && desc) phoneStepDesc.textContent = desc;
+    const phoneFill = document.getElementById('phone-install-progress-fill');
+    if (phoneFill && typeof percentVal === 'number') {
+        phoneFill.style.width = Math.min(100, Math.max(0, Math.round(percentVal))) + '%';
     }
 }
 

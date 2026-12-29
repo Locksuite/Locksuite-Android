@@ -323,6 +323,12 @@ export function classifyDpmError(rawOutput) {
     ) {
         return 'security_restriction';
     }
+    if (
+        (low.includes("can't set package") && low.includes('as device owner')) ||
+        (low.includes('cannot set') && low.includes('as device owner'))
+    ) {
+        return 'cant_set_owner';
+    }
     return 'unknown';
 }
 
@@ -440,9 +446,23 @@ export function buildAtomicSetupBypassCommand({
 
     // Single atomic POSIX sh block: zero USB round-trips while user_setup_complete == 0.
     // `settings --user <uid>` MUST precede the verb (get/put) per SettingsService.java.
+    // IMPORTANT: Never emit `;` immediately after `then` or `else` (fatal syntax error in POSIX sh / mksh).
+    const dpmBlock = [
+        'if [ "$F1_RC" -eq 0 ] && [ "$F1_OK" -eq 1 ]; then',
+        ' printf \'LS_STAGE=DPM_ATTEMPTED\\n\';',
+        ' DPM_BIN="dpm";',
+        ' DPM_OUT=$(dpm set-device-owner --user "$UID_VAL" "$COMP_SHORT" 2>&1); DPM_RC=$?;',
+        ' case "$DPM_OUT" in *"not found"*|*"No such file"*|*"inaccessible"*) DPM_BIN="cmd device_policy"; DPM_OUT=$(cmd device_policy set-device-owner --user "$UID_VAL" "$COMP_SHORT" 2>&1); DPM_RC=$? ;; esac;',
+        ' case "$DPM_OUT" in *"Unknown admin"*|*"unknown admin"*|*"Invalid component"*|*"invalid component"*) DPM_OUT=$($DPM_BIN set-device-owner --user "$UID_VAL" "$COMP_FULL" 2>&1); DPM_RC=$? ;; esac;',
+        'else',
+        ' printf \'LS_STAGE=HELPER_FAIL\\n\';',
+        'fi'
+    ].join('');
+
     return [
         "trap '' HUP",
         `DEX='${cleanDex}'`,
+        `chmod 0444 "$DEX" 2>/dev/null || true`,
         `UID_VAL='${uid}'`,
         `COMP_SHORT='${compShort}'`,
         `COMP_FULL='${compFull}'`,
@@ -450,24 +470,23 @@ export function buildAtomicSetupBypassCommand({
         `[ "$ORIG" = "0" ] || ORIG="1"`,
         `printf 'LS_ORIG=%s\\n' "$ORIG"`,
         `PUT0=$(settings --user "$UID_VAL" put secure user_setup_complete 0 2>&1); PUT0_RC=$?`,
-        `printf 'LS_PUT0_RC=%s\\nLS_PUT0=%s\\n' "$PUT0_RC" "$PUT0"`,
+        `PUT0_FLAT=$(printf '%s' "$PUT0" | tr '\\r\\n' '  ')`,
+        `printf 'LS_PUT0_RC=%s\\nLS_PUT0=%s\\n' "$PUT0_RC" "$PUT0_FLAT"`,
         `case "$PUT0" in *[Ee]xception*|*[Ee]rror*|*[Dd]enied*|*SECURITY*) PUT0_BAD=1 ;; *) PUT0_BAD=0 ;; esac`,
         `if [ "$PUT0_RC" -ne 0 ] || [ "$PUT0_BAD" -eq 1 ]; then printf 'LS_STAGE=PUT0_FAIL\\n'; rm -f "$DEX" 2>/dev/null || true; exit 0; fi`,
         `F1=$(CLASSPATH="$DEX" app_process /system/bin com.locksuite.SetupHelper "$UID_VAL" 2>&1); F1_RC=$?`,
-        `printf 'LS_F1_RC=%s\\nLS_F1=%s\\n' "$F1_RC" "$F1"`,
-        `DPM_RC=1; DPM_OUT=""`,
+        `F1_FLAT=$(printf '%s' "$F1" | tr '\\r\\n' '  ')`,
         `case "$F1" in *"LOCKSUITE_SETUP_OK:$UID_VAL"*) F1_OK=1 ;; *) F1_OK=0 ;; esac`,
-        `if [ "$F1_RC" -eq 0 ] && [ "$F1_OK" -eq 1 ]; then`,
-        `  printf 'LS_STAGE=DPM_ATTEMPTED\\n'`,
-        `  DPM_OUT=$(dpm set-device-owner --user "$UID_VAL" "$COMP_SHORT" 2>&1); DPM_RC=$?`,
-        `  case "$DPM_OUT" in *"Unknown admin"*|*"unknown admin"*|*"Invalid component"*|*"invalid component"*) DPM_OUT=$(dpm set-device-owner --user "$UID_VAL" "$COMP_FULL" 2>&1); DPM_RC=$? ;; esac`,
-        `else`,
-        `  printf 'LS_STAGE=HELPER_FAIL\\n'`,
-        `fi`,
+        `printf 'LS_F1_RC=%s\\nLS_F1_OK=%s\\nLS_F1=%s\\n' "$F1_RC" "$F1_OK" "$F1_FLAT"`,
+        `DPM_RC=1; DPM_OUT=""`,
+        dpmBlock,
         `PUT1=$(settings --user "$UID_VAL" put secure user_setup_complete "$ORIG" 2>&1); PUT1_RC=$?`,
+        `PUT1_FLAT=$(printf '%s' "$PUT1" | tr '\\r\\n' '  ')`,
         `F2=$(CLASSPATH="$DEX" app_process /system/bin com.locksuite.SetupHelper "$UID_VAL" 2>&1); F2_RC=$?`,
-        `printf 'LS_RESTORE_PUT_RC=%s\\nLS_RESTORE_PUT=%s\\n' "$PUT1_RC" "$PUT1"`,
-        `printf 'LS_F2_RC=%s\\nLS_F2=%s\\n' "$F2_RC" "$F2"`,
+        `F2_FLAT=$(printf '%s' "$F2" | tr '\\r\\n' '  ')`,
+        `case "$F2" in *"LOCKSUITE_SETUP_OK:$UID_VAL"*) F2_OK=1 ;; *) F2_OK=0 ;; esac`,
+        `printf 'LS_RESTORE_PUT_RC=%s\\nLS_RESTORE_PUT=%s\\n' "$PUT1_RC" "$PUT1_FLAT"`,
+        `printf 'LS_F2_RC=%s\\nLS_F2_OK=%s\\nLS_F2=%s\\n' "$F2_RC" "$F2_OK" "$F2_FLAT"`,
         `printf 'LS_DPM_RC=%s\\nLS_DPM_BEGIN\\n%s\\nLS_DPM_END\\n' "$DPM_RC" "$DPM_OUT"`,
         `rm -f "$DEX" 2>/dev/null || true`
     ].join('; ');
@@ -485,7 +504,9 @@ export function parseAtomicSetupBypassOutput(rawOutput) {
     const stageRaw = getField('LS_STAGE').toUpperCase();
     const put0 = getField('LS_PUT0');
     const f1 = getField('LS_F1');
+    const f1OkField = getField('LS_F1_OK');
     const f2 = getField('LS_F2');
+    const f2OkField = getField('LS_F2_OK');
     const restorePut = getField('LS_RESTORE_PUT');
     const restorePutRcStr = getField('LS_RESTORE_PUT_RC');
     const dpmRcStr = getField('LS_DPM_RC');
@@ -506,7 +527,8 @@ export function parseAtomicSetupBypassOutput(rawOutput) {
 
     const restorePutHasError = /exception|error|denied|security/i.test(restorePut) ||
         (restorePutRcStr !== '' && parseInt(restorePutRcStr, 10) !== 0);
-    const f2Ok = f2.includes('LOCKSUITE_SETUP_OK:');
+    const f1Ok = f1OkField === '1' || f1.includes('LOCKSUITE_SETUP_OK:');
+    const f2Ok = f2OkField === '1' || f2.includes('LOCKSUITE_SETUP_OK:');
 
     const restoredOk = stage === 'put0_fail'
         ? true
@@ -524,13 +546,16 @@ export function parseAtomicSetupBypassOutput(rawOutput) {
         stage,
         put0,
         f1,
+        f1Ok,
         f2,
+        f2Ok,
         restorePut,
         dpmRc,
         dpmOutput,
         dpmCode,
         restoredOk,
-        isXiaomiSecurityBlock
+        isXiaomiSecurityBlock,
+        rawOutput: raw.trim()
     };
 }
 

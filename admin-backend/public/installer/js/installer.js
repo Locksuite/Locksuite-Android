@@ -1,6 +1,6 @@
 // js/installer.js
-import { appState, savePostRebootState, clearPostRebootState } from './state.js';
-import { CONFIG } from './config.js';
+import { appState, savePostRebootState, clearPostRebootState } from './state.js?v=2.2.1';
+import { CONFIG } from './config.js?v=2.2.1';
 import {
     executeAdbCommand,
     executeAdbShellRaw,
@@ -10,9 +10,9 @@ import {
     waitForUsbReconnectAndConnect,
     waitForBootCompleted,
     waitForScreenUnlock
-} from './adb-client.js';
-import { log, showToast, updateProgress, navigateTo, resetMilestones, updateMilestone, setInstallHeroState, clearConsoleLog, setPhonePanelState } from './ui.js';
-import { restoreAccounts, disableAuthenticatorsForInstall, getSecondaryUsers } from './accounts.js';
+} from './adb-client.js?v=2.2.1';
+import { log, showToast, updateProgress, navigateTo, resetMilestones, updateMilestone, setInstallHeroState, clearConsoleLog, setPhonePanelState } from './ui.js?v=2.2.1';
+import { restoreAccounts, disableAuthenticatorsForInstall, getSecondaryUsers } from './accounts.js?v=2.2.1';
 import {
     escapeHtml,
     classifyDpmError,
@@ -22,10 +22,11 @@ import {
     buildAtomicSetupBypassCommand,
     parseAtomicSetupBypassOutput,
     mergeAccessibilityServices
-} from './bypass-logic.js';
-import { getSetupHelperDexBytes } from './setup-helper-dex.js';
+} from './bypass-logic.js?v=2.2.1';
+import { getSetupHelperDexBytes } from './setup-helper-dex.js?v=2.2.1';
 
 let activeRebootAbort = null;
+let isInstalling = false;
 
 let apkBlob = null;
 let foundRelease = null;
@@ -383,6 +384,12 @@ function showInstallationFailureUI(errorMessage) {
             errorDesc.innerHTML = `${escapeHtml(errorMessage)}<br><strong>פתחו הגדרות → אפשרויות מפתחים והפעילו "ניפוי באגים ב-USB (הגדרות אבטחה)", ולאחר מכן לחצו "נסה שוב".</strong>`;
         }
         if (btnBackAcc) btnBackAcc.style.display = 'inline-flex';
+    } else if (lowerMsg.includes('המצב המהיר נחסם') || lowerMsg.includes('cve-2025-48633') || lowerMsg.includes("can't set package") || lowerMsg.includes('setup-state')) {
+        if (errorTitle) errorTitle.innerText = "הגדרת Device Owner נחסמה במכשיר";
+        if (errorDesc) {
+            errorDesc.innerHTML = `${escapeHtml(errorMessage)}<br><strong>פתחו את "יומן פקודות" → "העתק לוג" כדי לבדוק את פירוט השגיאה המדויק מהמכשיר.</strong>`;
+        }
+        if (btnBackAcc) btnBackAcc.style.display = 'inline-flex';
     } else if (lowerMsg.includes('משתמשים משניים') || lowerMsg.includes('already several users') || lowerMsg.includes('non-system user')) {
         if (errorTitle) errorTitle.innerText = "קיימים משתמשים משניים במכשיר";
         if (errorDesc) {
@@ -637,6 +644,9 @@ function buildDpmFailureMessage(code, raw) {
     if (code === 'security_restriction') {
         return `מערכת Android או היצרן חסמו את הגדרת מנהל המכשיר: ${raw || 'SecurityException'}`;
     }
+    if (code === 'cant_set_owner') {
+        return `מערכת Android דחתה את הגדרת Device Owner (ייתכן בעקבות חשבונות מוסתרים/תואמים תחת CVE-2025-48633 או מכשיר Android Go לא נתמך): ${raw || "Can't set device owner"}`;
+    }
     return `הגדרת מנהל המכשיר נכשלה: ${raw || code}`;
 }
 
@@ -665,7 +675,7 @@ async function runSetupStateBypass(pkg = CONFIG.TARGET_PACKAGE, admin = CONFIG.D
 
         const sync = await appState.adbInstance.sync();
         try {
-            await sync.push(file, dexPath, 0o444);
+            await sync.push(file, dexPath, 0o644);
             pushed = true;
         } finally {
             await sync.quit();
@@ -683,6 +693,18 @@ async function runSetupStateBypass(pkg = CONFIG.TARGET_PACKAGE, admin = CONFIG.D
         parsed = parseAtomicSetupBypassOutput(res.output);
         if (parsed.restoredOk) {
             appState.setupStateTouched = false;
+        }
+        if (!parsed.ok) {
+            const rawSnippet = parsed.rawOutput ? parsed.rawOutput.slice(0, 600) : '';
+            const diagParts = [
+                `stage=${parsed.stage}`,
+                `dpmCode=${parsed.dpmCode}`,
+                parsed.put0 ? `put0=${parsed.put0}` : '',
+                parsed.f1 ? `f1=${parsed.f1}` : '',
+                parsed.dpmOutput ? `dpm=${parsed.dpmOutput}` : '',
+                (parsed.stage === 'unknown' && rawSnippet) ? `raw=${rawSnippet}` : ''
+            ].filter(Boolean);
+            log(`אבחון Setup-State: ${diagParts.join(' | ')}`, 'warn');
         }
         return parsed;
     } finally {
@@ -712,7 +734,9 @@ async function runSetupStateBypass(pkg = CONFIG.TARGET_PACKAGE, admin = CONFIG.D
 }
 
 export async function runInstallation({ resumeAfterReboot = false } = {}) {
+    if (isInstalling) return;
     if (!appState.adbConnected) return showToast("המכשיר אינו מחובר");
+    isInstalling = true;
     const btn = document.getElementById('btn-install-start');
     if (btn) btn.disabled = true;
 
@@ -741,6 +765,26 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
     let leftAwaitingReconnect = false;
 
     try {
+        // Defensive device properties fetch so Setup-State and CVE checks never see sdkVersion=0
+        if (!appState.sdkVersion) {
+            try {
+                const propsRes = await executeAdbShellRaw(
+                    "getprop ro.build.version.sdk; echo '---'; getprop ro.build.version.release; echo '---'; getprop ro.build.version.security_patch; echo '---'; getprop ro.product.manufacturer",
+                    "קריאת פרטי גרסת Android",
+                    true,
+                    8000
+                );
+                const parts = String(propsRes.output || '').split('---').map(s => s.trim());
+                const parsedSdk = parseInt(parts[0] || '0', 10);
+                if (!Number.isNaN(parsedSdk) && parsedSdk > 0) appState.sdkVersion = parsedSdk;
+                if (parts[1]) appState.androidRelease = parts[1];
+                if (parts[2]) appState.securityPatch = parts[2];
+                if (parts[3]) appState.deviceManufacturer = parts[3];
+            } catch (propErr) {
+                console.warn("Defensive device props fetch warning:", propErr);
+            }
+        }
+
         if (resumeAfterReboot) {
             log("ממשיך תהליך התקנה לאחר אתחול המכשיר...", 'info');
             const mdmStatus = await checkDeviceMdmAndPackageStatus(CONFIG.TARGET_PACKAGE);
@@ -941,15 +985,24 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
 
             if (doRes.ok) {
                 log("Device Owner הופעל בהצלחה (שלב 1 — ישיר)!", 'success');
-            } else if (doRes.code === 'accounts_present' && appState.bypassMode) {
+            } else if (doRes.code === 'accounts_present' || doRes.code === 'cant_set_owner') {
                 let setupBypassFailure = null;
                 const isCvePatched = isCve202548633Patched(appState.sdkVersion, appState.securityPatch);
+                const triedSetupState = canUseSetupStateBypass(appState.sdkVersion);
 
                 // Level 2: Setup-State bypass (forceUpdateUserSetupComplete) on Android 12–17 (SDK >= 31).
-                // Runs BEFORE disabling any app so mHasIncompatibleAccounts stays true (bypasses CVE-2025-48633).
-                if (canUseSetupStateBypass(appState.sdkVersion)) {
+                // Non-destructive (0 apps disabled, 0 data deleted, 0 reboots), so ALWAYS try automatically
+                // regardless of appState.bypassMode. Must run with authenticators enabled so
+                // hasIncompatibleAccountsOnAnyUser() remains true (bypasses CVE-2025-48633).
+                if (triedSetupState) {
+                    if (appState.disabledPackages.length > 0) {
+                        log("משחזר רכיבים מושבתים לפני מצב מהיר (Setup-State)...", 'info');
+                        await restoreAccounts();
+                    }
+
                     log("זוהו חשבונות פעילים. שלב 2: מפעיל מצב מהיר (Setup-State) ללא השבתת אפליקציות וללא אתחול...", 'info');
                     setInstallHeroState('running', "מגדיר Device Owner במצב מהיר (שלב 2/4)...", "ללא מחיקה, ללא השבתת אפליקציות וללא אתחול", 82);
+                    updateProgress(0.82);
 
                     try {
                         const setupRes = await runSetupStateBypass(CONFIG.TARGET_PACKAGE, CONFIG.DEVICE_ADMIN, 0);
@@ -970,28 +1023,42 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
                             if (setupRes.isXiaomiSecurityBlock) {
                                 log("שלב 2 נחסם על ידי אבטחת Xiaomi/HyperOS: יש להפעיל 'ניפוי באגים ב-USB (הגדרות אבטחה)' באפשרויות מפתחים.", 'warn');
                             } else if (setupRes.stage === 'helper_fail') {
-                                log(`שלב 2 לא נתמך במכשיר זה (helper): ${setupRes.f1 || 'שגיאת Binder'}`, 'warn');
-                            } else if (setupRes.dpmCode === 'multiple_users' || setupRes.dpmCode === 'owner_already_set') {
+                                log(`שלב 2 לא נתמך במכשיר זה (helper): ${setupRes.f1 || setupRes.rawOutput || 'שגיאת Binder'}`, 'warn');
+                            } else if (
+                                setupRes.dpmCode === 'multiple_users' ||
+                                setupRes.dpmCode === 'owner_already_set' ||
+                                setupRes.dpmCode === 'security_restriction'
+                            ) {
                                 doRes = { ok: false, code: setupRes.dpmCode, raw: setupRes.dpmOutput };
                             } else {
-                                log(`שלב 2 לא הצליח (${setupRes.stage} / ${setupRes.dpmCode}): ${setupRes.dpmOutput || setupRes.put0 || setupRes.f1 || 'ללא פירוט'}`, 'warn');
+                                log(`שלב 2 לא הצליח (${setupRes.stage} / ${setupRes.dpmCode}): ${setupRes.dpmOutput || setupRes.put0 || setupRes.f1 || setupRes.rawOutput || 'ללא פירוט'}`, 'warn');
                             }
                         }
                     } catch (setupErr) {
-                        setupBypassFailure = { stage: 'exception', dpmOutput: setupErr.message || String(setupErr), isXiaomiSecurityBlock: false };
+                        setupBypassFailure = { stage: 'exception', dpmOutput: setupErr.message || String(setupErr), isXiaomiSecurityBlock: false, rawOutput: setupErr.message || String(setupErr) };
                         log(`שלב 2 נכשל (חריגה): ${setupErr.message || setupErr}`, 'warn');
                     }
                 }
 
-                // Level 3: Temporarily disable authenticators (fallback only on unpatched builds)
-                if (!doRes.ok && doRes.code === 'accounts_present') {
+                // Level 3 & 4: Temporarily disable authenticators (fallback only on unpatched builds when bypassMode is enabled)
+                if (!doRes.ok && (doRes.code === 'accounts_present' || doRes.code === 'cant_set_owner')) {
+                    const setupDetail = setupBypassFailure?.dpmOutput || setupBypassFailure?.f1 || setupBypassFailure?.put0 || setupBypassFailure?.rawOutput || '';
                     if (isCvePatched) {
                         if (setupBypassFailure?.isXiaomiSecurityBlock) {
                             throw new Error("מכשיר Xiaomi/HyperOS חסם את שלב 2 כי 'ניפוי באגים ב-USB (הגדרות אבטחה)' כבוי. הפעילו אפשרות זו באפשרויות מפתחים ונסו שוב, או הסירו חשבונות ידנית.");
                         }
-                        const detail = setupBypassFailure?.dpmOutput || setupBypassFailure?.f1 || setupBypassFailure?.put0 || '';
                         const patchInfo = appState.securityPatch ? ` (אבטחה ${appState.securityPatch})` : '';
-                        throw new Error(`המצב המהיר נחסם במכשיר זה${detail ? ` (${detail})` : ''}, והמערכת כוללת עדכון אבטחה CVE-2025-48633${patchInfo} שחוסם את שיטת ההשבתה הישנה. חזרו למסך החשבונות ולחצו "פתח הגדרות חשבונות במכשיר" (עם מעקב אוטומטי בזמן אמת) או השתמשו בהתקנת QR.`);
+                        throw new Error(`המצב המהיר נחסם במכשיר זה${setupDetail ? ` (${setupDetail})` : ''}, והמערכת כוללת עדכון אבטחה CVE-2025-48633${patchInfo} שחוסם את שיטת ההשבתה הישנה. חזרו למסך החשבונות ולחצו "פתח הגדרות חשבונות במכשיר" (עם מעקב אוטומטי בזמן אמת) או השתמשו בהתקנת QR.`);
+                    }
+
+                    if (!appState.bypassMode || doRes.code === 'cant_set_owner') {
+                        if (setupBypassFailure?.isXiaomiSecurityBlock) {
+                            throw new Error("מכשיר Xiaomi/HyperOS חסם את שלב 2 כי 'ניפוי באגים ב-USB (הגדרות אבטחה)' כבוי. הפעילו אפשרות זו באפשרויות מפתחים ונסו שוב, או הסירו חשבונות ידנית.");
+                        }
+                        if (triedSetupState && setupDetail) {
+                            throw new Error(`המצב המהיר נחסם במכשיר זה (${setupDetail}). חזרו למסך החשבונות להפעלת עקיפה מלאה או להסרת חשבונות ידנית, או השתמשו בהתקנת QR.`);
+                        }
+                        throw new Error(buildDpmFailureMessage(doRes.code, doRes.raw));
                     }
 
                     log("שלב 3: משבית זמנית שירותי אימות (ללא מחיקת נתונים)...", 'warn');
@@ -1182,6 +1249,7 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
             btnNewDevice.style.display = 'inline-flex';
             btnNewDevice.disabled = false;
         }
+        appState.bypassMode = false;
         setPhonePanelState('success');
 
     } catch (e) {
@@ -1218,9 +1286,9 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
             manualBox.style.display = 'block';
         }
     } finally {
+        isInstalling = false;
         if (!leftAwaitingReconnect && !appState.awaitingReboot) {
             activeRebootAbort = null;
-            appState.bypassMode = false;
             if (appState.adbConnected && appState.disabledPackages.length > 0) {
                 await restoreAccounts();
             }

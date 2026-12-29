@@ -219,7 +219,8 @@ body:not(.welcome-mode) .main-container {
     display: none;
     opacity: 0;
     transition: opacity 0.4s ease-in-out;
-    height: 100%;
+    flex: 1 0 auto;
+    min-height: 0;
     flex-direction: column;
 }
 
@@ -1401,6 +1402,7 @@ video#guide-video {
     gap: 16px;
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
     transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+    flex-shrink: 0;
 }
 
 .install-hero-card.hero-running .install-hero-icon-wrap .material-symbols-rounded {
@@ -1501,6 +1503,7 @@ video#guide-video {
     padding: 10px 16px;
     max-height: 360px;
     overflow-y: auto;
+    flex-shrink: 0;
 }
 
 .milestone-card {
@@ -1664,6 +1667,7 @@ video#guide-video {
     animation: fadeInSlideDown 0.3s ease-out;
     direction: rtl;
     text-align: right;
+    flex-shrink: 0;
 }
 
 .install-error-header {
@@ -2219,6 +2223,7 @@ video#guide-video {
     margin-top: auto;
     padding-top: 24px;
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     gap: 12px;
@@ -4166,6 +4171,7 @@ body.light-theme .rescue-text span {
     padding: 18px 20px;
     margin-bottom: 16px;
     animation: fadeInSlideDown 0.3s ease;
+    flex-shrink: 0;
 }
 
 .reboot-steps-row {
@@ -4618,4 +4624,156 @@ body.light-theme .bypass-setup-state-box p {
 body.light-theme .bypass-setup-state-box code {
     background: rgba(22, 163, 74, 0.12);
     color: #14532D;
+}
+
+/* Install Hero Card, Error Milestone & Error Card in Light Mode */
+[data-theme="light"] .install-hero-card,
+body.light-theme .install-hero-card {
+    background: linear-gradient(135deg, #F0F9FF 0%, #FFFFFF 100%);
+    border: 1px solid #BAE6FD;
+    box-shadow: 0 4px 16px rgba(2, 132, 199, 0.08);
+}
+
+[data-theme="light"] .install-hero-card .install-hero-icon-wrap,
+body.light-theme .install-hero-card .install-hero-icon-wrap {
+    background: #E0F2FE;
+    border-color: #BAE6FD;
+}
+
+[data-theme="light"] .install-hero-card .install-hero-title,
+body.light-theme .install-hero-card .install-hero-title {
+    color: #111827;
+}
+
+[data-theme="light"] .install-hero-card .install-hero-desc,
+body.light-theme .install-hero-card .install-hero-desc {
+    color: #4B5563;
+}
+
+[data-theme="light"] .install-hero-card .install-hero-percent,
+body.light-theme .install-hero-card .install-hero-percent {
+    color: #0369A1;
+    background: #E0F2FE;
+}
+
+[data-theme="light"] .install-hero-card.hero-success,
+body.light-theme .install-hero-card.hero-success {
+    background: #ECFDF5;
+    border-color: #A7F3D0;
+    box-shadow: 0 4px 16px rgba(5, 150, 105, 0.08);
+}
+
+[data-theme="light"] .install-hero-card.hero-success .install-hero-icon-wrap,
+body.light-theme .install-hero-card.hero-success .install-hero-icon-wrap {
+    background: #D1FAE5;
+    border-color: #6EE7B7;
+}
+
+[data-theme="light"] .install-hero-card.hero-success .install-hero-icon-wrap .material-symbols-rounded,
+body.light-theme .install-hero-card.hero-success .install-hero-icon-wrap .material-symbols-rounded {
+    color: #059669;
+}
+
+[data-theme="light"] .install-hero-card.hero-success .install-hero-title,
+body.light-theme .install-hero-card.hero-success .install-hero-title {
+    color: #065F46;
+}
+
+[data-theme="light"] .install-hero-card.hero-success .install-hero-desc,
+body.light-theme .install-hero-card.hero-success .install-hero-desc {
+    color: #047857;
+}
+
+[data-theme="light"] .install-hero-card.hero-success .install-hero-percent,
+body.light-theme .install-hero-card.hero-success .install-hero-percent {
+    color: #065F46;
+    background: #D1FAE5;
+}
+
+[data-theme="light"] .install-hero-card.hero-error,
+body.light-theme .install-hero-card.hero-error {
+    background: #FEF2F2;
+    border-color: #FECACA;
+    box-shadow: 0 4px 16px rgba(220, 38, 38, 0.08);
+}
+
+[data-theme="light"] .install-hero-card.hero-error .install-hero-icon-wrap,
+body.light-theme .install-hero-card.hero-error .install-hero-icon-wrap {
+    background: #FEE2E2;
+    border-color: #FCA5A5;
+}
+
+[data-theme="light"] .install-hero-card.hero-error .install-hero-icon-wrap .material-symbols-rounded,
+body.light-theme .install-hero-card.hero-error .install-hero-icon-wrap .material-symbols-rounded {
+    color: #DC2626;
+}
+
+[data-theme="light"] .install-hero-card.hero-error .install-hero-title,
+body.light-theme .install-hero-card.hero-error .install-hero-title {
+    color: #991B1B;
+}
+
+[data-theme="light"] .install-hero-card.hero-error .install-hero-desc,
+body.light-theme .install-hero-card.hero-error .install-hero-desc {
+    color: #7F1D1D;
+}
+
+[data-theme="light"] .install-hero-card.hero-error .install-hero-percent,
+body.light-theme .install-hero-card.hero-error .install-hero-percent {
+    color: #991B1B;
+    background: #FEE2E2;
+}
+
+[data-theme="light"] .milestone-card.status-error .milestone-dot,
+body.light-theme .milestone-card.status-error .milestone-dot {
+    background: #FEE2E2;
+    border-color: #EF4444;
+    color: #DC2626;
+    box-shadow: 0 0 10px rgba(239, 68, 68, 0.2);
+}
+
+[data-theme="light"] .milestone-card.status-error .milestone-title,
+body.light-theme .milestone-card.status-error .milestone-title {
+    color: #991B1B;
+    font-weight: 700;
+}
+
+[data-theme="light"] .milestone-card.status-error .milestone-badge,
+body.light-theme .milestone-card.status-error .milestone-badge {
+    background: #FEE2E2;
+    color: #B91C1C;
+    border: 1px solid #FCA5A5;
+}
+
+[data-theme="light"] .install-error-card,
+body.light-theme .install-error-card {
+    background: #FEF2F2;
+    border: 1px solid #FECACA;
+    box-shadow: 0 4px 16px rgba(220, 38, 38, 0.08);
+}
+
+[data-theme="light"] .install-error-icon-wrap,
+body.light-theme .install-error-icon-wrap {
+    background: #FEE2E2;
+    border-color: #FCA5A5;
+}
+
+[data-theme="light"] .install-error-icon-wrap .material-symbols-rounded,
+body.light-theme .install-error-icon-wrap .material-symbols-rounded {
+    color: #DC2626;
+}
+
+[data-theme="light"] .install-error-title,
+body.light-theme .install-error-title {
+    color: #991B1B;
+}
+
+[data-theme="light"] .install-error-desc,
+body.light-theme .install-error-desc {
+    color: #374151;
+}
+
+[data-theme="light"] .install-error-actions,
+body.light-theme .install-error-actions {
+    border-top-color: #FECACA;
 }

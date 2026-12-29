@@ -17,8 +17,8 @@ import {
     initTheme,
     toggleTheme,
     setTheme
-} from './ui.js';
-import { connectAdb, executeAdbShellRaw, initUsbConnectionDaemon, connectManuallyForReboot } from './adb-client.js';
+} from './ui.js?v=2.2.1';
+import { connectAdb, executeAdbShellRaw, initUsbConnectionDaemon, connectManuallyForReboot } from './adb-client.js?v=2.2.1';
 import {
     checkAccounts,
     runAccountBypass,
@@ -29,11 +29,11 @@ import {
     startAccountPolling,
     stopAccountPolling,
     toggleAccountPolling
-} from './accounts.js';
-import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.2.0';
-import { appState, restoreSessionState, loadPostRebootState } from './state.js';
-import { CONFIG } from './config.js';
-import { escapeHtml, isCve202548633Patched, canUseSetupStateBypass } from './bypass-logic.js';
+} from './accounts.js?v=2.2.1';
+import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.2.1';
+import { appState, restoreSessionState, loadPostRebootState } from './state.js?v=2.2.1';
+import { CONFIG } from './config.js?v=2.2.1';
+import { escapeHtml, isCve202548633Patched, canUseSetupStateBypass } from './bypass-logic.js?v=2.2.1';
 
 // --- Rescue Banner Management ---
 export function updateRescueBanner() {

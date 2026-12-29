@@ -1,7 +1,7 @@
-import { appState, saveSessionState, clearSessionState, restoreSessionState } from './state.js';
-import { executeAdbCommand, executeAdbShellRaw, wait, checkDeviceMdmAndPackageStatus } from './adb-client.js';
-import { log, showToast, updateStatusBadge, navigateTo } from './ui.js';
-import { CONFIG, PROTECTED_PACKAGES, KNOWN_OFFENDERS, ACCOUNT_PKG_MAP } from './config.js';
+import { appState, saveSessionState, clearSessionState, restoreSessionState } from './state.js?v=2.2.1';
+import { executeAdbCommand, executeAdbShellRaw, wait, checkDeviceMdmAndPackageStatus } from './adb-client.js?v=2.2.1';
+import { log, showToast, updateStatusBadge, navigateTo } from './ui.js?v=2.2.1';
+import { CONFIG, PROTECTED_PACKAGES, KNOWN_OFFENDERS, ACCOUNT_PKG_MAP } from './config.js?v=2.2.1';
 import {
     VALID_PKG_RE,
     escapeHtml,
@@ -12,7 +12,7 @@ import {
     buildBypassPlan,
     isCve202548633Patched,
     canUseSetupStateBypass
-} from './bypass-logic.js';
+} from './bypass-logic.js?v=2.2.1';
 
 // --- Modern Standard CDN-Delivered Brand Logos & Material 3 System ---
 function brandLogo(cdnUrl, fallbackM3Icon, altText, fallbackClass = '') {
