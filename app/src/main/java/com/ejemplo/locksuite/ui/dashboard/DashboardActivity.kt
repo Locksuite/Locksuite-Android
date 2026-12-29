@@ -511,7 +511,11 @@ fun DashboardScreen(
                     }
                 )
                 DashboardTab.APPS -> AppManagerTabContent(context)
-                DashboardTab.POLICIES -> PoliciesTabContent(context)
+                DashboardTab.APP_BLOCKS -> AppBlocksTabContent(context)
+                DashboardTab.POLICIES -> PoliciesTabContent(
+                    context = context,
+                    onIrABloqueoApps = { selectedTab = DashboardTab.APP_BLOCKS }
+                )
                 DashboardTab.DNS -> DnsActivityTabContent(context)
                 DashboardTab.SERVICES -> ServicesTabContent(
                     context = context,
@@ -530,6 +534,7 @@ enum class DashboardTab(val label: String) {
     HOME("Inicio"),
     WHITELIST("Lista blanca"),
     APPS("Aplicaciones"),
+    APP_BLOCKS("Bloqueo de apps"),
     POLICIES("Políticas"),
     DNS("DNS"),
     SERVICES("Servicios"),
@@ -762,7 +767,10 @@ fun HomeTabContent(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PoliciesTabContent(context: Context) {
+fun PoliciesTabContent(
+    context: Context,
+    onIrABloqueoApps: () -> Unit = {}
+) {
     val policyManager = remember { PolicyManager(context) }
     var refreshKey by remember { mutableIntStateOf(0) }
     
@@ -783,35 +791,6 @@ fun PoliciesTabContent(context: Context) {
 
     val allSections = remember(refreshKey) {
         listOf(
-            PolicySection(
-                title = "Bloqueo de Play Store",
-                items = listOf(
-                    PolicySwitchItem(
-                        key = "playStoreOpenNoImages",
-                        label = "Google Play confinada sin imágenes (solo apps autorizadas)",
-                        isChecked = policyManager.isPlayStoreOpenNoImagesEnabled(),
-                        onCheckedChange = { policyManager.setPlayStoreOpenNoImages(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "playStoreAppBlocked",
-                        label = "Bloqueo de Play Store (Bloquear app)",
-                        isChecked = policyManager.isPlayStoreAppBlocked(),
-                        onCheckedChange = { policyManager.setPlayStoreAppBlocked(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "playStoreAccessibilityBlocked",
-                        label = "Bloqueo de Play Store (Por accesibilidad)",
-                        isChecked = policyManager.isPlayStoreAccessibilityBlocked(),
-                        onCheckedChange = { policyManager.setPlayStoreAccessibilityBlocked(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "classicStoreEnabled",
-                        label = "Mostrar Tienda clásica (APKs directos)",
-                        isChecked = policyManager.isClassicStoreEnabled(),
-                        onCheckedChange = { policyManager.setClassicStoreEnabled(it).also { refreshKey++ } }
-                    )
-                )
-            ),
             PolicySection(
                 title = "Políticas de Sistema (Device Owner)",
                 items = listOf(
@@ -963,18 +942,6 @@ fun PoliciesTabContent(context: Context) {
                 title = "Protecciones de Accesibilidad",
                 items = listOf(
                     PolicySwitchItem(
-                        key = "googleAccountWebBlocked",
-                        label = "Bloquear ajustes de la cuenta de Google (historial y actividad)",
-                        isChecked = policyManager.isGoogleAccountWebBlocked(),
-                        onCheckedChange = { policyManager.setGoogleAccountWebBlocked(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "googleAccountBlockStrict",
-                        label = "  ↳ Modo estricto (no abrir NINGUNA pantalla de la cuenta)",
-                        isChecked = policyManager.isGoogleAccountBlockStrict(),
-                        onCheckedChange = { policyManager.setGoogleAccountBlockStrict(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
                         key = "captivePortalGuard",
                         label = "Vigilar la ventana de inicio de sesión de Wi-Fi (portal cautivo)",
                         isChecked = policyManager.isCaptivePortalGuardEnabled(),
@@ -985,24 +952,6 @@ fun PoliciesTabContent(context: Context) {
                         label = "  ↳ Tapar imágenes del portal cautivo (apagar si no deja iniciar sesión)",
                         isChecked = policyManager.isCaptivePortalCoverImagesEnabled(),
                         onCheckedChange = { policyManager.setCaptivePortalCoverImages(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "contactPhotoPickerBlocked",
-                        label = "Bloquear selector de fotos e ilustraciones de contactos",
-                        isChecked = policyManager.isContactPhotoPickerBlocked(),
-                        onCheckedChange = { policyManager.setContactPhotoPickerBlocked(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "geminiMessagesBlocked",
-                        label = "Bloqueo de gemini en mensajes",
-                        isChecked = policyManager.isGeminiMessagesBlocked(),
-                        onCheckedChange = { policyManager.setGeminiMessagesBlocked(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "santanderBlocked",
-                        label = "Bloqueo de Santander",
-                        isChecked = policyManager.isSantanderBlocked(),
-                        onCheckedChange = { policyManager.setSantanderBlocked(it).also { refreshKey++ } }
                     ),
                     PolicySwitchItem(
                         key = "localeChangeBlocked",
@@ -1214,30 +1163,6 @@ fun PoliciesTabContent(context: Context) {
                         onCheckedChange = { policyManager.setHageziGamblingFakeBlocked(it).also { refreshKey++ } }
                     ),
                     PolicySwitchItem(
-                        key = "chromePolicyEnabled",
-                        label = "Políticas seguras en Chrome (SafeSearch / YouTube estricto / sin Incógnito)",
-                        isChecked = policyManager.isChromePolicyEnabled(),
-                        onCheckedChange = { policyManager.setChromePolicyEnabled(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "chromeWhitelistOnly",
-                        label = "Chrome solo Lista Blanca (URLBlocklist * + URLAllowlist)",
-                        isChecked = policyManager.isChromeWhitelistOnlyEnabled(),
-                        onCheckedChange = { policyManager.setChromeWhitelistOnlyEnabled(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "gifsBlocked",
-                        label = "Bloquear GIFs y Stickers en Gboard (Tenor)",
-                        isChecked = policyManager.isGifsBlocked(),
-                        onCheckedChange = { policyManager.setGifsBlocked(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
-                        key = "mapsImagesBlocked",
-                        label = "Bloquear imágenes y Street View en Google Maps (DNS)",
-                        isChecked = policyManager.isMapsImagesBlocked(),
-                        onCheckedChange = { policyManager.setMapsImagesBlocked(it).also { refreshKey++ } }
-                    ),
-                    PolicySwitchItem(
                         key = "stealthModeEnabled",
                         label = "Modo Oculto (Stealth Mode)",
                         isChecked = isStealthModeEnabled(context),
@@ -1248,93 +1173,6 @@ fun PoliciesTabContent(context: Context) {
             PolicySection(
                 title = "Filtros de Servicios",
                 items = listOf(
-                    PolicySwitchItem(
-                        key = "whatsappBlockStatus",
-                        label = "Bloquear Estados (WhatsApp)",
-                        isChecked = policyManager.isWhatsAppBlockStatusEnabled(),
-                        onCheckedChange = {
-                            policyManager.setWhatsAppBlockStatus(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "whatsappBlockChannels",
-                        label = "Bloquear Canales (WhatsApp)",
-                        isChecked = policyManager.isWhatsAppBlockChannelsEnabled(),
-                        onCheckedChange = {
-                            policyManager.setWhatsAppBlockChannels(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "whatsappMediaStrictBlocked",
-                        label = "WhatsApp Media estricto (DNS: corta todo media, deja texto/llamadas)",
-                        isChecked = policyManager.isWhatsAppMediaStrictBlocked(),
-                        onCheckedChange = {
-                            policyManager.setWhatsAppMediaStrictBlocked(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "whatsappMediaBalancedBlocked",
-                        label = "WhatsApp Media equilibrado (bloquea videos/GIFs, deja fotos/PDF/audio)",
-                        isChecked = policyManager.isWhatsAppMediaBalancedBlocked(),
-                        onCheckedChange = {
-                            policyManager.setWhatsAppMediaBalancedBlocked(it)
-                            if (it && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-                                !com.ejemplo.locksuite.mdm.WhatsAppMediaCleaner.hasAllFilesAccess(context)
-                            ) {
-                                try {
-                                    val intent = android.content.Intent(
-                                        android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                        android.net.Uri.parse("package:${context.packageName}")
-                                    )
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {
-                                    try {
-                                        context.startActivity(
-                                            android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                                        )
-                                    } catch (_: Exception) {}
-                                }
-                            }
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "whatsappGroupLinksBlocked",
-                        label = "Bloquear enlaces a grupos de WhatsApp (chat.whatsapp.com)",
-                        isChecked = policyManager.isWhatsAppGroupLinksBlocked(),
-                        onCheckedChange = {
-                            policyManager.setWhatsAppGroupLinksBlocked(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "whatsappExternalVideoBlocked",
-                        label = "Bloquear apertura externa de videos (stub video/*)",
-                        isChecked = policyManager.isWhatsAppExternalVideoBlocked(),
-                        onCheckedChange = {
-                            policyManager.setWhatsAppExternalVideoBlocked(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "spotifyImagesBlocked",
-                        label = "Bloquear portadas, videos y Canvas en Spotify (DNS)",
-                        isChecked = policyManager.isSpotifyImagesBlocked(),
-                        onCheckedChange = {
-                            policyManager.setSpotifyImagesBlocked(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
                     PolicySwitchItem(
                         key = "watermarkEnabled",
                         label = "Marca de agua de protección en pantalla (aviso rojo si se suspende)",
@@ -1351,116 +1189,6 @@ fun PoliciesTabContent(context: Context) {
                                 } catch (_: Exception) {}
                             }
                             policyManager.setWatermarkEnabled(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "assistantBlocked",
-                        label = "Bloquear Asistente / Gemini / Circle to Search",
-                        isChecked = policyManager.isAssistantBlocked(),
-                        onCheckedChange = {
-                            policyManager.setAssistantBlocked(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "mercadoLibreClipsBlocked",
-                        label = "Bloquear Clips y Mercado Play (Mercado Libre)",
-                        isChecked = policyManager.isMercadoLibreClipsBlocked(),
-                        onCheckedChange = {
-                            policyManager.setMercadoLibreClipsBlocked(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "sheinImagesBlocked",
-                        label = "Bloquear imágenes y videos en app SHEIN (DNS)",
-                        isChecked = policyManager.isSheinImagesBlocked(),
-                        onCheckedChange = {
-                            policyManager.setSheinImagesBlocked(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "aliExpressImagesBlocked",
-                        label = "Bloquear imágenes y videos en app AliExpress (DNS)",
-                        isChecked = policyManager.isAliExpressImagesBlocked(),
-                        onCheckedChange = {
-                            policyManager.setAliExpressImagesBlocked(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "safeShoppingEnabled",
-                        label = "Tiendas Seguras con IA (WebView, descarga ~7 MB)",
-                        isChecked = policyManager.isSafeShoppingEnabled(),
-                        onCheckedChange = {
-                            policyManager.setSafeShoppingEnabled(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "safeShoppingMercadoLibre",
-                        label = "↳ Permitir app Mercado Libre (WebView IA)",
-                        isChecked = policyManager.isSafeShoppingMercadoLibreEnabled(),
-                        onCheckedChange = {
-                            policyManager.setSafeShoppingMercadoLibreEnabled(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "safeShoppingShein",
-                        label = "↳ Permitir app SHEIN (WebView IA)",
-                        isChecked = policyManager.isSafeShoppingSheinEnabled(),
-                        onCheckedChange = {
-                            policyManager.setSafeShoppingSheinEnabled(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "safeShoppingAliExpress",
-                        label = "↳ Permitir app AliExpress (WebView IA)",
-                        isChecked = policyManager.isSafeShoppingAliExpressEnabled(),
-                        onCheckedChange = {
-                            policyManager.setSafeShoppingAliExpressEnabled(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "mercadoPagoBlockOffersAccessibility",
-                        label = "Mercado Pago: Bloquear Ofertas (Accesibilidad)",
-                        isChecked = policyManager.isMercadoPagoBlockOffersAccessibilityEnabled(),
-                        onCheckedChange = {
-                            policyManager.setMercadoPagoBlockOffersAccessibility(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "mercadoPagoBlockOffersVpn",
-                        label = "Mercado Pago: Bloquear Ofertas (por VPN)",
-                        isChecked = policyManager.isMercadoPagoBlockOffersVpnEnabled(),
-                        onCheckedChange = {
-                            policyManager.setMercadoPagoBlockOffersVpn(it)
-                            refreshKey++
-                            true
-                        }
-                    ),
-                    PolicySwitchItem(
-                        key = "blockMlInMp",
-                        label = "Bloqueo de Mercado Libre en Mercado Pago",
-                        isChecked = policyManager.isMercadoLibreInMpBlocked(),
-                        onCheckedChange = {
-                            policyManager.setMercadoLibreInMpBlocked(it)
                             refreshKey++
                             true
                         }
@@ -1797,6 +1525,45 @@ fun PoliciesTabContent(context: Context) {
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 14.sp,
                         modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        }
+
+        item(key = "go_to_app_blocks") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF5C438).copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onIrABloqueoApps() },
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "🔐 Bloqueo por app",
+                            color = Color(0xFFF5C438),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "Los controles por app (WhatsApp, Maps, Spotify, ML, MP, Santander, SHEIN, AliExpress, Amazon, Airbnb, Booking, Cookidoo, ZonaProp, MyHeritage, InShot, Chrome, Play Store…) están agrupados con sus íconos en «Bloqueo de apps».",
+                            color = Color.LightGray,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Text(
+                        text = "Abrir →",
+                        color = Color(0xFFF5C438),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
                     )
                 }
             }

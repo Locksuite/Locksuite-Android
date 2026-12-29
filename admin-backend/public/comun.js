@@ -36,6 +36,7 @@
     "com.rhmsoft.pulsar",
     "com.rhmsoft.pulsar.pro",
     "com.kiloo.subwaysurf",
+    "com.camerasideas.instashot",
   ]);
   LS.supportsAppInternetBlock = (pkg) =>
     LS.PER_APP_INTERNET_SUPPORTED.has(String(pkg || "").trim());

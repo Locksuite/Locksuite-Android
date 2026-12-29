@@ -113,6 +113,7 @@
     ui: {
       instAbiertos: new Set(),  // filas de Apps del celular con "Más" abierto
       instFiltro: "usuario",
+      baFiltro: "todas",
       rutaUpd: "auto",
       esperando: {},            // "pkg|accion" -> { quiere, hasta, buzon }
       remoteInstallMsg: "",
@@ -224,10 +225,16 @@
     if (!q) return;
     const hayInst = Object.values(S.instaladas)
       .some((a) => (a.label || "").toLowerCase().includes(q) || (a.packageName || "").toLowerCase().includes(q));
+    const hayBa = window.LSAppBlocks && window.LSAppBlocks.matchesQuery(q);
     const hayPol = (LS.politicas().policies || [])
-      .some((p) => p.label.toLowerCase().includes(q) || p.field.toLowerCase().includes(q));
+      .some((p) => (!window.LSAppBlocks || !window.LSAppBlocks.POLICY_FIELDS.has(p.field)) &&
+        (p.label.toLowerCase().includes(q) || p.field.toLowerCase().includes(q)));
     const hayWl = window.LSWhitelistUI && window.LSWhitelistUI.matchesQuery(q);
-    if (hayInst) {
+    if (hayBa) {
+      $("c-ba-buscar").value = q;
+      S.ui.baFiltro = "todas";
+      irA("bloqapps"); pintarBloqApps();
+    } else if (hayInst) {
       $("c-inst-buscar").value = q;
       S.ui.instFiltro = "todas";
       irA("celapps"); pintarInstaladas();
@@ -582,7 +589,9 @@
   }
 
   function pintarPoliticas() {
-    const defs = LS.politicas().policies || [];
+    const allDefs = LS.politicas().policies || [];
+    const baFields = window.LSAppBlocks ? window.LSAppBlocks.POLICY_FIELDS : null;
+    const defs = baFields ? allDefs.filter((p) => !baFields.has(p.field)) : allDefs;
     const q = normPol(($("c-pol-buscar").value || "").trim());
     const soloOn = $("c-pol-solo-on").checked;
 
@@ -606,14 +615,20 @@
       g.items.push(p);
     }
 
+    const avisoBa = baFields
+      ? '<div class="ls-ba-banner" style="padding:10px 12px; margin-bottom:10px; border-radius:10px; background:rgba(245,196,56,0.09); border:1px solid rgba(245,196,56,0.28);">' +
+        '<span class="ls-hint" style="margin:0">🔐 Los controles específicos por app (WhatsApp, Maps, Spotify, Mercado Libre, Santander, SHEIN, AliExpress, Amazon, Airbnb, Booking, Cookidoo, ZonaProp, MyHeritage, InShot, Chrome, Play Store, etc.) ahora están agrupados con sus íconos en <b>Bloqueo de apps</b>.</span>' +
+        '<button type="button" class="ls-btn ls-btn-sm" data-ir="bloqapps">Ir a Bloqueo de apps →</button></div>'
+      : "";
+
     if (!grupos.length) {
-      $("c-politicas").innerHTML = '<p class="ls-empty">Ninguna política coincide.</p>';
+      $("c-politicas").innerHTML = avisoBa + '<p class="ls-empty">Ninguna política coincide.</p>';
       return;
     }
 
     const abiertos = new Set(Array.from(document.querySelectorAll("#c-politicas details[open]"))
       .map((d) => d.dataset.grupo));
-    $("c-politicas").innerHTML = grupos.map((g) => {
+    $("c-politicas").innerHTML = avisoBa + grupos.map((g) => {
       const encendidas = g.items.filter((p) => valor(p.field)).length;
       return '<details class="ls-polgroup" data-grupo="' + esc(g.nombre) + '" ' +
         (q || soloOn || abiertos.has(g.nombre) ? "open" : "") + ">" +
@@ -650,6 +665,7 @@
     if (inp.checked === actual) delete S.pendPol[f];
     else S.pendPol[f] = inp.checked;
     pintarPoliticas();
+    pintarBloqApps();
     pintarCarrito();
   });
   $("c-pol-buscar").addEventListener("input", pintarPoliticas);
@@ -659,6 +675,223 @@
     document.querySelectorAll("#c-politicas details").forEach((d) => { d.open = abrir; });
     this.textContent = abrir ? "Cerrar todo" : "Abrir todo";
   });
+
+  /* ═════════════════════════════════════════════════════════════════════════
+   * BLOQUEO DE APPS (B.171)
+   * ═══════════════════════════════════════════════════════════════════════ */
+  function pintarBloqApps(forzar) {
+    const BA = window.LSAppBlocks;
+    const cont = $("c-bloqapps");
+    const masterCont = $("c-ba-master");
+    if (!BA || !cont || !masterCont) return;
+
+    const q = BA.norm(($("c-ba-buscar") && $("c-ba-buscar").value || "").trim());
+    const filtro = S.ui.baFiltro || "todas";
+    const valor = (f) => Object.prototype.hasOwnProperty.call(S.pendPol, f)
+      ? S.pendPol[f] : valorActualPolitica(f);
+
+    const masterVal = valor("safeShoppingEnabled");
+    const masterPend = Object.prototype.hasOwnProperty.call(S.pendPol, "safeShoppingEnabled");
+    const modelsReady = campo("safeShoppingModelsReady", false) === true;
+
+    const activeCount = BA.APPS.filter((a) => {
+      const polOn = (a.policies || []).some((p) => valor(p.field));
+      const inst = BA.findInstalledApp(a, S.instaladas);
+      const netOn = !!(a.internetBlock && inst && inst.isInternetBlocked);
+      const suspOn = !!(a.cats.includes("bloqueada") && inst && (inst.isSuspended || inst.isHidden));
+      return polOn || netOn || suspOn;
+    }).length;
+    const cntEl = $("cnt-ba");
+    if (cntEl) cntEl.textContent = activeCount + "/" + BA.APPS.length;
+
+    const espera = Object.keys(S.ui.esperando).map((k) => [k, S.ui.esperando[k].quiere, S.ui.esperando[k].buzon]);
+    const polSig = Array.from(BA.POLICY_FIELDS).map((f) => valor(f));
+    const instSig = BA.APPS.map((a) => {
+      const inst = BA.findInstalledApp(a, S.instaladas);
+      return inst ? [inst.packageName, !!inst.isHidden, !!inst.isSuspended, !!inst.isInternetBlocked] : null;
+    });
+    if (!forzar && !cambio("bloqapps", [q, filtro, polSig, S.pendPol, modelsReady, instSig, espera, S.tpGlobal.length])) return;
+
+    document.querySelectorAll("#c-ba-filtro button").forEach((b) =>
+      b.classList.toggle("on", b.dataset.f === filtro));
+
+    masterCont.innerHTML =
+      '<div class="ls-ba-master">' +
+        '<div class="ls-ba-master-info">' +
+          '<h3 style="margin:0 0 4px">🛡️ Tiendas y Viajes Seguros con IA (WebView confinado)</h3>' +
+          '<p class="ls-hint" style="margin:0">Interruptor maestro para las apps seguras con filtro IA local ' +
+            '(Mercado Libre, SHEIN, AliExpress, Amazon, Airbnb y Booking). ' +
+            (modelsReady
+              ? '<span class="ls-ba-badge ok">Modelos IA listos</span>'
+              : '<span class="ls-ba-badge warn">Descarga ~7 MB bajo demanda al activar</span>') +
+            (masterPend ? ' <span class="ls-polmark">· sin aplicar</span>' : "") +
+          "</p>" +
+        "</div>" +
+        '<span class="ls-sw"><input type="checkbox" id="ba-master-sw" data-field="safeShoppingEnabled"' +
+          (masterVal ? " checked" : "") + "><span></span></span>" +
+      "</div>";
+
+    const lista = BA.APPS.filter((a) => {
+      const inst = BA.findInstalledApp(a, S.instaladas);
+      const isAct = (a.policies || []).some((p) => valor(p.field)) ||
+        !!(a.internetBlock && inst && inst.isInternetBlocked) ||
+        !!(a.cats.includes("bloqueada") && inst && (inst.isSuspended || inst.isHidden));
+      if (filtro === "activas" && !isAct) return false;
+      if (filtro === "instaladas" && !inst) return false;
+      if (filtro === "ia" && !a.cats.includes("ia")) return false;
+      if (filtro === "dns" && !a.cats.includes("dns")) return false;
+      if (filtro === "offline" && !a.cats.includes("offline")) return false;
+      if (q) {
+        const hit = BA.norm(a.name).includes(q) || BA.norm(a.pkg).includes(q) || BA.norm(a.desc).includes(q) ||
+          (a.altPkgs || []).some((p) => BA.norm(p).includes(q)) ||
+          (a.policies || []).some((p) => BA.norm(p.label).includes(q) || BA.norm(p.field).includes(q));
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    if (!lista.length) {
+      cont.innerHTML = '<p class="ls-empty" style="grid-column:1/-1">Ninguna app coincide con el filtro.</p>';
+      return;
+    }
+
+    const btnAcc = (pkg, accId, actual, hacer, deshacer) => {
+      const e = esperandoDe(pkg, accId, actual);
+      const quiere = e ? e.quiere : !actual;
+      const txt = e ? "⏳ " + (e.quiere ? hacer : deshacer) + (e.buzon ? " (buzón)" : "…")
+        : (actual ? deshacer : hacer);
+      return '<button type="button" class="ls-btn ls-btn-sm' + (actual && !e ? " ls-on" : "") +
+        '" data-ba-pkg="' + esc(pkg) + '" data-ba-acc="' + esc(accId) +
+        '" data-ba-quiere="' + (quiere ? "1" : "0") + '"' + (e ? " disabled" : "") + ">" + esc(txt) + "</button>";
+    };
+
+    cont.innerHTML = lista.map((a) => {
+      const inst = BA.findInstalledApp(a, S.instaladas);
+      const targetPkg = inst ? inst.packageName : a.pkg;
+      const iconUrl = BA.findPlayIconUrl(a, S.tpGlobal);
+      const svg = BA.iconSvg(a.icon);
+      const iconHtml = iconUrl
+        ? '<img class="ba-icon-img" src="' + esc(iconUrl) + '" alt="" loading="lazy" referrerpolicy="no-referrer" /><span class="ba-icon-fb hidden">' + svg + "</span>"
+        : svg;
+
+      const isAct = (a.policies || []).some((p) => valor(p.field)) ||
+        !!(a.internetBlock && inst && inst.isInternetBlocked);
+      const isBlockedCat = a.cats.includes("bloqueada");
+      const cls = isBlockedCat ? " blocked" : (isAct ? " active" : "");
+
+      const badges = [];
+      if (a.badge) badges.push('<span class="ls-ba-badge ' + esc(a.badgeCls || "") + '">' + esc(a.badge) + "</span>");
+      badges.push(inst
+        ? '<span class="ls-ba-badge ok">Instalada</span>'
+        : '<span class="ls-ba-badge">No instalada</span>');
+      if (inst && inst.isSuspended) badges.push('<span class="ls-ba-badge bad">Suspendida</span>');
+      if (inst && inst.isHidden) badges.push('<span class="ls-ba-badge bad">Oculta</span>');
+
+      const rows = [];
+      (a.policies || []).forEach((p) => {
+        const pend = Object.prototype.hasOwnProperty.call(S.pendPol, p.field);
+        const checked = valor(p.field);
+        const note = p.requiresMaster && !masterVal
+          ? '<div class="ls-ba-note">Requiere activar el maestro IA arriba</div>'
+          : "";
+        rows.push(
+          '<div class="ls-ba-row' + (pend ? " pending" : "") + '">' +
+            '<label for="ba-pol-' + esc(p.field) + '">' + esc(p.label) +
+            (pend ? ' <span class="ls-polmark">· sin aplicar</span>' : "") + note + "</label>" +
+            '<span class="ls-sw"><input type="checkbox" id="ba-pol-' + esc(p.field) +
+            '" data-field="' + esc(p.field) + '"' + (checked ? " checked" : "") + "><span></span></span>" +
+          "</div>"
+        );
+      });
+
+      if (a.internetBlock) {
+        if (inst) {
+          rows.push(
+            '<div class="ls-ba-row">' +
+              '<label>Modo offline (bloquea dominios + datos móviles)</label>' +
+              '<div class="ls-ba-actions">' +
+                btnAcc(targetPkg, "internet", inst.isInternetBlocked === true, "Cortar internet", "Devolver internet") +
+              "</div>" +
+            "</div>"
+          );
+        } else {
+          rows.push(
+            '<div class="ls-ba-row"><label class="ls-hint" style="margin:0">Modo offline listo: aparece al instalar la app en el equipo.</label></div>'
+          );
+        }
+      }
+
+      if ((a.quickSuspend || a.quickHide) && inst) {
+        const btns = [];
+        if (a.quickSuspend) btns.push(btnAcc(targetPkg, "suspendida", inst.isSuspended === true, "Suspender nativa", "Reactivar nativa"));
+        if (a.quickHide) btns.push(btnAcc(targetPkg, "oculta", inst.isHidden === true, "Ocultar nativa", "Mostrar nativa"));
+        rows.push(
+          '<div class="ls-ba-row">' +
+            '<label>App nativa instalada</label>' +
+            '<div class="ls-ba-actions">' + btns.join("") + "</div>" +
+          "</div>"
+        );
+      }
+
+      return '<article class="ls-ba-card' + cls + '" data-ba-id="' + esc(a.id) + '">' +
+        '<div class="ls-ba-head">' +
+          '<div class="ls-ba-icon">' + iconHtml + "</div>" +
+          '<div class="ls-ba-meta">' +
+            '<div class="ls-ba-name">' + esc(a.name) + "</div>" +
+            '<div class="ls-ba-pkg">' + esc(targetPkg) + "</div>" +
+            '<div class="ls-ba-badges">' + badges.join("") + "</div>" +
+          "</div>" +
+        "</div>" +
+        '<p class="ls-ba-desc">' + esc(a.desc) + "</p>" +
+        (rows.length ? '<div class="ls-ba-rows">' + rows.join("") + "</div>" : "") +
+      "</article>";
+    }).join("");
+
+    // Fallback seguro si algún iconUrl remoto falla (no inline onerror por CSP)
+    cont.querySelectorAll("img.ba-icon-img").forEach((img) => {
+      img.addEventListener("error", () => {
+        img.classList.add("hidden");
+        const fb = img.nextElementSibling;
+        if (fb) fb.classList.remove("hidden");
+      }, { once: true });
+    });
+  }
+
+  function manejarCambioPolBa(e) {
+    const inp = e.target.closest("input[data-field]");
+    if (!inp) return;
+    const f = inp.dataset.field;
+    const actual = valorActualPolitica(f);
+    if (inp.checked === actual) delete S.pendPol[f];
+    else S.pendPol[f] = inp.checked;
+    pintarBloqApps(true);
+    pintarPoliticas();
+    pintarCarrito();
+  }
+
+  if ($("c-ba-master")) $("c-ba-master").addEventListener("change", manejarCambioPolBa);
+  if ($("c-bloqapps")) {
+    $("c-bloqapps").addEventListener("change", manejarCambioPolBa);
+    $("c-bloqapps").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-ba-acc]");
+      if (!btn) return;
+      const pkg = btn.dataset.baPkg;
+      const accId = btn.dataset.baAcc;
+      const quiere = btn.dataset.baQuiere === "1";
+      const def = ACCIONES_APP.find((d) => d.id === accId);
+      if (!def || !pkg) return;
+      mandarAccionApp(pkg, def, quiere);
+    });
+  }
+  if ($("c-ba-buscar")) $("c-ba-buscar").addEventListener("input", () => pintarBloqApps());
+  if ($("c-ba-filtro")) {
+    $("c-ba-filtro").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-f]");
+      if (!b) return;
+      S.ui.baFiltro = b.dataset.f;
+      pintarBloqApps();
+    });
+  }
 
   /* ── Los interruptores especiales ─────────────────────────────────────── */
   const ESPECIALES = [
@@ -1233,7 +1466,7 @@
       ayuda: "Corta las páginas web que la app abre adentro suyo (enlaces, publicidad)." },
     { id: "internet", campo: "isInternetBlocked", on: "BLOCK_APP_INTERNET", off: "UNBLOCK_APP_INTERNET",
       hacer: "Cortarle internet", deshacer: "Devolverle internet", chip: "sin internet", cls: "warn",
-      ayuda: "Bloquea los dominios de esta app en el filtro DNS (y datos móviles en Android 9+). Solo disponible para Pulsar y Subway Surfers." }
+      ayuda: "Bloquea los dominios de esta app en el filtro DNS (y datos móviles en Android 9+). Solo disponible para Pulsar, Subway Surfers e InShot." }
   ];
 
   function accionAplicaA(def, pkg) {
@@ -1278,6 +1511,7 @@
     const k = pkg + "|" + def.id;
     S.ui.esperando[k] = { quiere: encender, hasta: Date.now() + 30000, buzon: false };
     pintarInstaladas(true);
+    pintarBloqApps(true);
     pintarPlayStore(true);
     const r = await LS.sendCommand(deviceId, encender ? def.on : def.off, [pkg], null, opc());
     if (r.ok && r.pendiente) {
@@ -1288,6 +1522,7 @@
     }
     LS.toast(...LS.resultado(r, (encender ? def.hacer : def.deshacer) + ": listo."));
     pintarInstaladas(true);
+    pintarBloqApps(true);
     pintarPlayStore(true);
   }
 
@@ -2965,6 +3200,7 @@
     pintarPlayStore();
     pintarInstalacionRemota();
     pintarInstaladas();
+    pintarBloqApps();
     pintarAllowlist();
     pintarActualizaciones();
     pintarListaActualizar();
@@ -3024,6 +3260,7 @@
     LS.db.ref("globalSettings/playStore/apps").on("value", (snap) => {
       S.tpGlobal = TL.rowsFromSaved(snap.val());
       pintarTiendaPlay();
+      pintarBloqApps();
     });
   });
 })();

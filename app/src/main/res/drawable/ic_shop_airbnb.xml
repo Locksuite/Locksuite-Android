@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Fondo coral Airbnb -->
+    <path
+        android:fillColor="#FF385C"
+        android:pathData="M24,10 H84 A14,14 0 0 1 98,24 V84 A14,14 0 0 1 84,98 H24 A14,14 0 0 1 10,84 V24 A14,14 0 0 1 24,10 Z" />
+    <!-- Símbolo geométrico de casa/lazo en blanco -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M54,28 C44,44 33,56 33,66 C33,74 39,79 45,79 C49,79 52,76 54,73 C56,76 59,79 63,79 C69,79 75,74 75,66 C75,56 64,44 54,28 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M54,53 C49,53 46,57 46,61 C46,65 49,69 54,73 C59,69 62,65 62,61 C62,57 59,53 54,53 Z" />
+    <!-- Sello pequeño verde IA -->
+    <path
+        android:fillColor="#16A34A"
+        android:pathData="M82,73 C88,73 92,77 92,83 C92,89 88,93 82,93 C76,93 72,89 72,83 C72,77 76,73 82,73 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M82,77 L88,79.5 V83.5 C88,86.5 85.2,88.8 82,90 C78.8,88.8 76,86.5 76,83.5 V79.5 Z" />
+</vector>

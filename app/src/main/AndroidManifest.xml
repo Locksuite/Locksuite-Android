@@ -594,6 +594,66 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.shopping.AmazonShopActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_shop_amazon"
+            android:roundIcon="@drawable/ic_shop_amazon"
+            android:label="Amazon"
+            android:launchMode="singleTask"
+            android:process=":shopping"
+            android:taskAffinity="com.ejemplo.locksuite.shop.amazon"
+            android:excludeFromRecents="false"
+            android:theme="@style/Theme.LockSuite"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|uiMode|layoutDirection|locale"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.shopping.AirbnbShopActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_shop_airbnb"
+            android:roundIcon="@drawable/ic_shop_airbnb"
+            android:label="Airbnb"
+            android:launchMode="singleTask"
+            android:process=":shopping"
+            android:taskAffinity="com.ejemplo.locksuite.shop.airbnb"
+            android:excludeFromRecents="false"
+            android:theme="@style/Theme.LockSuite"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|uiMode|layoutDirection|locale"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.shopping.BookingShopActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_shop_booking"
+            android:roundIcon="@drawable/ic_shop_booking"
+            android:label="Booking"
+            android:launchMode="singleTask"
+            android:process=":shopping"
+            android:taskAffinity="com.ejemplo.locksuite.shop.booking"
+            android:excludeFromRecents="false"
+            android:theme="@style/Theme.LockSuite"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|uiMode|layoutDirection|locale"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- Stub opcional para interceptar ACTION_VIEW video/* (deshabilitado por defecto) -->
         <activity
             android:name=".ui.stub.VideoViewStubActivity"

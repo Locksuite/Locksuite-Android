@@ -9,10 +9,11 @@ import org.junit.Test
 class PerAppInternetBlockPolicyTest {
 
     @Test
-    fun soloPulsarYSubwaySurfersEstanSoportados() {
+    fun soloPulsarSubwaySurfersEInShotEstanSoportados() {
         assertTrue(PerAppInternetBlockPolicy.isSupported("com.rhmsoft.pulsar"))
         assertTrue(PerAppInternetBlockPolicy.isSupported("com.rhmsoft.pulsar.pro"))
         assertTrue(PerAppInternetBlockPolicy.isSupported("com.kiloo.subwaysurf"))
+        assertTrue(PerAppInternetBlockPolicy.isSupported("com.camerasideas.instashot"))
 
         assertFalse(PerAppInternetBlockPolicy.isSupported("com.whatsapp"))
         assertFalse(PerAppInternetBlockPolicy.isSupported("com.waze"))
@@ -20,16 +21,22 @@ class PerAppInternetBlockPolicyTest {
         assertFalse(PerAppInternetBlockPolicy.isSupported(""))
 
         assertEquals(
-            setOf("com.rhmsoft.pulsar", "com.kiloo.subwaysurf"),
+            setOf("com.rhmsoft.pulsar", "com.kiloo.subwaysurf", "com.camerasideas.instashot"),
             PerAppInternetBlockPolicy.filterSupported(
-                listOf("com.whatsapp", "com.rhmsoft.pulsar", "com.waze", "com.kiloo.subwaysurf")
+                listOf(
+                    "com.whatsapp",
+                    "com.rhmsoft.pulsar",
+                    "com.waze",
+                    "com.kiloo.subwaysurf",
+                    "com.camerasideas.instashot"
+                )
             )
         )
     }
 
     @Test
     fun matcheaDominiosExactosSubdominiosMayusculasYPuntoFinal() {
-        val blocked = setOf("com.rhmsoft.pulsar", "com.kiloo.subwaysurf")
+        val blocked = setOf("com.rhmsoft.pulsar", "com.kiloo.subwaysurf", "com.camerasideas.instashot")
 
         // Pulsar
         assertEquals(
@@ -102,30 +109,70 @@ class PerAppInternetBlockPolicyTest {
             "com.kiloo.subwaysurf",
             PerAppInternetBlockPolicy.matchedPackageForDomain("sdk.singular.net", blocked)
         )
+
+        // InShot (tienda/stickers/IA/VIP + GIFs + anuncios Exodus #804634)
+        val soloInShot = setOf("com.camerasideas.instashot")
+        assertEquals(
+            "com.camerasideas.instashot",
+            PerAppInternetBlockPolicy.matchedPackageForDomain("ai.inshot.cc", soloInShot)
+        )
+        assertEquals(
+            "com.camerasideas.instashot",
+            PerAppInternetBlockPolicy.matchedPackageForDomain("v.inshot.com", soloInShot)
+        )
+        assertEquals(
+            "com.camerasideas.instashot",
+            PerAppInternetBlockPolicy.matchedPackageForDomain("vip.inshotapp.com", soloInShot)
+        )
+        assertEquals(
+            "com.camerasideas.instashot",
+            PerAppInternetBlockPolicy.matchedPackageForDomain("d.applovin.com", soloInShot)
+        )
+        assertEquals(
+            "com.camerasideas.instashot",
+            PerAppInternetBlockPolicy.matchedPackageForDomain("api.giphy.com", soloInShot)
+        )
+        assertEquals(
+            "com.camerasideas.instashot",
+            PerAppInternetBlockPolicy.matchedPackageForDomain("tenor.googleapis.com", soloInShot)
+        )
     }
 
     @Test
     fun aislamientoEntreAppsYDesactivadoNoBloqueaNada() {
-        // Solo Pulsar bloqueado -> dominios exclusivos de Subway Surfers pasan
+        // Solo Pulsar bloqueado -> dominios exclusivos de Subway Surfers e InShot pasan
         val soloPulsar = setOf("com.rhmsoft.pulsar")
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("subway.prod.sybo.net", soloPulsar))
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("adserver.unityads.unity3d.com", soloPulsar))
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("inshot.cc", soloPulsar))
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("api.giphy.com", soloPulsar))
         assertEquals("com.rhmsoft.pulsar", PerAppInternetBlockPolicy.matchedPackageForDomain("api.spotify.com", soloPulsar))
 
-        // Solo Subway Surfers bloqueado -> dominios exclusivos de Pulsar pasan
+        // Solo Subway Surfers bloqueado -> dominios exclusivos de Pulsar e InShot pasan
         val soloSubway = setOf("com.kiloo.subwaysurf")
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("rhmsoft.com", soloSubway))
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("api.spotify.com", soloSubway))
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("ws.audioscrobbler.com", soloSubway))
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("inshot.cc", soloSubway))
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("vip.inshotapp.com", soloSubway))
         assertEquals("com.kiloo.subwaysurf", PerAppInternetBlockPolicy.matchedPackageForDomain("subway.prod.sybo.net", soloSubway))
+
+        // Solo InShot bloqueado -> dominios exclusivos de Pulsar y Subway pasan
+        val soloInShot = setOf("com.camerasideas.instashot")
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("rhmsoft.com", soloInShot))
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("subway.prod.sybo.net", soloInShot))
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("api.spotify.com", soloInShot))
+        assertEquals("com.camerasideas.instashot", PerAppInternetBlockPolicy.matchedPackageForDomain("ai.inshot.cc", soloInShot))
 
         // Ninguna activa o solo paquetes no soportados -> todo pasa
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("subway.prod.sybo.net", emptySet()))
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("inshot.cc", emptySet()))
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("api.spotify.com", setOf("com.whatsapp")))
 
         // No debe haber falsos positivos por sufijo parcial (e.g. "mysybo.net" != "sybo.net")
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("mysybo.net", soloSubway))
         assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("notspotify.com", soloPulsar))
+        assertNull(PerAppInternetBlockPolicy.matchedPackageForDomain("myinshot.cc", soloInShot))
     }
 
     @Test

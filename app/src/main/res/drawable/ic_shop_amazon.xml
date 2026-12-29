@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Fondo azul oscuro Amazon -->
+    <path
+        android:fillColor="#232F3E"
+        android:pathData="M24,10 H84 A14,14 0 0 1 98,24 V84 A14,14 0 0 1 84,98 H24 A14,14 0 0 1 10,84 V24 A14,14 0 0 1 24,10 Z" />
+    <!-- Letra A limpia -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M37,58 L54,28 L71,58 M42,48 H66" />
+    <!-- Sonrisa / flecha naranja característica -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF9900"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:pathData="M31,66 Q54,82 77,64" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF9900"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M70,63 L78,63.5 L75,71.5" />
+    <!-- Sello pequeño verde IA -->
+    <path
+        android:fillColor="#16A34A"
+        android:pathData="M82,73 C88,73 92,77 92,83 C92,89 88,93 82,93 C76,93 72,89 72,83 C72,77 76,73 82,73 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M82,77 L88,79.5 V83.5 C88,86.5 85.2,88.8 82,90 C78.8,88.8 76,86.5 76,83.5 V79.5 Z" />
+</vector>

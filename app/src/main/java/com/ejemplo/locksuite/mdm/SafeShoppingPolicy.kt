@@ -44,6 +44,30 @@ enum class SafeShoppingStore(
         prefKey = SafeShoppingPolicy.PREF_ALIEXPRESS,
         brandColorArgb = 0xFFE62E04L,
         darkStatusBarIcons = false
+    ),
+    AMAZON(
+        id = "amazon",
+        displayName = "Amazon",
+        componentClassName = "com.ejemplo.locksuite.ui.shopping.AmazonShopActivity",
+        prefKey = SafeShoppingPolicy.PREF_AMAZON,
+        brandColorArgb = 0xFF232F3EL,
+        darkStatusBarIcons = false
+    ),
+    AIRBNB(
+        id = "airbnb",
+        displayName = "Airbnb",
+        componentClassName = "com.ejemplo.locksuite.ui.shopping.AirbnbShopActivity",
+        prefKey = SafeShoppingPolicy.PREF_AIRBNB,
+        brandColorArgb = 0xFFFF385CL,
+        darkStatusBarIcons = false
+    ),
+    BOOKING(
+        id = "booking",
+        displayName = "Booking",
+        componentClassName = "com.ejemplo.locksuite.ui.shopping.BookingShopActivity",
+        prefKey = SafeShoppingPolicy.PREF_BOOKING,
+        brandColorArgb = 0xFF003580L,
+        darkStatusBarIcons = false
     );
 
     companion object {
@@ -58,11 +82,17 @@ object SafeShoppingPolicy {
     const val PREF_ML = "safe_shopping_ml"
     const val PREF_SHEIN = "safe_shopping_shein"
     const val PREF_ALIEXPRESS = "safe_shopping_aliexpress"
+    const val PREF_AMAZON = "safe_shopping_amazon"
+    const val PREF_AIRBNB = "safe_shopping_airbnb"
+    const val PREF_BOOKING = "safe_shopping_booking"
 
     const val FIELD_ENABLED = "safeShoppingEnabled"
     const val FIELD_ML = "safeShoppingMercadoLibre"
     const val FIELD_SHEIN = "safeShoppingShein"
     const val FIELD_ALIEXPRESS = "safeShoppingAliExpress"
+    const val FIELD_AMAZON = "safeShoppingAmazon"
+    const val FIELD_AIRBNB = "safeShoppingAirbnb"
+    const val FIELD_BOOKING = "safeShoppingBooking"
 
     const val CMD_ENABLE = "ENABLE_SAFE_SHOPPING"
     const val CMD_DISABLE = "DISABLE_SAFE_SHOPPING"
@@ -72,6 +102,12 @@ object SafeShoppingPolicy {
     const val CMD_DISABLE_SHEIN = "DISABLE_SAFE_SHOPPING_SHEIN"
     const val CMD_ENABLE_ALIEXPRESS = "ENABLE_SAFE_SHOPPING_ALIEXPRESS"
     const val CMD_DISABLE_ALIEXPRESS = "DISABLE_SAFE_SHOPPING_ALIEXPRESS"
+    const val CMD_ENABLE_AMAZON = "ENABLE_SAFE_SHOPPING_AMAZON"
+    const val CMD_DISABLE_AMAZON = "DISABLE_SAFE_SHOPPING_AMAZON"
+    const val CMD_ENABLE_AIRBNB = "ENABLE_SAFE_SHOPPING_AIRBNB"
+    const val CMD_DISABLE_AIRBNB = "DISABLE_SAFE_SHOPPING_AIRBNB"
+    const val CMD_ENABLE_BOOKING = "ENABLE_SAFE_SHOPPING_BOOKING"
+    const val CMD_DISABLE_BOOKING = "DISABLE_SAFE_SHOPPING_BOOKING"
 
     const val DEFAULT_ENABLED = false
     const val MAX_SVG_BYTES = 64 * 1024
@@ -114,6 +150,28 @@ object SafeShoppingPolicy {
                 "BR", "PT" -> "https://pt.aliexpress.com/"
                 else -> "https://m.aliexpress.com/"
             }
+            SafeShoppingStore.AMAZON -> when (cc) {
+                "MX" -> "https://www.amazon.com.mx/"
+                "BR" -> "https://www.amazon.com.br/"
+                "ES" -> "https://www.amazon.es/"
+                "GB" -> "https://www.amazon.co.uk/"
+                "CA" -> "https://www.amazon.ca/"
+                "DE" -> "https://www.amazon.de/"
+                "FR" -> "https://www.amazon.fr/"
+                "IT" -> "https://www.amazon.it/"
+                else -> "https://www.amazon.com/"
+            }
+            SafeShoppingStore.AIRBNB -> when (cc) {
+                "AR" -> "https://www.airbnb.com.ar/"
+                "MX" -> "https://www.airbnb.mx/"
+                "ES" -> "https://www.airbnb.es/"
+                "BR" -> "https://www.airbnb.com.br/"
+                "CO" -> "https://www.airbnb.com.co/"
+                "CL" -> "https://www.airbnb.cl/"
+                "IL" -> "https://he.airbnb.com/"
+                else -> "https://www.airbnb.com/"
+            }
+            SafeShoppingStore.BOOKING -> "https://www.booking.com/"
         }
     }
 
@@ -180,11 +238,58 @@ object SafeShoppingPolicy {
         "intl.alipay.com"
     )
 
+    private val AMAZON_NAV_DOMAINS = setOf(
+        "amazon.com",
+        "amazon.com.mx",
+        "amazon.com.br",
+        "amazon.es",
+        "amazon.co.uk",
+        "amazon.ca",
+        "amazon.de",
+        "amazon.fr",
+        "amazon.it",
+        "amazon.co.jp",
+        "amazon.in",
+        "amazon.com.au",
+        "amazon.nl",
+        "amazon.se",
+        "amazon.pl",
+        "amazon.sg",
+        "amazon.ae",
+        "amazon.sa",
+        "amazon.eg",
+        "amazon.com.tr"
+    )
+
+    private val AIRBNB_NAV_DOMAINS = setOf(
+        "airbnb.com",
+        "airbnb.com.ar",
+        "airbnb.mx",
+        "airbnb.es",
+        "airbnb.com.br",
+        "airbnb.com.co",
+        "airbnb.cl",
+        "airbnb.com.pe",
+        "airbnb.com.ec",
+        "airbnb.co.uk",
+        "airbnb.ca",
+        "airbnb.fr",
+        "airbnb.de",
+        "airbnb.it",
+        "airbnb.co.il",
+        "airbnbpayments.com"
+    )
+
+    private val BOOKING_NAV_DOMAINS = setOf(
+        "booking.com"
+    )
+
     private val SHARED_CAPTCHA_FONT_DOMAINS = setOf(
         "www.recaptcha.net",
         "www.gstatic.com",
         "challenges.cloudflare.com",
         "hcaptcha.com",
+        "awswaf.com",
         "fonts.googleapis.com",
         "fonts.gstatic.com"
     )
@@ -197,6 +302,13 @@ object SafeShoppingPolicy {
         "video.aliexpress-media.com",
         "cloud.video.taobao.com",
         "video.alibaba.com",
+        "media.muscache.com",
+        "primevideo.com",
+        "amazonvideo.com",
+        "media-imdb.com",
+        "twitch.tv",
+        "atv-ps.amazon.com",
+        "atv-ext.amazon.com",
         "youtube.com",
         "youtu.be",
         "googlevideo.com",
@@ -222,6 +334,22 @@ object SafeShoppingPolicy {
     private val ML_BLOCKED_PATH_PREFIXES = listOf("/clips", "/mercado-play", "/play")
     private val SHEIN_BLOCKED_PATH_PREFIXES = listOf("/live", "/shein-live", "/video", "/videos")
     private val ALIEXPRESS_BLOCKED_PATH_PREFIXES = listOf("/live", "/feed", "/feeds", "/video", "/videos")
+    private val AMAZON_BLOCKED_PATH_PREFIXES = listOf(
+        "/gp/video", "/primevideo", "/prime-video", "/live", "/amazonlive",
+        "/video", "/videos", "/watch", "/music", "/salp/video", "/vdp",
+        "/inspire", "/shopthelook", "/finds"
+    )
+    private val AIRBNB_BLOCKED_PATH_PREFIXES = listOf("/live", "/video", "/videos", "/reels")
+    private val BOOKING_BLOCKED_PATH_PREFIXES = listOf("/video", "/videos", "/live")
+
+    private val MAP_TILE_EXACT_HOSTS = setOf(
+        "maps.googleapis.com",
+        "maps.gstatic.com",
+        "mt0.google.com",
+        "mt1.google.com",
+        "mt2.google.com",
+        "mt3.google.com"
+    )
 
     private val SHEIN_IMAGE_CDN_HOSTS = setOf(
         "img.ltwebstatic.com",
@@ -280,12 +408,22 @@ object SafeShoppingPolicy {
 
     private fun isBlockedStoreVideoHost(host: String): Boolean {
         if (host.startsWith("play.mercadolibre.") || host.startsWith("play.mercadolivre.")) return true
+        if (host.startsWith("live.amazon.") ||
+            host.startsWith("music.amazon.") ||
+            host.startsWith("luna.amazon.") ||
+            host.startsWith("gaming.amazon.")
+        ) {
+            return true
+        }
         if (host.startsWith("video") && (host.endsWith(".mlstatic.com") ||
                 host.endsWith(".ltwebstatic.com") ||
                 host.endsWith(".shein.com") ||
                 host.endsWith(".aliexpress-media.com") ||
                 host.endsWith(".aliexpress.com") ||
-                host.endsWith(".aliexpress.us"))
+                host.endsWith(".aliexpress.us") ||
+                host.endsWith(".bstatic.com") ||
+                host.endsWith(".muscache.com") ||
+                host.endsWith(".media-amazon.com"))
         ) {
             return true
         }
@@ -293,12 +431,16 @@ object SafeShoppingPolicy {
         return matchesAnyDomain(host, VIDEO_BLOCKED_DOMAINS)
     }
 
+    private fun hasVideoPathMarker(pathLower: String): Boolean =
+        VIDEO_EXTENSIONS.any { pathLower.endsWith(it) || pathLower.contains("$it/") } ||
+            pathLower.contains("/productvideo")
+
     fun isVideoUrl(rawUrl: String?): Boolean {
         val uri = parseHttpsUri(rawUrl) ?: return false
         val host = uri.host.lowercase(Locale.ROOT).trimEnd('.')
         if (isBlockedStoreVideoHost(host)) return true
         val path = normalizedPathLower(uri)
-        return VIDEO_EXTENSIONS.any { path.endsWith(it) }
+        return hasVideoPathMarker(path)
     }
 
     fun isVideoContentType(contentType: String?): Boolean {
@@ -316,7 +458,7 @@ object SafeShoppingPolicy {
         val path = normalizedPathLower(uri)
 
         if (isBlockedStoreVideoHost(host)) return false
-        if (VIDEO_EXTENSIONS.any { path.endsWith(it) }) return false
+        if (hasVideoPathMarker(path)) return false
 
         return when (store) {
             SafeShoppingStore.MERCADO_LIBRE -> {
@@ -333,6 +475,18 @@ object SafeShoppingPolicy {
                 if (host == "live.aliexpress.com" || host.endsWith(".live.aliexpress.com")) return false
                 val hostOk = matchesAnyDomain(host, ALIEXPRESS_NAV_DOMAINS) || host in ALIEXPRESS_NAV_EXACT
                 hostOk && !hasBlockedPathPrefix(path, ALIEXPRESS_BLOCKED_PATH_PREFIXES)
+            }
+            SafeShoppingStore.AMAZON -> {
+                val hostOk = matchesAnyDomain(host, AMAZON_NAV_DOMAINS)
+                hostOk && !hasBlockedPathPrefix(path, AMAZON_BLOCKED_PATH_PREFIXES)
+            }
+            SafeShoppingStore.AIRBNB -> {
+                val hostOk = matchesAnyDomain(host, AIRBNB_NAV_DOMAINS)
+                hostOk && !hasBlockedPathPrefix(path, AIRBNB_BLOCKED_PATH_PREFIXES)
+            }
+            SafeShoppingStore.BOOKING -> {
+                val hostOk = matchesAnyDomain(host, BOOKING_NAV_DOMAINS)
+                hostOk && !hasBlockedPathPrefix(path, BOOKING_BLOCKED_PATH_PREFIXES)
             }
         }
     }
@@ -370,6 +524,27 @@ object SafeShoppingPolicy {
                     matchesDomainOrSubdomain(host, "alipayobjects.com") ||
                     matchesDomainOrSubdomain(host, "mmstat.com")
             }
+            SafeShoppingStore.AMAZON -> {
+                matchesDomainOrSubdomain(host, "media-amazon.com") ||
+                    matchesDomainOrSubdomain(host, "ssl-images-amazon.com") ||
+                    matchesDomainOrSubdomain(host, "images-amazon.com") ||
+                    matchesDomainOrSubdomain(host, "assoc-amazon.com")
+            }
+            SafeShoppingStore.AIRBNB -> {
+                (matchesDomainOrSubdomain(host, "muscache.com") &&
+                    !matchesDomainOrSubdomain(host, "media.muscache.com") &&
+                    !host.startsWith("stream.") &&
+                    !host.startsWith("video")) ||
+                    matchesDomainOrSubdomain(host, "airbnb-aws.com") ||
+                    matchesDomainOrSubdomain(host, "airbnbpayments.com") ||
+                    matchesDomainOrSubdomain(host, "mapbox.com") ||
+                    host in MAP_TILE_EXACT_HOSTS
+            }
+            SafeShoppingStore.BOOKING -> {
+                (matchesDomainOrSubdomain(host, "bstatic.com") &&
+                    !host.startsWith("video")) ||
+                    host in MAP_TILE_EXACT_HOSTS
+            }
         }
     }
 
@@ -402,6 +577,23 @@ object SafeShoppingPolicy {
             SafeShoppingStore.ALIEXPRESS -> {
                 (host.startsWith("ae-pic-") && host.endsWith(".aliexpress-media.com")) ||
                     matchesAnyDomain(host, ALIEXPRESS_IMAGE_CDN_HOSTS)
+            }
+            SafeShoppingStore.AMAZON -> {
+                (matchesDomainOrSubdomain(host, "media-amazon.com") ||
+                    matchesDomainOrSubdomain(host, "ssl-images-amazon.com") ||
+                    matchesDomainOrSubdomain(host, "images-amazon.com")) &&
+                    path.startsWith("/images/")
+            }
+            SafeShoppingStore.AIRBNB -> {
+                matchesDomainOrSubdomain(host, "muscache.com") &&
+                    (path.startsWith("/im/") || path.startsWith("/pictures/"))
+            }
+            SafeShoppingStore.BOOKING -> {
+                matchesDomainOrSubdomain(host, "bstatic.com") &&
+                    (path.startsWith("/xdata/images/") ||
+                        path.startsWith("/images/") ||
+                        path.startsWith("/mobile/images/") ||
+                        path.startsWith("/design-assets/"))
             }
         }
     }

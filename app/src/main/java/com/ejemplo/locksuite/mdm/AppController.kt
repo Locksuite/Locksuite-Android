@@ -26,7 +26,8 @@ class AppController(private val context: Context) {
          */
         val DEFAULT_BLOCKED_PACKAGES = setOf(
             "com.google.android.googlequicksearchbox", // App de Google / Asistente / Lens (Punto 1)
-            "com.google.android.apps.wallpaper"        // Selector de fondos online de Google (Punto E)
+            "com.google.android.apps.wallpaper",       // Selector de fondos online de Google (Punto E)
+            "com.samsung.android.themestore"           // Samsung Galaxy Themes (tienda online de fondos/temas)
         )
 
         /**

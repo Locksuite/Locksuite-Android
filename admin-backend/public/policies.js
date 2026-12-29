@@ -664,6 +664,27 @@ window.LOCKSUITE_POLICIES = {
       "off": "UNBLOCK_ALIEXPRESS_IMAGES"
     },
     {
+      "field": "cookidooImagesBlocked",
+      "label": "Bloquear fotos y videos en Cookidoo / Thermomix (DNS)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_COOKIDOO_IMAGES",
+      "off": "UNBLOCK_COOKIDOO_IMAGES"
+    },
+    {
+      "field": "zonapropImagesBlocked",
+      "label": "Bloquear fotos y tours 360° en ZonaProp (DNS)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_ZONAPROP_IMAGES",
+      "off": "UNBLOCK_ZONAPROP_IMAGES"
+    },
+    {
+      "field": "myheritageImagesBlocked",
+      "label": "Bloquear fotos y galería IA en MyHeritage (DNS)",
+      "group": "Filtros de Servicios",
+      "on": "BLOCK_MYHERITAGE_IMAGES",
+      "off": "UNBLOCK_MYHERITAGE_IMAGES"
+    },
+    {
       "field": "mercadoPagoBlockOffersAccessibility",
       "label": "Bloquear Ofertas MP (Accesibilidad)",
       "group": "Filtros de Servicios",
@@ -701,30 +722,51 @@ window.LOCKSUITE_POLICIES = {
     {
       "field": "safeShoppingEnabled",
       "label": "Activar Tiendas Seguras con IA (descarga filtro local ~7 MB)",
-      "group": "Tiendas Seguras con IA (WebView)",
+      "group": "Tiendas y Viajes Seguros con IA (WebView)",
       "on": "ENABLE_SAFE_SHOPPING",
       "off": "DISABLE_SAFE_SHOPPING"
     },
     {
       "field": "safeShoppingMercadoLibre",
       "label": "↳ Permitir app Mercado Libre (WebView IA)",
-      "group": "Tiendas Seguras con IA (WebView)",
+      "group": "Tiendas y Viajes Seguros con IA (WebView)",
       "on": "ENABLE_SAFE_SHOPPING_ML",
       "off": "DISABLE_SAFE_SHOPPING_ML"
     },
     {
       "field": "safeShoppingShein",
       "label": "↳ Permitir app SHEIN (WebView IA)",
-      "group": "Tiendas Seguras con IA (WebView)",
+      "group": "Tiendas y Viajes Seguros con IA (WebView)",
       "on": "ENABLE_SAFE_SHOPPING_SHEIN",
       "off": "DISABLE_SAFE_SHOPPING_SHEIN"
     },
     {
       "field": "safeShoppingAliExpress",
       "label": "↳ Permitir app AliExpress (WebView IA)",
-      "group": "Tiendas Seguras con IA (WebView)",
+      "group": "Tiendas y Viajes Seguros con IA (WebView)",
       "on": "ENABLE_SAFE_SHOPPING_ALIEXPRESS",
       "off": "DISABLE_SAFE_SHOPPING_ALIEXPRESS"
+    },
+    {
+      "field": "safeShoppingAmazon",
+      "label": "↳ Permitir app Amazon (WebView IA)",
+      "group": "Tiendas y Viajes Seguros con IA (WebView)",
+      "on": "ENABLE_SAFE_SHOPPING_AMAZON",
+      "off": "DISABLE_SAFE_SHOPPING_AMAZON"
+    },
+    {
+      "field": "safeShoppingAirbnb",
+      "label": "↳ Permitir app Airbnb (WebView IA)",
+      "group": "Tiendas y Viajes Seguros con IA (WebView)",
+      "on": "ENABLE_SAFE_SHOPPING_AIRBNB",
+      "off": "DISABLE_SAFE_SHOPPING_AIRBNB"
+    },
+    {
+      "field": "safeShoppingBooking",
+      "label": "↳ Permitir app Booking (WebView IA)",
+      "group": "Tiendas y Viajes Seguros con IA (WebView)",
+      "on": "ENABLE_SAFE_SHOPPING_BOOKING",
+      "off": "DISABLE_SAFE_SHOPPING_BOOKING"
     }
   ],
   "handledSeparately": [

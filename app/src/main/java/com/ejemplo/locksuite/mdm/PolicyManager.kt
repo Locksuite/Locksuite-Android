@@ -2442,7 +2442,49 @@ class PolicyManager(private val context: Context) {
         setDnsTogglePref(ShopAppsNoImagesPolicy.PREF_ALIEXPRESS, enabled)
 
     // ─────────────────────────────────────────────
-    // TIENDAS SEGURAS CON IA (WEBVIEW CONFINADO + TFLITE BAJO DEMANDA)
+    // COOKIDOO / ZONAPROP / MYHERITAGE — BLOQUEO DNS DE IMÁGENES Y VIDEOS
+    // ─────────────────────────────────────────────
+    fun isCookidooImagesBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(CookidooMediaPolicy.PREF_KEY, CookidooMediaPolicy.DEFAULT_ENABLED)
+
+    fun isCookidooImagesBlockedEffective(): Boolean =
+        CookidooMediaPolicy.isEffectivelyActive(
+            switchEnabled = isCookidooImagesBlocked(),
+            lockSuiteSuspended = isLockSuiteSuspended(),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+
+    fun setCookidooImagesBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(CookidooMediaPolicy.PREF_KEY, enabled)
+
+    fun isZonapropImagesBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(ZonapropMediaPolicy.PREF_KEY, ZonapropMediaPolicy.DEFAULT_ENABLED)
+
+    fun isZonapropImagesBlockedEffective(): Boolean =
+        ZonapropMediaPolicy.isEffectivelyActive(
+            switchEnabled = isZonapropImagesBlocked(),
+            lockSuiteSuspended = isLockSuiteSuspended(),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+
+    fun setZonapropImagesBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(ZonapropMediaPolicy.PREF_KEY, enabled)
+
+    fun isMyHeritageImagesBlocked(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(MyHeritageMediaPolicy.PREF_KEY, MyHeritageMediaPolicy.DEFAULT_ENABLED)
+
+    fun isMyHeritageImagesBlockedEffective(): Boolean =
+        MyHeritageMediaPolicy.isEffectivelyActive(
+            switchEnabled = isMyHeritageImagesBlocked(),
+            lockSuiteSuspended = isLockSuiteSuspended(),
+            isRomOffline = com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        )
+
+    fun setMyHeritageImagesBlocked(enabled: Boolean): Boolean =
+        setDnsTogglePref(MyHeritageMediaPolicy.PREF_KEY, enabled)
+
+    // ─────────────────────────────────────────────
+    // TIENDAS Y VIAJES SEGUROS CON IA (WEBVIEW CONFINADO + TFLITE BAJO DEMANDA)
     // ─────────────────────────────────────────────
     fun isSafeShoppingEnabled(): Boolean =
         PrefsHelper.getMdmPrefs(context).getBoolean(SafeShoppingPolicy.PREF_ENABLED, SafeShoppingPolicy.DEFAULT_ENABLED)
@@ -2468,6 +2510,24 @@ class PolicyManager(private val context: Context) {
     fun setSafeShoppingAliExpressEnabled(enabled: Boolean): Boolean =
         setSafeShoppingPref(SafeShoppingPolicy.PREF_ALIEXPRESS, enabled)
 
+    fun isSafeShoppingAmazonEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(SafeShoppingPolicy.PREF_AMAZON, SafeShoppingPolicy.DEFAULT_ENABLED)
+
+    fun setSafeShoppingAmazonEnabled(enabled: Boolean): Boolean =
+        setSafeShoppingPref(SafeShoppingPolicy.PREF_AMAZON, enabled)
+
+    fun isSafeShoppingAirbnbEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(SafeShoppingPolicy.PREF_AIRBNB, SafeShoppingPolicy.DEFAULT_ENABLED)
+
+    fun setSafeShoppingAirbnbEnabled(enabled: Boolean): Boolean =
+        setSafeShoppingPref(SafeShoppingPolicy.PREF_AIRBNB, enabled)
+
+    fun isSafeShoppingBookingEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(SafeShoppingPolicy.PREF_BOOKING, SafeShoppingPolicy.DEFAULT_ENABLED)
+
+    fun setSafeShoppingBookingEnabled(enabled: Boolean): Boolean =
+        setSafeShoppingPref(SafeShoppingPolicy.PREF_BOOKING, enabled)
+
     private fun setSafeShoppingPref(prefKey: String, enabled: Boolean): Boolean {
         if (deferIfSuspended(prefKey, enabled)) return true
         return try {
@@ -2488,6 +2548,9 @@ class PolicyManager(private val context: Context) {
             ml = isSafeShoppingMercadoLibreEnabled(),
             shein = isSafeShoppingSheinEnabled(),
             aliExpress = isSafeShoppingAliExpressEnabled(),
+            amazon = isSafeShoppingAmazonEnabled(),
+            airbnb = isSafeShoppingAirbnbEnabled(),
+            booking = isSafeShoppingBookingEnabled(),
             purged = prefs.getBoolean("locksuite_purged", false),
             suspended = isLockSuiteSuspended()
         )
@@ -2500,6 +2563,9 @@ class PolicyManager(private val context: Context) {
             ml = false,
             shein = false,
             aliExpress = false,
+            amazon = false,
+            airbnb = false,
+            booking = false,
             purged = true,
             suspended = true
         )
@@ -3191,10 +3257,16 @@ class PolicyManager(private val context: Context) {
         dataObj.put("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked())
         dataObj.put("sheinImagesBlocked", isSheinImagesBlocked())
         dataObj.put("aliExpressImagesBlocked", isAliExpressImagesBlocked())
+        dataObj.put("cookidooImagesBlocked", isCookidooImagesBlocked())
+        dataObj.put("zonapropImagesBlocked", isZonapropImagesBlocked())
+        dataObj.put("myheritageImagesBlocked", isMyHeritageImagesBlocked())
         dataObj.put("safeShoppingEnabled", isSafeShoppingEnabled())
         dataObj.put("safeShoppingMercadoLibre", isSafeShoppingMercadoLibreEnabled())
         dataObj.put("safeShoppingShein", isSafeShoppingSheinEnabled())
         dataObj.put("safeShoppingAliExpress", isSafeShoppingAliExpressEnabled())
+        dataObj.put("safeShoppingAmazon", isSafeShoppingAmazonEnabled())
+        dataObj.put("safeShoppingAirbnb", isSafeShoppingAirbnbEnabled())
+        dataObj.put("safeShoppingBooking", isSafeShoppingBookingEnabled())
         dataObj.put("whatsappBlockStatus", isWhatsAppBlockStatusEnabled())
         dataObj.put("whatsappBlockChannels", isWhatsAppBlockChannelsEnabled())
         dataObj.put("mercadoPagoBlockOffersAccessibility", isMercadoPagoBlockOffersAccessibilityEnabled())
@@ -3480,10 +3552,16 @@ class PolicyManager(private val context: Context) {
             setMercadoLibreClipsBlocked(dataObj.optBoolean("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked()))
             setSheinImagesBlocked(dataObj.optBoolean("sheinImagesBlocked", isSheinImagesBlocked()))
             setAliExpressImagesBlocked(dataObj.optBoolean("aliExpressImagesBlocked", isAliExpressImagesBlocked()))
+            setCookidooImagesBlocked(dataObj.optBoolean("cookidooImagesBlocked", isCookidooImagesBlocked()))
+            setZonapropImagesBlocked(dataObj.optBoolean("zonapropImagesBlocked", isZonapropImagesBlocked()))
+            setMyHeritageImagesBlocked(dataObj.optBoolean("myheritageImagesBlocked", isMyHeritageImagesBlocked()))
             setSafeShoppingEnabled(dataObj.optBoolean("safeShoppingEnabled", isSafeShoppingEnabled()))
             setSafeShoppingMercadoLibreEnabled(dataObj.optBoolean("safeShoppingMercadoLibre", isSafeShoppingMercadoLibreEnabled()))
             setSafeShoppingSheinEnabled(dataObj.optBoolean("safeShoppingShein", isSafeShoppingSheinEnabled()))
             setSafeShoppingAliExpressEnabled(dataObj.optBoolean("safeShoppingAliExpress", isSafeShoppingAliExpressEnabled()))
+            setSafeShoppingAmazonEnabled(dataObj.optBoolean("safeShoppingAmazon", isSafeShoppingAmazonEnabled()))
+            setSafeShoppingAirbnbEnabled(dataObj.optBoolean("safeShoppingAirbnb", isSafeShoppingAirbnbEnabled()))
+            setSafeShoppingBookingEnabled(dataObj.optBoolean("safeShoppingBooking", isSafeShoppingBookingEnabled()))
             setSettingsEvasionEnabled(dataObj.optBoolean("settingsEvasionEnabled", isSettingsEvasionEnabled()))
             if (dataObj.has("blockPopularNonKosher")) {
                 val targetPopular = dataObj.optBoolean("blockPopularNonKosher", isBlockPopularNonKosherEnabled())

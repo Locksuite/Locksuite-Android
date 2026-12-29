@@ -93,6 +93,7 @@ object PopularNonKosherApps {
         "com.microsoft.copilot",                       // Microsoft Copilot
         "com.google.android.apps.bard",                // Google Gemini
         "ai.perplexity.app.android",                   // Perplexity AI
+        "com.canva.editor",                            // Canva (banco abierto de fotos/videos stock e IA)
 
         // ── 6. Feeds y Bloatware por Marca ──
         // Samsung:
@@ -122,6 +123,7 @@ object PopularNonKosherApps {
         "com.samsung.android.game.gos",                // Game Optimizing Service (GOS)
         "com.samsung.android.stickercenter",           // Sticker Center
         "com.samsung.android.dynamiclock",             // Dynamic Lock
+        "com.samsung.android.themestore",              // Galaxy Themes (fondos/temas online; NO tocar themecenter)
         "com.sec.android.app.billing",                 // Samsung Checkout
         "com.samsung.android.rubin.app",               // Customization Service (Rubin)
         "com.facebook.appmanager",                     // Meta App Manager

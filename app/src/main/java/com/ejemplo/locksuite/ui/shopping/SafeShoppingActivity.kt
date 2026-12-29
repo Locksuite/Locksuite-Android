@@ -118,6 +118,9 @@ abstract class SafeShoppingActivity : ComponentActivity() {
             SafeShoppingStore.MERCADO_LIBRE -> R.drawable.ic_shop_mercadolibre
             SafeShoppingStore.SHEIN -> R.drawable.ic_shop_shein
             SafeShoppingStore.ALIEXPRESS -> R.drawable.ic_shop_aliexpress
+            SafeShoppingStore.AMAZON -> R.drawable.ic_shop_amazon
+            SafeShoppingStore.AIRBNB -> R.drawable.ic_shop_airbnb
+            SafeShoppingStore.BOOKING -> R.drawable.ic_shop_booking
         }
 
     private companion object {
@@ -936,7 +939,12 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                     lower.startsWith("mercadopago:") ||
                     lower.startsWith("shein:") ||
                     lower.startsWith("aliexpress:") ||
-                    lower.startsWith("tbopen:")
+                    lower.startsWith("tbopen:") ||
+                    lower.startsWith("amzn:") ||
+                    lower.startsWith("amazon:") ||
+                    lower.startsWith("com.amazon.mobile.shopping:") ||
+                    lower.startsWith("airbnb:") ||
+                    lower.startsWith("booking:")
                 ) {
                     return true
                 }
@@ -950,8 +958,12 @@ abstract class SafeShoppingActivity : ComponentActivity() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val req = request ?: return emptyForbidden()
                 val rawUrl = req.url?.toString() ?: return emptyForbidden()
+                val headers = req.requestHeaders.orEmpty()
+                val dest = headers.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
 
-                if (SafeShoppingPolicy.isVideoUrl(rawUrl)) {
+                if (dest?.trim()?.equals("video", ignoreCase = true) == true ||
+                    SafeShoppingPolicy.isVideoUrl(rawUrl)
+                ) {
                     return emptyForbidden("Video Blocked")
                 }
 
@@ -966,9 +978,7 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                     return null
                 }
 
-                val headers = req.requestHeaders.orEmpty()
                 val accept = headers.entries.firstOrNull { it.key.equals("Accept", true) }?.value
-                val dest = headers.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
                 val method = req.method.orEmpty()
 
                 if (method.equals("GET", ignoreCase = true) &&

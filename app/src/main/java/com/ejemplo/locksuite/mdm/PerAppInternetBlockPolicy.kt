@@ -10,7 +10,7 @@ import java.util.Locale
  * desde su propio UID o mediante sockets desconectados, y un túnel solo-DNS no
  * intercepta conexiones por IP literal ni DNS encriptado (DoH/DoT).
  *
- * Por eso esta función queda restringida **exclusivamente** a Pulsar y Subway Surfers,
+ * Por eso esta función queda restringida **exclusivamente** a Pulsar, Subway Surfers e InShot,
  * aplicando un bloqueo global por dominios conocidos en Capa 2 (VPN DNS) mientras la
  * política esté activa para la app correspondiente (funciona en Android 7–16), más
  * corte de datos móviles a nivel kernel en Android 9+ vía
@@ -25,10 +25,12 @@ object PerAppInternetBlockPolicy {
     const val PULSAR_FREE = "com.rhmsoft.pulsar"
     const val PULSAR_PRO = "com.rhmsoft.pulsar.pro"
     const val SUBWAY_SURFERS = "com.kiloo.subwaysurf"
+    const val INSHOT = "com.camerasideas.instashot"
 
     val PULSAR_PACKAGES: Set<String> = setOf(PULSAR_FREE, PULSAR_PRO)
     val SUBWAY_SURFERS_PACKAGES: Set<String> = setOf(SUBWAY_SURFERS)
-    val SUPPORTED_PACKAGES: Set<String> = PULSAR_PACKAGES + SUBWAY_SURFERS_PACKAGES
+    val INSHOT_PACKAGES: Set<String> = setOf(INSHOT)
+    val SUPPORTED_PACKAGES: Set<String> = PULSAR_PACKAGES + SUBWAY_SURFERS_PACKAGES + INSHOT_PACKAGES
 
     /**
      * Dominios usados por Pulsar Music Player (gratis y Pro):
@@ -165,6 +167,63 @@ object PerAppInternetBlockPolicy {
         "firebaselogging-pa.googleapis.com"
     )
 
+    /**
+     * Dominios usados por InShot (`com.camerasideas.instashot`) para modo offline:
+     * la edición local (cortar, unir, texto, filtros integrados, exportar HD/4K) funciona
+     * 100 % sin internet ni cuenta. Se bloquean sus servidores de tienda/stickers/IA/VIP,
+     * GIFs (GIPHY/Tenor) y las redes de publicidad/telemetría verificadas en Exodus (#804634).
+     * NO incluye `googleapis.com`, `gstatic.com`, `firebaseio.com` ni `fbcdn.net`.
+     */
+    val INSHOT_DOMAINS: Set<String> = setOf(
+        // Servidores propios, tienda de materiales/stickers, IA y VIP
+        "inshot.com",
+        "inshotapp.com",
+        "inshot.cc",
+        "inshot.net",
+        "inshotapp.net",
+        "camerasideas.com",
+        "instashot.com",
+        "instashot.cc",
+        // GIFs online (Exodus: GIPHY Analytics + Reddit: Tenor)
+        "giphy.com",
+        "tenor.com",
+        "tenor.googleapis.com",
+        // Redes de publicidad verificadas en Exodus (#804634)
+        "amazon-adsystem.com",
+        "applovin.com",
+        "applvn.com",
+        "chartboost.com",
+        "fyber.com",
+        "inner-active.mobi",
+        "rnmd.net",
+        "doubleclick.net",
+        "doubleclick.com",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "admob.com",
+        "2mdn.net",
+        "adservice.google.com",
+        "mobileads.google.com",
+        "inmobi.com",
+        "inmobicdn.net",
+        "inmobicdn.com",
+        "pubnative.net",
+        "verve.com",
+        "unity3d.com",
+        "unity.com",
+        "ironsrc.com",
+        "ironsrc.mobi",
+        "supersonicads.com",
+        "supersonic.com",
+        "isprog.com",
+        // Telemetría puntual (nunca googleapis.com ni firebaseio.com enteros)
+        "app-measurement.com",
+        "crashlytics.com",
+        "crashlyticsreports-pa.googleapis.com",
+        "firebase-settings.crashlytics.com",
+        "firebaselogging-pa.googleapis.com"
+    )
+
     fun isSupported(packageName: String): Boolean = packageName in SUPPORTED_PACKAGES
 
     fun filterSupported(packages: Collection<String>): Set<String> {
@@ -179,6 +238,7 @@ object PerAppInternetBlockPolicy {
     fun domainsForPackage(packageName: String): Set<String> = when (packageName) {
         in PULSAR_PACKAGES -> PULSAR_DOMAINS
         in SUBWAY_SURFERS_PACKAGES -> SUBWAY_SURFERS_DOMAINS
+        in INSHOT_PACKAGES -> INSHOT_DOMAINS
         else -> emptySet()
     }
 

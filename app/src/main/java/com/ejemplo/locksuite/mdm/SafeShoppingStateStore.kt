@@ -38,6 +38,9 @@ object SafeShoppingStateStore {
         val ml: Boolean = false,
         val shein: Boolean = false,
         val aliExpress: Boolean = false,
+        val amazon: Boolean = false,
+        val airbnb: Boolean = false,
+        val booking: Boolean = false,
         val purged: Boolean = false,
         val suspended: Boolean = false
     ) {
@@ -46,6 +49,9 @@ object SafeShoppingStateStore {
                 SafeShoppingStore.MERCADO_LIBRE -> ml
                 SafeShoppingStore.SHEIN -> shein
                 SafeShoppingStore.ALIEXPRESS -> aliExpress
+                SafeShoppingStore.AMAZON -> amazon
+                SafeShoppingStore.AIRBNB -> airbnb
+                SafeShoppingStore.BOOKING -> booking
             }
             return SafeShoppingPolicy.isStoreEffectivelyAllowed(
                 masterEnabled = enabled,
@@ -72,6 +78,9 @@ object SafeShoppingStateStore {
                 ml = obj.optBoolean("ml", false),
                 shein = obj.optBoolean("shein", false),
                 aliExpress = obj.optBoolean("aliexpress", false),
+                amazon = obj.optBoolean("amazon", false),
+                airbnb = obj.optBoolean("airbnb", false),
+                booking = obj.optBoolean("booking", false),
                 purged = obj.optBoolean("purged", false),
                 suspended = obj.optBoolean("suspended", false)
             )
@@ -87,6 +96,9 @@ object SafeShoppingStateStore {
         ml: Boolean,
         shein: Boolean,
         aliExpress: Boolean,
+        amazon: Boolean = false,
+        airbnb: Boolean = false,
+        booking: Boolean = false,
         purged: Boolean,
         suspended: Boolean
     ) {
@@ -96,6 +108,9 @@ object SafeShoppingStateStore {
             ml = ml,
             shein = shein,
             aliExpress = aliExpress,
+            amazon = amazon,
+            airbnb = airbnb,
+            booking = booking,
             purged = purged,
             suspended = suspended
         )
@@ -107,6 +122,9 @@ object SafeShoppingStateStore {
                 put("ml", snapshot.ml)
                 put("shein", snapshot.shein)
                 put("aliexpress", snapshot.aliExpress)
+                put("amazon", snapshot.amazon)
+                put("airbnb", snapshot.airbnb)
+                put("booking", snapshot.booking)
                 put("purged", snapshot.purged)
                 put("suspended", snapshot.suspended)
                 put("updatedAt", System.currentTimeMillis())

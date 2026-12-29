@@ -184,6 +184,9 @@ class BootReceiver : BroadcastReceiver() {
                 val hasSheinImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_SHEIN, false) == true
                 val hasAliExpressImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_ALIEXPRESS, false) == true
                 val hasSpotifyImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.SpotifyMediaPolicy.PREF_KEY, false) == true
+                val hasCookidooImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.CookidooMediaPolicy.PREF_KEY, false) == true
+                val hasZonapropImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.ZonapropMediaPolicy.PREF_KEY, false) == true
+                val hasMyHeritageImagesBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.MyHeritageMediaPolicy.PREF_KEY, false) == true
                 val hasWaGroupLinksBlocked = prefs?.getBoolean(com.ejemplo.locksuite.mdm.WhatsAppGroupLinkPolicy.PREF_KEY, false) == true
                 val hasWebViewBlocked = try {
                     com.ejemplo.locksuite.mdm.WebViewBlockManager.getBlockedPackages(context).isNotEmpty()
@@ -240,7 +243,9 @@ class BootReceiver : BroadcastReceiver() {
                 isVpnConfigBlocked || hasAdBlocking || hasHageziLists || hasGifsBlocked || hasMapsImagesBlocked ||
                     hasWaMediaStrict || hasWaMediaBalanced || hasMlClipsBlocked ||
                     hasSheinImagesBlocked || hasAliExpressImagesBlocked ||
-                    hasSpotifyImagesBlocked || hasWaGroupLinksBlocked || hasWebViewBlocked ||
+                    hasSpotifyImagesBlocked || hasCookidooImagesBlocked ||
+                    hasZonapropImagesBlocked || hasMyHeritageImagesBlocked ||
+                    hasWaGroupLinksBlocked || hasWebViewBlocked ||
                     hasPerAppInternetBlocked || hasMercadoPagoVpnBlock || hasCustomDnsRules ||
                     isWhitelistEnabled || hasWhitelistBlockedApps || hasPlayStoreNoImages || hasSurgicalPlay
             } catch (e: Exception) {

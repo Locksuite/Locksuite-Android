@@ -760,6 +760,9 @@ class KosherVpnService : VpnService() {
     @Volatile private var cachedSheinImagesBlocked = com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.DEFAULT_SHEIN
     @Volatile private var cachedAliExpressImagesBlocked = com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.DEFAULT_ALIEXPRESS
     @Volatile private var cachedSpotifyImagesBlocked = com.ejemplo.locksuite.mdm.SpotifyMediaPolicy.DEFAULT_ENABLED
+    @Volatile private var cachedCookidooImagesBlocked = com.ejemplo.locksuite.mdm.CookidooMediaPolicy.DEFAULT_ENABLED
+    @Volatile private var cachedZonapropImagesBlocked = com.ejemplo.locksuite.mdm.ZonapropMediaPolicy.DEFAULT_ENABLED
+    @Volatile private var cachedMyHeritageImagesBlocked = com.ejemplo.locksuite.mdm.MyHeritageMediaPolicy.DEFAULT_ENABLED
     @Volatile private var cachedWaGroupLinksBlocked = com.ejemplo.locksuite.mdm.WhatsAppGroupLinkPolicy.DEFAULT_ENABLED
     @Volatile private var cachedSurgicalPlayActive = false
     private val validatedByNetworkHandle = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
@@ -783,6 +786,9 @@ class KosherVpnService : VpnService() {
             key == com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_SHEIN ||
             key == com.ejemplo.locksuite.mdm.ShopAppsNoImagesPolicy.PREF_ALIEXPRESS ||
             key == com.ejemplo.locksuite.mdm.SpotifyMediaPolicy.PREF_KEY ||
+            key == com.ejemplo.locksuite.mdm.CookidooMediaPolicy.PREF_KEY ||
+            key == com.ejemplo.locksuite.mdm.ZonapropMediaPolicy.PREF_KEY ||
+            key == com.ejemplo.locksuite.mdm.MyHeritageMediaPolicy.PREF_KEY ||
             key == com.ejemplo.locksuite.mdm.WhatsAppGroupLinkPolicy.PREF_KEY ||
             key == "surgical_play_active" ||
             key == "play_store_mode" ||
@@ -827,6 +833,9 @@ class KosherVpnService : VpnService() {
             cachedSheinImagesBlocked = policyManager.isSheinImagesBlockedEffective()
             cachedAliExpressImagesBlocked = policyManager.isAliExpressImagesBlockedEffective()
             cachedSpotifyImagesBlocked = policyManager.isSpotifyImagesBlockedEffective()
+            cachedCookidooImagesBlocked = policyManager.isCookidooImagesBlockedEffective()
+            cachedZonapropImagesBlocked = policyManager.isZonapropImagesBlockedEffective()
+            cachedMyHeritageImagesBlocked = policyManager.isMyHeritageImagesBlockedEffective()
             cachedWaGroupLinksBlocked = policyManager.isWhatsAppGroupLinksBlockedEffective()
             cachedSurgicalPlayActive = com.ejemplo.locksuite.util.PlayStoreSurgicalManager.isActive(this)
         } catch (_: Exception) { }
@@ -1579,6 +1588,48 @@ class KosherVpnService : VpnService() {
             com.ejemplo.locksuite.mdm.SpotifyMediaPolicy.isBlockedMediaDomain(queriedDomain)
         ) {
             android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES SPOTIFY (DNS): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de fotos y videos en Cookidoo / Thermomix (`assets.tmecosys.com`).
+        if (cachedCookidooImagesBlocked &&
+            com.ejemplo.locksuite.mdm.CookidooMediaPolicy.isBlockedMediaDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES COOKIDOO (DNS): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de fotos, banners y tours 360° en ZonaProp.
+        if (cachedZonapropImagesBlocked &&
+            com.ejemplo.locksuite.mdm.ZonapropMediaPolicy.isBlockedMediaDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES ZONAPROP (DNS): $queriedDomain")
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
+        }
+
+        // Bloqueo DNS de fotos de árboles/registros y galería IA en MyHeritage (preserva `cf.mhcache.com`).
+        if (cachedMyHeritageImagesBlocked &&
+            com.ejemplo.locksuite.mdm.MyHeritageMediaPolicy.isBlockedMediaDomain(queriedDomain)
+        ) {
+            android.util.Log.i("KosherVPN", "🚫 BLOQUEADO IMÁGENES MYHERITAGE (DNS): $queriedDomain")
             com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
                 queriedDomain,
                 logPackage,

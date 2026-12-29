@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Ficha del celular — LockSuite</title>
   <link rel="stylesheet" href="styles.css?v=26" />
-  <link rel="stylesheet" href="panel2.css?v=8" />
+  <link rel="stylesheet" href="panel2.css?v=9" />
   <script>
     (function() {
       try {
@@ -60,6 +60,7 @@
       <button data-sec="resumen" class="active">📋 Resumen</button>
       <button data-sec="rapida">⚡ Configuración rápida</button>
       <button data-sec="celapps">📱 Apps del celular <span class="ls-rail-count" id="cnt-cel"></span></button>
+      <button data-sec="bloqapps">🔐 Bloqueo de apps <span class="ls-rail-count" id="cnt-ba"></span></button>
       <button data-sec="whitelist" id="c-rail-whitelist" class="hidden">🛡️ Lista blanca <span class="ls-rail-count" id="cnt-wl"></span></button>
       <button data-sec="politicas">🔒 Políticas <span class="ls-rail-count" id="cnt-pol"></span></button>
       <button data-sec="actualizaciones">⬆️ Actualizaciones <span class="ls-rail-count" id="cnt-upd"></span></button>
@@ -172,6 +173,27 @@
               <button class="ls-btn" id="c-allowlist-btn">Guardar la lista</button>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ── BLOQUEO DE APPS (B.171) ───────────────────────────────────── -->
+      <section class="ls-section" data-sec="bloqapps">
+        <h2>Bloqueo de apps</h2>
+        <p class="ls-lead">Todos los controles específicos por app en un solo lugar, cada uno con el ícono de su app: filtros DNS sin fotos/videos, accesos de Accesibilidad, modo offline y versiones seguras con IA.</p>
+        <div class="ls-card" id="c-ba-master"></div>
+        <div class="ls-card">
+          <div class="ls-row" style="margin-bottom:10px">
+            <input class="ls-input" id="c-ba-buscar" type="search" placeholder="Buscar app, paquete o filtro…" style="flex:1 1 240px" />
+          </div>
+          <div class="ls-chips" id="c-ba-filtro">
+            <button data-f="todas" class="on">Todas</button>
+            <button data-f="activas">Con algo activo</button>
+            <button data-f="instaladas">Instaladas</button>
+            <button data-f="ia">IA / Tiendas</button>
+            <button data-f="dns">Sin fotos (DNS)</button>
+            <button data-f="offline">Sin internet</button>
+          </div>
+          <div class="ls-ba-grid" id="c-bloqapps"></div>
         </div>
       </section>
 
@@ -591,14 +613,15 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script src="catalog.js?v=6"></script>
-  <script src="policies.js?v=14"></script>
-  <script src="comun.js?v=14"></script>
+  <script src="policies.js?v=15"></script>
+  <script src="comun.js?v=15"></script>
   <script src="tienda_logic.js?v=4"></script>
   <script src="default_whitelist_catalog.js?v=1"></script>
   <script src="dominios_catalogo_io.js?v=1"></script>
   <script src="dominios_clasificar.js?v=1"></script>
   <script src="whitelist_device_ui.js?v=1"></script>
-  <script src="celular.js?v=29"></script>
+  <script src="app_blocks_ui.js?v=1"></script>
+  <script src="celular.js?v=30"></script>
   <script src="diag_logic.js?v=1"></script>
   <script src="diag_remoto.js?v=2"></script>
 </body>

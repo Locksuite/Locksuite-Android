@@ -1365,3 +1365,164 @@
 [data-theme="light"] .ls-wl-chip.warn { color: #B45309; background: #FEF3C7; }
 [data-theme="light"] .ls-wl-chip.bad { color: #B91C1C; background: #FEE2E2; }
 
+/* ── Bloqueo de apps (B.171) ────────────────────────────────────────────── */
+.ls-ba-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.ls-ba-card {
+  background: var(--navy-dark, #0B1220);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ls-ba-card.active {
+  border-color: rgba(245, 196, 56, 0.45);
+}
+.ls-ba-card.blocked {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+.ls-ba-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.ls-ba-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.ls-ba-icon svg,
+.ls-ba-icon img {
+  width: 40px;
+  height: 40px;
+  display: block;
+  object-fit: cover;
+}
+.ls-ba-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ls-ba-name {
+  font-weight: 700;
+  font-size: 14.5px;
+  color: var(--text-white, #F8FAFC);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ls-ba-pkg {
+  font-size: 11.5px;
+  color: var(--text-muted, #94A3B8);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+  margin-top: 1px;
+}
+.ls-ba-desc {
+  font-size: 12px;
+  color: var(--text-gray, #CBD5E1);
+  line-height: 1.4;
+  margin: 0;
+}
+.ls-ba-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+.ls-ba-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #CBD5E1;
+}
+.ls-ba-badge.ok { background: rgba(16, 185, 129, 0.18); color: #6EE7B7; }
+.ls-ba-badge.warn { background: rgba(245, 158, 11, 0.18); color: #FCD34D; }
+.ls-ba-badge.bad { background: rgba(239, 68, 68, 0.18); color: #FCA5A5; }
+.ls-ba-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-top: 8px;
+}
+.ls-ba-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  min-width: 0;
+}
+.ls-ba-row label {
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.ls-ba-row.pending {
+  background: rgba(245, 196, 56, 0.12);
+}
+.ls-ba-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ls-ba-master {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ls-ba-master-info {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.ls-ba-note {
+  font-size: 11.5px;
+  color: #FCD34D;
+  margin-top: 2px;
+}
+.ls-ba-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+[data-theme="light"] .ls-ba-card {
+  background: #F8FAFC;
+  border-color: #E2E8F0;
+}
+[data-theme="light"] .ls-ba-name { color: #0F172A; }
+[data-theme="light"] .ls-ba-desc { color: #475569; }
+[data-theme="light"] .ls-ba-rows { border-top-color: #E2E8F0; }
+[data-theme="light"] .ls-ba-badge { background: #E2E8F0; color: #334155; }
+[data-theme="light"] .ls-ba-badge.ok { background: #D1FAE5; color: #047857; }
+[data-theme="light"] .ls-ba-badge.warn { background: #FEF3C7; color: #B45309; }
+[data-theme="light"] .ls-ba-badge.bad { background: #FEE2E2; color: #B91C1C; }
+[data-theme="light"] .ls-ba-note { color: #B45309; }
+@media (max-width: 600px) {
+  .ls-ba-grid { grid-template-columns: 1fr; }
+}
+

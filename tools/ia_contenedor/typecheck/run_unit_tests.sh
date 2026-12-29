@@ -71,6 +71,10 @@ SUITES=(
   "com.ejemplo.locksuite.store.fdfe.PlayDirectUrlPolicyTest|store/fdfe/FdfeModels.kt store/fdfe/FdfeHeaders.kt store/fdfe/PlayDirectUrlPolicy.kt|store/fdfe/PlayDirectUrlPolicyTest.kt"
   # B.170 — Íconos de lanzador configurables por el usuario (Google Verify y Tienda)
   "com.ejemplo.locksuite.mdm.LauncherIconsPolicyTest|mdm/LauncherIconsPolicy.kt|mdm/LauncherIconsPolicyTest.kt"
+  # B.171 — Bloqueo DNS de imágenes/videos en Cookidoo, ZonaProp y MyHeritage
+  "com.ejemplo.locksuite.mdm.CookidooMediaPolicyTest|mdm/MercadoPagoOffersPolicy.kt mdm/CookidooMediaPolicy.kt|mdm/CookidooMediaPolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.ZonapropMediaPolicyTest|mdm/MercadoPagoOffersPolicy.kt mdm/ZonapropMediaPolicy.kt|mdm/ZonapropMediaPolicyTest.kt"
+  "com.ejemplo.locksuite.mdm.MyHeritageMediaPolicyTest|mdm/MercadoPagoOffersPolicy.kt mdm/MyHeritageMediaPolicy.kt|mdm/MyHeritageMediaPolicyTest.kt"
 )
 
 declare -A SEEN=()

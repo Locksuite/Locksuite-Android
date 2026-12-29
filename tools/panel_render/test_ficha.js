@@ -322,10 +322,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await p.click('#wl-history-cancel');
   await sleep(100);
 
-  // ── Teléfono: ninguna sección se sale de la pantalla (incluida Lista blanca) ──
+  // ── B.171: «Bloqueo de apps» con 25 tarjetas e íconos ──
+  await p.click('#c-rail button[data-sec="bloqapps"]');
+  await sleep(200);
+  const baCheck = await p.evaluate(() => {
+    const cards = [...document.querySelectorAll('#c-bloqapps .ls-ba-card')];
+    const ids = cards.map(c => c.dataset.baId);
+    const sinIcono = cards.filter(c => !c.querySelector('.ls-ba-icon svg, .ls-ba-icon img')).map(c => c.dataset.baId);
+    return { count: cards.length, ids, sinIcono };
+  });
+  const baEsperadas = ['inshot', 'cookidoo', 'zonaprop', 'myheritage', 'amazon', 'airbnb', 'booking', 'santander', 'shein', 'aliexpress', 'whatsapp'];
+  const baFaltan = baEsperadas.filter(id => !baCheck.ids.includes(id));
+  ok(baCheck.count === 25 && baCheck.sinIcono.length === 0 && baFaltan.length === 0,
+    'B.171 Bloqueo de apps: 25 tarjetas con ícono y las esperadas (' + baCheck.count + ', sinIcono=' + JSON.stringify(baCheck.sinIcono) + ', faltan=' + JSON.stringify(baFaltan) + ')');
+
+  // Toggle Cookidoo → carrito muestra 1 cambio → Aplicar manda BLOCK_COOKIDOO_IMAGES
+  await p.evaluate(() => { window.__fnMode = 'fcm_new'; });
+  await p.click('span.ls-sw:has(#ba-pol-cookidooImagesBlocked)');
+  await sleep(150);
+  const cartTxt = await p.evaluate(() => document.getElementById('c-cart-n').textContent);
+  ok(/1 cambio/.test(cartTxt), 'B.171 Bloqueo de apps: toggle Cookidoo suma 1 cambio al carrito → ' + cartTxt);
+  const nBa0 = await p.evaluate(() => __calls.length);
+  await p.click('#c-cart-aplicar');
+  await sleep(250);
+  await p.evaluate(() => __deviceApplies('dev1', __lastCid, 'cookidooImagesBlocked', true));
+  await sleep(250);
+  const baCmds = await p.evaluate((n) => __calls.slice(n).map(c => c.command), nBa0);
+  ok(baCmds.includes('BLOCK_COOKIDOO_IMAGES'), 'B.171 Bloqueo de apps: Aplicar manda BLOCK_COOKIDOO_IMAGES → ' + JSON.stringify(baCmds));
+
+  // ── Teléfono: ninguna sección se sale de la pantalla (incluida Lista blanca y Bloqueo de apps) ──
   await p.setViewportSize({ width: 390, height: 844 });
   const seccionesFinal = await p.evaluate(() => [...document.querySelectorAll('#c-rail button:not(.hidden)')].map(x => x.dataset.sec));
-  ok(seccionesFinal.includes('whitelist'), 'Lista blanca visible para prueba responsive 390 px');
+  ok(seccionesFinal.includes('whitelist') && seccionesFinal.includes('bloqapps'), 'Lista blanca y Bloqueo de apps visibles para prueba responsive 390 px');
   const anchos = [];
   for (const s of seccionesFinal) {
     await p.click('#c-rail button[data-sec="' + s + '"]');
