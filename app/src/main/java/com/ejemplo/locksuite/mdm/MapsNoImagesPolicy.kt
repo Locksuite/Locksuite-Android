@@ -28,30 +28,66 @@ object MapsNoImagesPolicy {
     const val DEFAULT_ENABLED = true
 
     val BLOCKED_IMAGE_DOMAINS: List<String> = listOf(
-        // Fotos de comercios, lugares, reseñas, avatares y videos en Google Maps
+        // 1. Fotos de comercios, lugares, reseñas, avatares y videos en Google Maps (54 hosts)
+        "lh0.googleusercontent.com",
         "lh1.googleusercontent.com",
         "lh2.googleusercontent.com",
         "lh3.googleusercontent.com",
         "lh4.googleusercontent.com",
         "lh5.googleusercontent.com",
         "lh6.googleusercontent.com",
+        "lh7.googleusercontent.com",
+        "lh8.googleusercontent.com",
+        "lh9.googleusercontent.com",
         "lh1.ggpht.com",
         "lh2.ggpht.com",
         "lh3.ggpht.com",
         "lh4.ggpht.com",
         "lh5.ggpht.com",
         "lh6.ggpht.com",
+        "lh1.google.com",
+        "lh2.google.com",
+        "lh3.google.com",
+        "lh4.google.com",
+        "lh5.google.com",
+        "lh6.google.com",
+        "gp0.googleusercontent.com",
+        "gp1.googleusercontent.com",
+        "gp2.googleusercontent.com",
         "gp3.googleusercontent.com",
         "gp4.googleusercontent.com",
         "gp5.googleusercontent.com",
         "gp6.googleusercontent.com",
-        // Miniaturas de fotos y proxies de Street View
+        "gp3.ggpht.com",
+        "gp4.ggpht.com",
+        "gp5.ggpht.com",
+        "gp6.ggpht.com",
+        "gm1.ggpht.com",
+        "gm2.ggpht.com",
+        "gm3.ggpht.com",
+        "gm4.ggpht.com",
+        "gm1.googleusercontent.com",
+        "gm2.googleusercontent.com",
+        "gm3.googleusercontent.com",
+        "gm4.googleusercontent.com",
         "geo0.ggpht.com",
         "geo1.ggpht.com",
         "geo2.ggpht.com",
         "geo3.ggpht.com",
-        // Miniaturas dinámicas y panorámicas 360° de Street View
+        "geo0.googleusercontent.com",
+        "geo1.googleusercontent.com",
+        "geo2.googleusercontent.com",
+        "geo3.googleusercontent.com",
+        "gz0.googleusercontent.com",
+        "gz1.googleusercontent.com",
+        "gz2.googleusercontent.com",
+        "photos-ugc.l.googleusercontent.com",
+        "fife.usercontent.google.com",
+        // 2. Street View, panorámicas 360° e Immersive View 3D (31 hosts)
         "streetviewpixels-pa.googleapis.com",
+        "streetviewpixels.googleapis.com",
+        "streetviewpixels-pa.clients6.google.com",
+        "streetviewpixels.clients6.google.com",
         "cbks0.google.com",
         "cbks1.google.com",
         "cbks2.google.com",
@@ -64,7 +100,22 @@ object MapsNoImagesPolicy {
         "cbks1.googleapis.com",
         "cbks2.googleapis.com",
         "cbks3.googleapis.com",
-        // Miniaturas licenciadas / Knowledge Graph de fichas de lugares en Maps
+        "cbk0.googleapis.com",
+        "cbk1.googleapis.com",
+        "cbk2.googleapis.com",
+        "cbk3.googleapis.com",
+        "cbks0.clients6.google.com",
+        "cbks1.clients6.google.com",
+        "cbks2.clients6.google.com",
+        "cbks3.clients6.google.com",
+        "cbk0.clients6.google.com",
+        "cbk1.clients6.google.com",
+        "cbk2.clients6.google.com",
+        "cbk3.clients6.google.com",
+        "mw1.google.com",
+        "mw2.google.com",
+        "arvr.google.com",
+        // 3. Miniaturas licenciadas / Knowledge Graph / videos en Maps (12 hosts)
         "t0.gstatic.com",
         "t1.gstatic.com",
         "t2.gstatic.com",
@@ -72,11 +123,19 @@ object MapsNoImagesPolicy {
         "encrypted-tbn0.gstatic.com",
         "encrypted-tbn1.gstatic.com",
         "encrypted-tbn2.gstatic.com",
-        "encrypted-tbn3.gstatic.com"
+        "encrypted-tbn3.gstatic.com",
+        "encrypted-vtbn0.gstatic.com",
+        "encrypted-vtbn1.gstatic.com",
+        "encrypted-vtbn2.gstatic.com",
+        "encrypted-vtbn3.gstatic.com",
+        // 4. CDNs partner solo-foto de hoteles devueltos en búsquedas de Google Maps (4 hosts)
+        "xx.bstatic.com",
+        "q-xx.bstatic.com",
+        "images.trvl-media.com",
+        "static.cupid.travel"
     )
 
     private val BLOCKED_IMAGE_DOMAIN_SET: Set<String> = BLOCKED_IMAGE_DOMAINS.toHashSet()
-    private val BLOCKED_IMAGE_SUBDOMAIN_SUFFIXES: List<String> = BLOCKED_IMAGE_DOMAINS.map { ".$it" }
 
     fun isEffectivelyActive(
         switchEnabled: Boolean,
@@ -88,18 +147,11 @@ object MapsNoImagesPolicy {
         if (domain.isNullOrEmpty()) return false
         val norm = domain.trim().lowercase(Locale.ROOT).trimEnd('.')
         if (norm.isEmpty()) return false
-        // Compuerta rápida por sufijos padre para evitar recorrer la lista en tráfico ajeno.
-        if (!norm.endsWith("googleusercontent.com") &&
-            !norm.endsWith("ggpht.com") &&
-            !norm.endsWith("googleapis.com") &&
-            !norm.endsWith("google.com") &&
-            !norm.endsWith("gstatic.com")
-        ) {
-            return false
-        }
         if (norm in BLOCKED_IMAGE_DOMAIN_SET) return true
-        for (i in BLOCKED_IMAGE_SUBDOMAIN_SUFFIXES.indices) {
-            if (norm.endsWith(BLOCKED_IMAGE_SUBDOMAIN_SUFFIXES[i])) return true
+        var dot = norm.indexOf('.')
+        while (dot >= 0 && dot + 1 < norm.length) {
+            if (norm.substring(dot + 1) in BLOCKED_IMAGE_DOMAIN_SET) return true
+            dot = norm.indexOf('.', dot + 1)
         }
         return false
     }

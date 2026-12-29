@@ -2031,6 +2031,7 @@ class PolicyManager(private val context: Context) {
             PrefsHelper.getMdmPrefs(context).edit()
                 .putBoolean(KEY_MAPS_IMAGES_BLOCKED, enabled)
                 .apply()
+            com.ejemplo.locksuite.service.KosherVpnService.syncHotPolicyCacheNow()
             if (enabled) {
                 try {
                     com.ejemplo.locksuite.receiver.BootReceiver.ensureVpnRunning(context)

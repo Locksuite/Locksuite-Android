@@ -18,8 +18,8 @@ class MapsNoImagesPolicyTest {
     }
 
     @Test
-    fun blockedImageDomains_tiene41HostsExactosSinDuplicados() {
-        assertEquals(41, MapsNoImagesPolicy.BLOCKED_IMAGE_DOMAINS.size)
+    fun blockedImageDomains_tiene101HostsExactosSinDuplicados() {
+        assertEquals(101, MapsNoImagesPolicy.BLOCKED_IMAGE_DOMAINS.size)
         assertEquals(
             MapsNoImagesPolicy.BLOCKED_IMAGE_DOMAINS.size,
             MapsNoImagesPolicy.BLOCKED_IMAGE_DOMAINS.toSet().size
@@ -27,12 +27,50 @@ class MapsNoImagesPolicyTest {
     }
 
     @Test
-    fun isBlockedImageDomain_bloqueaTodosLos41DominiosMayusculasPuntoFinalYSubdominios() {
+    fun isBlockedImageDomain_bloqueaTodosLos101DominiosMayusculasPuntoFinalYSubdominios() {
         for (domain in MapsNoImagesPolicy.BLOCKED_IMAGE_DOMAINS) {
             assertTrue("Debe bloquear $domain", MapsNoImagesPolicy.isBlockedImageDomain(domain))
             assertTrue("Debe bloquear en mayúsculas con punto final $domain", MapsNoImagesPolicy.isBlockedImageDomain("${domain.uppercase()}."))
             assertTrue("Debe bloquear con espacios $domain", MapsNoImagesPolicy.isBlockedImageDomain("  $domain  "))
             assertTrue("Debe bloquear subdominio de $domain", MapsNoImagesPolicy.isBlockedImageDomain("sub.deep.$domain"))
+        }
+    }
+
+    @Test
+    fun isBlockedImageDomain_cierraHuecosDetectadosEnMapsYStreetView() {
+        val newlyBlocked = listOf(
+            "gz0.googleusercontent.com",
+            "gz1.googleusercontent.com",
+            "gz2.googleusercontent.com",
+            "streetviewpixels-pa.clients6.google.com",
+            "streetviewpixels.clients6.google.com",
+            "streetviewpixels.googleapis.com",
+            "cbks0.clients6.google.com",
+            "cbk0.clients6.google.com",
+            "cbk0.googleapis.com",
+            "lh0.googleusercontent.com",
+            "lh7.googleusercontent.com",
+            "lh9.googleusercontent.com",
+            "lh3.google.com",
+            "gm1.ggpht.com",
+            "gm4.googleusercontent.com",
+            "gp0.googleusercontent.com",
+            "gp3.ggpht.com",
+            "geo0.googleusercontent.com",
+            "photos-ugc.l.googleusercontent.com",
+            "fife.usercontent.google.com",
+            "photos.fife.usercontent.google.com",
+            "lh3.fife.usercontent.google.com",
+            "encrypted-vtbn0.gstatic.com",
+            "arvr.google.com",
+            "mw1.google.com",
+            "xx.bstatic.com",
+            "q-xx.bstatic.com",
+            "images.trvl-media.com",
+            "static.cupid.travel"
+        )
+        for (domain in newlyBlocked) {
+            assertTrue("Debe bloquear hueco detectado $domain", MapsNoImagesPolicy.isBlockedImageDomain(domain))
         }
     }
 
@@ -69,6 +107,9 @@ class MapsNoImagesPolicyTest {
             "geomobileservices-pa.googleapis.com",
             "clients3.google.com",
             "clients4.google.com",
+            "clients6.google.com",
+            "www.google.com",
+            "google.com",
             // Play Store y Tienda LockSuite
             "play-lh.googleusercontent.com",
             "play-games.googleusercontent.com",
@@ -76,10 +117,19 @@ class MapsNoImagesPolicyTest {
             "drive.usercontent.google.com",
             "doc-04-8k-docs.googleusercontent.com",
             "lh7-rt.googleusercontent.com",
+            "lh7-us.googleusercontent.com",
+            "usercontent.google.com",
             // Gmail
             "mail-attachment.googleusercontent.com",
             "ci3.googleusercontent.com",
             "ci6.googleusercontent.com",
+            // Sitios y CDNs generales de viajes (no bloquear Booking/Expedia completos)
+            "booking.com",
+            "www.booking.com",
+            "cf.bstatic.com",
+            "bstatic.com",
+            "expedia.com",
+            "trvl-media.com",
             // Bases de infraestructura y portal cautivo
             "googleusercontent.com",
             "ggpht.com",
@@ -88,7 +138,10 @@ class MapsNoImagesPolicyTest {
             "connectivitycheck.gstatic.com",
             // Dominios parecidos que NO deben matchear
             "fakelh3.googleusercontent.com",
+            "fakelg0.googleusercontent.com",
             "mygeo0.ggpht.com",
+            "notarvr.google.com",
+            "myfife.usercontent.google.com",
             "cbks0.google.com.evil.example",
             // Vacíos y nulos
             "",
