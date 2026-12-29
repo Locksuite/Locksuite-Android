@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -39,11 +40,20 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 SERVICE_ACCOUNT_PATH = ROOT_DIR / "admin-backend" / "locksuite-nueva-firebase-adminsdk-fbsvc-dac7996bff.json"
 RTDB_URL = "https://locksuite-nueva-default-rtdb.firebaseio.com"
 R2_CONFIG_PATH = ROOT_DIR / "admin-backend" / ".r2_backup_config.json"
-LOCAL_BACKUP_DIR = Path(r"E:\Documentos\LockSuite_Backups_Local")
+_default_backup_dir = (
+    Path(r"E:\Documentos\LockSuite_Backups_Local")
+    if os.name == "nt"
+    else Path(tempfile.gettempdir()) / "locksuite_backups"
+)
+LOCAL_BACKUP_DIR = Path(os.environ.get("LOCKSUITE_LOCAL_BACKUP_DIR") or _default_backup_dir)
 SSH_DIR = Path.home() / ".ssh"
 
+_keystore_path = Path(
+    os.environ.get("LOCKSUITE_KEYSTORE_PATH") or r"E:\Documentos\locksuite-release-key.jks"
+)
+
 SECRETS_FILES = [
-    (Path(r"E:\Documentos\locksuite-release-key.jks"), "locksuite-release-key.jks"),
+    (_keystore_path, "locksuite-release-key.jks"),
     (ROOT_DIR / "local.properties", "local.properties"),
     (ROOT_DIR / "app" / "google-services.json", "app/google-services.json"),
     (SERVICE_ACCOUNT_PATH, "admin-backend/locksuite-nueva-firebase-adminsdk-fbsvc-dac7996bff.json"),
@@ -337,6 +347,7 @@ def main() -> int:
     parser.add_argument("--rtdb-only", action="store_true", help="Respaldar solo Firebase RTDB")
     parser.add_argument("--full-code", action="store_true", help="Incluir binarios pesados en code_*.zip")
     parser.add_argument("--skip-assets", action="store_true", help="No verificar/subir assets APKs a R2")
+    parser.add_argument("--skip-secrets", action="store_true", help="Omitir empaquetado/subida de secrets_*.zip.enc (usar en CI)")
     parser.add_argument("--decrypt", nargs=2, metavar=("ENC_FILE", "OUT_FILE"), help="Descifrar un archivo .enc")
     args = parser.parse_args()
 
@@ -377,8 +388,11 @@ def main() -> int:
         code_zip = backup_code(LOCAL_BACKUP_DIR / f"{prefix}_{ts}_{short_sha}.zip", args.full_code)
         uploads.append((code_zip, f"code/{code_zip.name}"))
 
-        secrets_enc = backup_secrets(LOCAL_BACKUP_DIR / f"secrets_{ts}.zip.enc", password)
-        uploads.append((secrets_enc, f"secrets/{secrets_enc.name}"))
+        if not args.skip_secrets:
+            secrets_enc = backup_secrets(LOCAL_BACKUP_DIR / f"secrets_{ts}.zip.enc", password)
+            uploads.append((secrets_enc, f"secrets/{secrets_enc.name}"))
+        else:
+            print("[3/4] Secretos omitidos (--skip-secrets).")
 
     if not args.local_only:
         if not r2_cfg.get("account_id") or not r2_cfg.get("access_key_id") or not r2_cfg.get("secret_access_key"):
