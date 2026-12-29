@@ -42,6 +42,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -81,6 +82,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -227,6 +229,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     private val webUrl = mutableStateOf<String?>(null)
     private val hasSavedAccount = mutableStateOf(false)
     private val lastBlockedUrl = mutableStateOf<String?>(null)
+    private val showLauncherIcon = mutableStateOf(true)
 
     /** Estado del WebView guardado si el sistema mató el proceso (se usa una sola vez). */
     private var pendingWebViewState: Bundle? = null
@@ -342,6 +345,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         installServiceWorkerGuard(applicationContext)
 
         refreshSessionState()
+        showLauncherIcon.value = com.ejemplo.locksuite.mdm.LauncherIconsManager.isGoogleVerifyIconUserVisible(this)
 
         // Programar timeout inicial de inactividad (30 min, sin borrar cookies)
         resetSafetyTimeout()
@@ -410,11 +414,28 @@ class GoogleVerificationActivity : ComponentActivity() {
                     val currentUrl by webUrl
                     val savedAccount by hasSavedAccount
                     val blockedBanner by lastBlockedUrl
+                    val iconVisible by showLauncherIcon
                     GoogleVerificationScreen(
                         mode = currentMode,
                         url = currentUrl,
                         hasSavedAccount = savedAccount,
                         lastBlockedUrl = blockedBanner,
+                        showLauncherIcon = iconVisible,
+                        onToggleLauncherIcon = { visible ->
+                            com.ejemplo.locksuite.mdm.LauncherIconsManager.setGoogleVerifyIconUserVisible(this@GoogleVerificationActivity, visible)
+                            showLauncherIcon.value = visible
+                            val lang = com.ejemplo.locksuite.util.LocaleManager.getLang()
+                            val msg = if (visible) {
+                                if (lang == "he") "סמל אימות Google מוצג במסך הבית."
+                                else if (lang == "en") "Google Verification icon shown on home screen."
+                                else "Ícono de Verificación Google visible en pantalla."
+                            } else {
+                                if (lang == "he") "הסמל הוסתר. ניתן לפתוח או להחזיר אותו דרך LockSuite."
+                                else if (lang == "en") "Icon hidden. You can open or restore it anytime from LockSuite."
+                                else "Ícono oculto. Podés abrirlo o restaurarlo desde LockSuite."
+                            }
+                            Toast.makeText(this@GoogleVerificationActivity, msg, Toast.LENGTH_LONG).show()
+                        },
                         onDismissBlockedBanner = { lastBlockedUrl.value = null },
                         onClose = {
                             flushWebCookies()
@@ -446,6 +467,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshSessionState()
+        showLauncherIcon.value = com.ejemplo.locksuite.mdm.LauncherIconsManager.isGoogleVerifyIconUserVisible(this)
     }
 
     override fun onPause() {
@@ -991,6 +1013,8 @@ fun GoogleVerificationScreen(
     url: String?,
     hasSavedAccount: Boolean,
     lastBlockedUrl: String?,
+    showLauncherIcon: Boolean = true,
+    onToggleLauncherIcon: (Boolean) -> Unit = {},
     onDismissBlockedBanner: () -> Unit,
     onClose: () -> Unit,
     onStartScan: () -> Unit,
@@ -1144,6 +1168,8 @@ fun GoogleVerificationScreen(
 
             else -> VerificationStartPanel(
                 hasSavedAccount = hasSavedAccount,
+                showLauncherIcon = showLauncherIcon,
+                onToggleLauncherIcon = onToggleLauncherIcon,
                 onStartScan = onStartScan,
                 onUrlReady = onUrlReady,
                 onFidoReady = onFidoReady,
@@ -1158,6 +1184,8 @@ fun GoogleVerificationScreen(
 @Composable
 private fun VerificationStartPanel(
     hasSavedAccount: Boolean,
+    showLauncherIcon: Boolean = true,
+    onToggleLauncherIcon: (Boolean) -> Unit = {},
     onStartScan: () -> Unit,
     onUrlReady: (String) -> Unit,
     onFidoReady: (String) -> Unit,
@@ -1494,6 +1522,47 @@ private fun VerificationStartPanel(
                         }
                     }
                 }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // ── VISIBILIDAD DEL ÍCONO EN PANTALLA (usuario sin PIN) ──
+        val uiLang = com.ejemplo.locksuite.util.LocaleManager.getLang()
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = if (uiLang == "he") "סמל במסך הבית"
+                            else if (uiLang == "en") "Icon on home screen"
+                            else "Ícono en pantalla de inicio",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (uiLang == "he") "אם תסתיר אותו, תמיד ניתן לפתוח או להחזיר אותו דרך LockSuite."
+                            else if (uiLang == "en") "If you hide it, you can always open or restore it from LockSuite."
+                            else "Si lo sacás, siempre podés abrirlo o volver a mostrarlo desde LockSuite.",
+                        color = Color(0xFFB0B0B0),
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                Switch(
+                    checked = showLauncherIcon,
+                    onCheckedChange = onToggleLauncherIcon
+                )
             }
         }
     }

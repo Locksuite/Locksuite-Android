@@ -311,12 +311,14 @@ class KosherLauncherActivity : ComponentActivity() {
                     null
                 )
             )
-            // Tienda única (B.101 / B.134): entrada única en el menú mientras la tienda esté abierta.
-            if (com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(this)) {
+            // Tienda única (B.101 / B.134): entrada única en el menú mientras esté abierta y visible.
+            if (com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowPlayStoreIcon(this)) {
                 lista.add(PlayStoreTile.item(this))
             }
-            // Verificación Google confinada como acceso propio (B.147).
-            lista.add(GoogleVerifyTile.item(this))
+            // Verificación Google confinada como acceso propio (B.147), configurable por el usuario.
+            if (com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowGoogleVerifyIcon(this)) {
+                lista.add(GoogleVerifyTile.item(this))
+            }
             // Tiendas Seguras con IA (solo las que el administrador habilitó).
             lista.addAll(SafeShoppingTiles.enabledItems(this))
             lista.sortedBy { NokiaIconSet.para(it.packageName, it.label).label.lowercase() }
@@ -690,12 +692,14 @@ fun LauncherScreen(
         )
 
         // Tienda única (B.101 / B.134) en la grilla del lanzador kosher.
-        if (com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(context)) {
+        if (com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowPlayStoreIcon(context)) {
             list.add(PlayStoreTile.item(context))
         }
 
         // Verificación Google confinada como ícono propio en la grilla del lanzador kosher (B.147).
-        list.add(GoogleVerifyTile.item(context))
+        if (com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowGoogleVerifyIcon(context)) {
+            list.add(GoogleVerifyTile.item(context))
+        }
         // Tiendas Seguras con IA (solo las que el administrador habilitó).
         list.addAll(SafeShoppingTiles.enabledItems(context))
 

@@ -83,7 +83,15 @@ object PlayStoreText {
         TAG_PLAY_DIRECT,
         TAG_REQUIRES_PLAY,
         PAIRIP_DIALOG_TITLE,
-        PAIRIP_DIALOG_BODY
+        PAIRIP_DIALOG_BODY,
+        ICON_MENU_CD,
+        ICON_DIALOG_TITLE,
+        ICON_DIALOG_VISIBLE_MSG,
+        ICON_DIALOG_HIDDEN_MSG,
+        ICON_HIDE_ACTION,
+        ICON_SHOW_ACTION,
+        ICON_HIDDEN_TOAST,
+        ICON_SHOWN_TOAST
     }
 
     const val LANG_ES = "es"
@@ -181,6 +189,14 @@ object PlayStoreText {
         Key.TAG_REQUIRES_PLAY -> "Requiere Play"
         Key.PAIRIP_DIALOG_TITLE -> "Requiere Google Play"
         Key.PAIRIP_DIALOG_BODY -> "Esta app exige verificación oficial de licencia de Google Play (PairIP). ¿Querés instalarla desde Google Play seguro (sin imágenes)?"
+        Key.ICON_MENU_CD -> "Ícono en pantalla"
+        Key.ICON_DIALOG_TITLE -> "Ícono de Tienda en pantalla"
+        Key.ICON_DIALOG_VISIBLE_MSG -> "El ícono de Tienda está visible en tu pantalla sin necesidad de widget. Si lo sacás, podés seguir abriendo la Tienda o volver a mostrar el ícono desde LockSuite."
+        Key.ICON_DIALOG_HIDDEN_MSG -> "El ícono de Tienda está oculto de tu pantalla. ¿Querés mostrarlo como ícono de app (sin widget)?"
+        Key.ICON_HIDE_ACTION -> "Sacar ícono"
+        Key.ICON_SHOW_ACTION -> "Mostrar ícono"
+        Key.ICON_HIDDEN_TOAST -> "Ícono oculto. Podés volver a activarlo desde LockSuite."
+        Key.ICON_SHOWN_TOAST -> "Ícono de Tienda visible en pantalla."
     }
 
     private fun english(key: Key): String = when (key) {
@@ -257,6 +273,14 @@ object PlayStoreText {
         Key.TAG_REQUIRES_PLAY -> "Requires Play"
         Key.PAIRIP_DIALOG_TITLE -> "Google Play required"
         Key.PAIRIP_DIALOG_BODY -> "This app requires official Google Play license verification (PairIP). Open it in safe Google Play (no images)?"
+        Key.ICON_MENU_CD -> "Home screen icon"
+        Key.ICON_DIALOG_TITLE -> "Store icon on home screen"
+        Key.ICON_DIALOG_VISIBLE_MSG -> "The Store icon is shown on your home screen without a widget. If you remove it, you can still open the Store or turn the icon back on from LockSuite."
+        Key.ICON_DIALOG_HIDDEN_MSG -> "The Store icon is hidden from your home screen. Show it as an app icon (without a widget)?"
+        Key.ICON_HIDE_ACTION -> "Hide icon"
+        Key.ICON_SHOW_ACTION -> "Show icon"
+        Key.ICON_HIDDEN_TOAST -> "Icon hidden. You can turn it back on from LockSuite."
+        Key.ICON_SHOWN_TOAST -> "Store icon shown on home screen."
     }
 
     private fun hebrew(key: Key): String = when (key) {
@@ -333,5 +357,13 @@ object PlayStoreText {
         Key.TAG_REQUIRES_PLAY -> "דורש Play"
         Key.PAIRIP_DIALOG_TITLE -> "נדרש Google Play"
         Key.PAIRIP_DIALOG_BODY -> "אפליקציה זו דורשת אימות רישיון רשמי של Google Play (PairIP). האם לפתוח אותה ב-Google Play מאובטח (ללא תמונות)?"
+        Key.ICON_MENU_CD -> "סמל במסך הבית"
+        Key.ICON_DIALOG_TITLE -> "סמל החנות במסך הבית"
+        Key.ICON_DIALOG_VISIBLE_MSG -> "סמל החנות מוצג במסך הבית ללא וידג׳ט. אם תסיר אותו, תוכל עדיין לפתוח את החנות או להחזיר את הסמל דרך LockSuite."
+        Key.ICON_DIALOG_HIDDEN_MSG -> "סמל החנות מוסתר ממסך הבית. האם להציג אותו כסמל אפליקציה (ללא וידג׳ט)?"
+        Key.ICON_HIDE_ACTION -> "הסתר סמל"
+        Key.ICON_SHOW_ACTION -> "הצג סמל"
+        Key.ICON_HIDDEN_TOAST -> "הסמל הוסתר. ניתן להחזיר אותו דרך LockSuite."
+        Key.ICON_SHOWN_TOAST -> "סמל החנות מוצג במסך הבית."
     }
 }

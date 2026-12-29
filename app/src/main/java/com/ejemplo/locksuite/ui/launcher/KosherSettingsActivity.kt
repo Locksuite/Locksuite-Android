@@ -102,6 +102,16 @@ fun KosherSettingsScreen(onBack: () -> Unit) {
     var localeBlocked by remember {
         mutableStateOf(!isAdminActive && policyManager.isLocaleChangeBlocked())
     }
+    val isOfflineRom = remember { com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode() }
+    var googleVerifyIconVisible by remember {
+        mutableStateOf(com.ejemplo.locksuite.mdm.LauncherIconsManager.isGoogleVerifyIconUserVisible(context))
+    }
+    var playStoreIconVisible by remember {
+        mutableStateOf(com.ejemplo.locksuite.mdm.LauncherIconsManager.isPlayStoreIconUserVisible(context))
+    }
+    var storeOpenNow by remember {
+        mutableStateOf(com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(context))
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -118,6 +128,9 @@ fun KosherSettingsScreen(onBack: () -> Unit) {
                 bluetoothBlocked = !active && policyManager.isRestrictionEnabled(android.os.UserManager.DISALLOW_BLUETOOTH)
                 dateTimeBlocked = !active && policyManager.isRestrictionEnabled(android.os.UserManager.DISALLOW_CONFIG_DATE_TIME)
                 localeBlocked = !active && policyManager.isLocaleChangeBlocked()
+                googleVerifyIconVisible = com.ejemplo.locksuite.mdm.LauncherIconsManager.isGoogleVerifyIconUserVisible(context)
+                playStoreIconVisible = com.ejemplo.locksuite.mdm.LauncherIconsManager.isPlayStoreIconUserVisible(context)
+                storeOpenNow = com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -519,6 +532,57 @@ fun KosherSettingsScreen(onBack: () -> Unit) {
 
 
 
+
+                // ÍCONOS EN PANTALLA (usuario sin PIN: puede ocultar o restaurar los íconos propios)
+                if (!isOfflineRom) {
+                    SettingsGroup(title = "Íconos en pantalla") {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Verificación Google", fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text("Mostrar ícono en la pantalla de inicio", fontSize = 11.sp, color = Color.Gray)
+                                }
+                                Switch(
+                                    checked = googleVerifyIconVisible,
+                                    onCheckedChange = { checked ->
+                                        googleVerifyIconVisible = checked
+                                        com.ejemplo.locksuite.mdm.LauncherIconsManager.setGoogleVerifyIconUserVisible(context, checked)
+                                    }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Tienda", fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (storeOpenNow) "Mostrar ícono en la pantalla de inicio"
+                                        else "La tienda está cerrada por el administrador",
+                                        fontSize = 11.sp,
+                                        color = Color.Gray
+                                    )
+                                }
+                                Switch(
+                                    checked = storeOpenNow && playStoreIconVisible,
+                                    enabled = storeOpenNow,
+                                    onCheckedChange = { checked ->
+                                        playStoreIconVisible = checked
+                                        com.ejemplo.locksuite.mdm.LauncherIconsManager.setPlayStoreIconUserVisible(context, checked)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // ADMINISTRACIÓN / AJUSTES AVANZADOS
                 if (isStealth) {

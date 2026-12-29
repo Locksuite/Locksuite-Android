@@ -803,6 +803,12 @@ fun PoliciesTabContent(context: Context) {
                         label = "Bloqueo de Play Store (Por accesibilidad)",
                         isChecked = policyManager.isPlayStoreAccessibilityBlocked(),
                         onCheckedChange = { policyManager.setPlayStoreAccessibilityBlocked(it).also { refreshKey++ } }
+                    ),
+                    PolicySwitchItem(
+                        key = "classicStoreEnabled",
+                        label = "Mostrar Tienda clásica (APKs directos)",
+                        isChecked = policyManager.isClassicStoreEnabled(),
+                        onCheckedChange = { policyManager.setClassicStoreEnabled(it).also { refreshKey++ } }
                     )
                 )
             ),

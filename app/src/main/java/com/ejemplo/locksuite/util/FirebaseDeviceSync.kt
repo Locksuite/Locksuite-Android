@@ -1143,6 +1143,9 @@ object FirebaseDeviceSync {
                     "playStoreAccessibilityBlocked" to policyManager.isPlayStoreAccessibilityBlocked(),
                     "playStoreOpenNoImages" to policyManager.isPlayStoreOpenNoImagesEnabled(),
                     "playStoreOpenNoImagesEffective" to policyManager.isPlayStoreOpenNoImagesEffective(),
+                    "classicStoreEnabled" to policyManager.isClassicStoreEnabled(),
+                    "googleVerifyIconVisible" to com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowGoogleVerifyIcon(context),
+                    "playStoreIconVisible" to com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowPlayStoreIcon(context),
                     "kosherLauncherEnabled" to policyManager.isKosherLauncherEnabled(),
                     "stealthModeEnabled" to isStealth,
 

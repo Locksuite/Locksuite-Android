@@ -1052,6 +1052,8 @@ class CommandProcessor(private val context: Context) {
                 "UNBLOCK_PLAY_STORE_ACCESSIBILITY" -> policyManager.setPlayStoreAccessibilityBlocked(false)
                 "ENABLE_PLAY_STORE_OPEN_NO_IMAGES" -> policyManager.setPlayStoreOpenNoImages(true)
                 "DISABLE_PLAY_STORE_OPEN_NO_IMAGES" -> policyManager.setPlayStoreOpenNoImages(false)
+                "ENABLE_CLASSIC_STORE" -> policyManager.setClassicStoreEnabled(true)
+                "DISABLE_CLASSIC_STORE" -> policyManager.setClassicStoreEnabled(false)
                 "ENABLE_ACC_BOUNCE_SETTINGS" -> policyManager.setAccBounceSettings(true)
                 "DISABLE_ACC_BOUNCE_SETTINGS" -> policyManager.setAccBounceSettings(false)
                 "ENABLE_ACC_NAG" -> policyManager.setAccNag(true)

@@ -421,6 +421,7 @@
                 <label class="toggle-row"><span>Google Play confinada sin imágenes (solo apps autorizadas)</span><input type="checkbox" class="policy-switch" data-policy="playStoreOpenNoImages" /></label>
                 <label class="toggle-row"><span>Bloqueo de Play Store (Bloquear app)</span><input type="checkbox" class="policy-switch" data-policy="playStoreAppBlocked" /></label>
                 <label class="toggle-row"><span>Bloqueo de Play Store (Por accesibilidad)</span><input type="checkbox" class="policy-switch" data-policy="playStoreAccessibilityBlocked" /></label>
+                <label class="toggle-row"><span>Mostrar Tienda clásica (APKs directos)</span><input type="checkbox" class="policy-switch" data-policy="classicStoreEnabled" /></label>
               </div>
             </div>
 
@@ -867,6 +868,7 @@
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Google Play confinada sin imágenes (solo apps autorizadas)</span><input type="checkbox" class="group-policy-switch" data-policy="playStoreOpenNoImages" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Bloqueo de Play Store (Bloquear app)</span><input type="checkbox" class="group-policy-switch" data-policy="playStoreAppBlocked" /></label>
                 <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Bloqueo de Play Store (Por accesibilidad)</span><input type="checkbox" class="group-policy-switch" data-policy="playStoreAccessibilityBlocked" /></label>
+                <label class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; cursor: pointer;"><span>Mostrar Tienda clásica (APKs directos)</span><input type="checkbox" class="group-policy-switch" data-policy="classicStoreEnabled" /></label>
               </div>
             </div>
 
@@ -1205,12 +1207,12 @@
   <!-- 26/10/2026 (B.95): app.js usa policies.js para saber qué interruptor toca cada
        comando pendiente (marca «⏳ pendiente»). Es el mismo archivo generado que ya usa
        la ficha nueva; si faltara, la barra funciona igual, solo sin esa marca. -->
-  <script src="policies.js?v=13"></script>
+  <script src="policies.js?v=14"></script>
   <!-- 29/10/2026 (B.101): aprobar un pedido de la Tienda Play usa la lógica pura de la pantalla
        tienda.html (TiendaLogic.approveRequest). Si faltara, el resto del panel sigue igual y solo
        esos pedidos avisan que no se pueden aprobar desde acá. -->
   <script src="tienda_logic.js?v=4"></script>
   <script src="usage_limits.js?v=1"></script>
-  <script src="app.js?v=70"></script>
+  <script src="app.js?v=71"></script>
 </body>
 </html>

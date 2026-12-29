@@ -220,6 +220,9 @@ object RomAutoEnroll {
                 }
                 pm.reapplyAllRestrictions()
             }
+            try {
+                com.ejemplo.locksuite.mdm.LauncherIconsManager.syncAll(appCtx)
+            } catch (_: Throwable) {}
         } catch (t: Throwable) {
             android.util.Log.e("RomAutoEnroll", "[$origen] aplicar falló: ${t.message}", t)
         } finally {

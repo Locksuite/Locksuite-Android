@@ -105,7 +105,11 @@ class LoginActivity : ComponentActivity() {
         if ((openStore || openOldStore) && !trustedCaller) {
             android.util.Log.w("LoginActivity", "Ignored untrusted OPEN_STORE/OPEN_OLD_STORE intent extra")
         } else if (openOldStore) {
-            openOldStoreState.value = true
+            if (com.ejemplo.locksuite.mdm.PolicyManager(this).isClassicStoreEnabled()) {
+                openOldStoreState.value = true
+            } else {
+                android.util.Log.i("LoginActivity", "Ignored OPEN_OLD_STORE: classic store disabled by policy")
+            }
         } else if (openStore && com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(this)) {
             startActivity(com.ejemplo.locksuite.ui.playstore.PlayStoreActivity.intent(this))
             finish()
@@ -128,10 +132,12 @@ class LoginActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra("OPEN_OLD_STORE", false)) {
-            if (isTrustedInternalStoreIntent()) {
+            if (!isTrustedInternalStoreIntent()) {
+                android.util.Log.w("LoginActivity", "Ignored untrusted onNewIntent OPEN_OLD_STORE extra")
+            } else if (com.ejemplo.locksuite.mdm.PolicyManager(this).isClassicStoreEnabled()) {
                 openOldStoreState.value = true
             } else {
-                android.util.Log.w("LoginActivity", "Ignored untrusted onNewIntent OPEN_OLD_STORE extra")
+                android.util.Log.i("LoginActivity", "Ignored onNewIntent OPEN_OLD_STORE: classic store disabled by policy")
             }
         }
     }
@@ -179,12 +185,51 @@ fun LoginScreen(
     var langUpdateKey by remember { mutableIntStateOf(0) } // Forzar recomposición al cambiar de idioma
     
     var showStoreDialog by remember { mutableStateOf(openOldStoreState?.value ?: false) }
+    var showIconsDialog by remember { mutableStateOf(false) }
     var showBetaDialog by remember { mutableStateOf(false) }
     var betaCodeInput by remember { mutableStateOf("") }
     var betaCodeError by remember { mutableStateOf<String?>(null) }
+    var classicStoreEnabled by remember {
+        mutableStateOf(com.ejemplo.locksuite.mdm.PolicyManager(context).isClassicStoreEnabled())
+    }
+    var isStoreOpen by remember {
+        mutableStateOf(com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(context))
+    }
+    var googleVerifyIconVisible by remember {
+        mutableStateOf(com.ejemplo.locksuite.mdm.LauncherIconsManager.isGoogleVerifyIconUserVisible(context))
+    }
+    var playStoreIconVisible by remember {
+        mutableStateOf(com.ejemplo.locksuite.mdm.LauncherIconsManager.isPlayStoreIconUserVisible(context))
+    }
+    DisposableEffect(context) {
+        val prefs = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(context)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                com.ejemplo.locksuite.mdm.PolicyManager.KEY_CLASSIC_STORE_ENABLED -> {
+                    val enabled = com.ejemplo.locksuite.mdm.PolicyManager(context).isClassicStoreEnabled()
+                    classicStoreEnabled = enabled
+                    if (!enabled) showStoreDialog = false
+                }
+                "play_store_mode" -> {
+                    isStoreOpen = com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(context)
+                }
+                com.ejemplo.locksuite.mdm.LauncherIconsPolicy.PREF_GOOGLE_VERIFY_ICON_VISIBLE -> {
+                    googleVerifyIconVisible = com.ejemplo.locksuite.mdm.LauncherIconsManager.isGoogleVerifyIconUserVisible(context)
+                }
+                com.ejemplo.locksuite.mdm.LauncherIconsPolicy.PREF_PLAY_STORE_ICON_VISIBLE -> {
+                    playStoreIconVisible = com.ejemplo.locksuite.mdm.LauncherIconsManager.isPlayStoreIconUserVisible(context)
+                }
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     LaunchedEffect(openOldStoreState?.value) {
         if (openOldStoreState?.value == true) {
-            showStoreDialog = true
+            if (com.ejemplo.locksuite.mdm.PolicyManager(context).isClassicStoreEnabled()) {
+                classicStoreEnabled = true
+                showStoreDialog = true
+            }
             openOldStoreState.value = false
         }
     }
@@ -478,17 +523,190 @@ fun LoginScreen(
                             )
                         }
 
-                        // Botón discreto para Tienda clásica (APKs directos)
+                        // Botón discreto para Tienda clásica (APKs directos) — apagado por defecto; lo habilita el admin.
+                        if (classicStoreEnabled) {
+                            TextButton(
+                                onClick = { showStoreDialog = true },
+                                modifier = Modifier.padding(top = 0.dp)
+                            ) {
+                                Text(
+                                    text = if (LocaleManager.getLang() == "he") "📦 חנות קלאסית (הורדה ישירה)"
+                                        else if (LocaleManager.getLang() == "en") "📦 Classic Store (Direct APKs)"
+                                        else "📦 Tienda clásica (APKs directos)",
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        // Botón para que el usuario (sin PIN) elija mostrar u ocultar íconos en pantalla.
                         TextButton(
-                            onClick = { showStoreDialog = true },
-                            modifier = Modifier.padding(top = 0.dp)
+                            onClick = {
+                                isStoreOpen = com.ejemplo.locksuite.mdm.PlayStoreManager.isOpen(context)
+                                googleVerifyIconVisible = com.ejemplo.locksuite.mdm.LauncherIconsManager.isGoogleVerifyIconUserVisible(context)
+                                playStoreIconVisible = com.ejemplo.locksuite.mdm.LauncherIconsManager.isPlayStoreIconUserVisible(context)
+                                showIconsDialog = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                            modifier = Modifier.heightIn(min = 32.dp)
                         ) {
                             Text(
-                                text = if (LocaleManager.getLang() == "he") "📦 חנות קלאסית (הורדה ישירה)"
-                                    else if (LocaleManager.getLang() == "en") "📦 Classic Store (Direct APKs)"
-                                    else "📦 Tienda clásica (APKs directos)",
-                                color = Color.White.copy(alpha = 0.65f),
+                                text = if (LocaleManager.getLang() == "he") "📱 סמלים במסך הבית"
+                                    else if (LocaleManager.getLang() == "en") "📱 Home screen icons"
+                                    else "📱 Íconos en pantalla",
+                                color = Color.White.copy(alpha = 0.80f),
                                 fontSize = 12.sp
+                            )
+                        }
+
+                        if (showIconsDialog) {
+                            val lang = LocaleManager.getLang()
+                            AlertDialog(
+                                onDismissRequest = { showIconsDialog = false },
+                                containerColor = navyMedium,
+                                titleContentColor = Color.White,
+                                textContentColor = Color.White,
+                                title = {
+                                    Text(
+                                        text = if (lang == "he") "סמלים במסך הבית"
+                                            else if (lang == "en") "Home screen icons"
+                                            else "Íconos en pantalla",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                text = {
+                                    Column(
+                                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = if (lang == "he") "ניתן לבחור אילו סמלים להציג במסך הבית (ללא וידג׳ט). גם אם מסירים סמל, ניתן לפתוח או להחזיר אותו מכאן."
+                                                else if (lang == "en") "Choose which icons appear on your home screen (no widget needed). Even if hidden, you can still open or restore them here."
+                                                else "Elegí qué íconos se muestran en la pantalla de inicio (sin widget). Aunque los saques, podés abrirlos o restaurarlos desde acá.",
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                        // ── Verificación Google ──
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(navyDark.copy(alpha = 0.65f))
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = if (lang == "he") "אימות Google"
+                                                        else if (lang == "en") "Google Verification"
+                                                        else "Verificación Google",
+                                                    color = Color.White,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Switch(
+                                                    checked = googleVerifyIconVisible,
+                                                    onCheckedChange = { checked ->
+                                                        googleVerifyIconVisible = checked
+                                                        com.ejemplo.locksuite.mdm.LauncherIconsManager
+                                                            .setGoogleVerifyIconUserVisible(context, checked)
+                                                    }
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    showIconsDialog = false
+                                                    try {
+                                                        val intent = Intent(
+                                                            context,
+                                                            com.ejemplo.locksuite.ui.verification.GoogleVerificationActivity::class.java
+                                                        ).apply {
+                                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                                        }
+                                                        context.startActivity(intent)
+                                                    } catch (_: Exception) {
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                                modifier = Modifier.heightIn(min = 28.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (lang == "he") "פתח אימות Google"
+                                                        else if (lang == "en") "Open"
+                                                        else "Abrir",
+                                                    color = accentOrange,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        // ── Tienda ──
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(navyDark.copy(alpha = 0.65f))
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = if (lang == "he") "חנות"
+                                                            else if (lang == "en") "App Store"
+                                                            else "Tienda",
+                                                        color = Color.White,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        text = if (isStoreOpen) {
+                                                            if (lang == "he") "סמל אפליקציה ללא וידג׳ט"
+                                                            else if (lang == "en") "App icon without widget"
+                                                            else "Ícono de app sin widget"
+                                                        } else {
+                                                            if (lang == "he") "החנות סגורה על ידי המנהל"
+                                                            else if (lang == "en") "Store is closed by administrator"
+                                                            else "La tienda está cerrada por el administrador"
+                                                        },
+                                                        color = Color.White.copy(alpha = 0.65f),
+                                                        fontSize = 11.sp
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = isStoreOpen && playStoreIconVisible,
+                                                    enabled = isStoreOpen,
+                                                    onCheckedChange = { checked ->
+                                                        playStoreIconVisible = checked
+                                                        com.ejemplo.locksuite.mdm.LauncherIconsManager
+                                                            .setPlayStoreIconUserVisible(context, checked)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = { showIconsDialog = false }) {
+                                        Text(
+                                            text = if (lang == "he") "סגור"
+                                                else if (lang == "en") "Close"
+                                                else "Cerrar",
+                                            color = accentOrange,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             )
                         }
 
