@@ -38,6 +38,8 @@ import com.ejemplo.locksuite.mdm.AppRequestManager
 import com.ejemplo.locksuite.mdm.AuroraStoreCatalog
 import com.ejemplo.locksuite.mdm.AuroraStoreManager
 import com.ejemplo.locksuite.mdm.PlayStoreCatalog
+import com.ejemplo.locksuite.mdm.LauncherIconsManager
+import com.ejemplo.locksuite.mdm.LauncherIconsPolicy
 import com.ejemplo.locksuite.mdm.PlayStoreDownloadSourcePolicy
 import com.ejemplo.locksuite.mdm.PlayStoreManager
 import com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy
@@ -100,7 +102,9 @@ class PlayStoreActivity : Activity() {
         val rows: List<StoreRowModel>,
         val globalSource: PlayStoreDownloadSourcePolicy.GlobalSource,
         val appOverrides: Map<String, PlayStoreDownloadSourcePolicy.AppSourceOverride>,
-        val playAvailable: Boolean
+        val playAvailable: Boolean,
+        val classicStoreEnabled: Boolean,
+        val storeIconVisible: Boolean
     )
 
     private val colorBgTop = 0xFF0E141B.toInt()
@@ -136,6 +140,7 @@ class PlayStoreActivity : Activity() {
     private var rtl = false
 
     private lateinit var reloadBtn: TextView
+    private lateinit var iconMenuBtn: TextView
     private lateinit var modeBadge: TextView
     private lateinit var hint: TextView
     private lateinit var sourceBar: LinearLayout
@@ -145,6 +150,7 @@ class PlayStoreActivity : Activity() {
     private lateinit var searchBox: EditText
     private lateinit var scroll: ScrollView
     private lateinit var list: LinearLayout
+    private lateinit var classicStoreBtn: TextView
 
     private var generation = 0
     private var lastSignature = ""
@@ -173,6 +179,8 @@ class PlayStoreActivity : Activity() {
                 key.startsWith("play_store_") ||
                     key.startsWith("aurora_store_") ||
                     key == PlayStoreOpenModePolicy.PREF_KEY ||
+                    key == PolicyManager.KEY_CLASSIC_STORE_ENABLED ||
+                    key == LauncherIconsPolicy.PREF_PLAY_STORE_ICON_VISIBLE ||
                     key == PlayStoreDownloadSourcePolicy.PREF_GLOBAL_SOURCE ||
                     key == PlayStoreDownloadSourcePolicy.PREF_APP_OVERRIDES ||
                     key == "surgical_play_active" ||
@@ -426,8 +434,25 @@ class PlayStoreActivity : Activity() {
         reloadBtn.background = focusOnly(dp(20))
         reloadBtn.setOnClickListener { forceReloadCatalog() }
         val reloadLp = LinearLayout.LayoutParams(dp(40), dp(40))
-        reloadLp.marginEnd = dp(6)
+        reloadLp.marginEnd = dp(4)
         header.addView(reloadBtn, reloadLp)
+
+        iconMenuBtn = TextView(this)
+        iconMenuBtn.text = "⋮"
+        iconMenuBtn.textSize = 20f
+        iconMenuBtn.setTextColor(colorTextPrimary)
+        iconMenuBtn.gravity = Gravity.CENTER
+        iconMenuBtn.minWidth = dp(38)
+        iconMenuBtn.minHeight = dp(40)
+        iconMenuBtn.isClickable = true
+        iconMenuBtn.isFocusable = true
+        iconMenuBtn.contentDescription = PlayStoreText.t(PlayStoreText.Key.ICON_MENU_CD, lang)
+        iconMenuBtn.background = focusOnly(dp(20))
+        iconMenuBtn.visibility = View.GONE
+        iconMenuBtn.setOnClickListener { showLauncherIconDialog() }
+        val menuLp = LinearLayout.LayoutParams(dp(38), dp(40))
+        menuLp.marginEnd = dp(4)
+        header.addView(iconMenuBtn, menuLp)
 
         modeBadge = TextView(this)
         modeBadge.textSize = 11f
@@ -553,8 +578,8 @@ class PlayStoreActivity : Activity() {
         scroll.addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // ── Pie discreto: Tienda clásica (APKs directos) ──
-        val classicStoreBtn = TextView(this)
+        // ── Pie discreto: Tienda clásica (APKs directos) — oculto por defecto; lo habilita el admin ──
+        classicStoreBtn = TextView(this)
         classicStoreBtn.text = if (lang == PlayStoreText.LANG_HE) "📦 חנות קלאסית (הורדה ישירה)"
             else if (lang == PlayStoreText.LANG_EN) "📦 Classic Store (Direct APKs)"
             else "📦 Tienda clásica (APKs directos)"
@@ -565,6 +590,7 @@ class PlayStoreActivity : Activity() {
         classicStoreBtn.isClickable = true
         classicStoreBtn.isFocusable = true
         classicStoreBtn.background = focusOnly(dp(8))
+        classicStoreBtn.visibility = View.GONE
         classicStoreBtn.setOnClickListener {
             val intent = Intent(this, com.ejemplo.locksuite.ui.auth.LoginActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -724,10 +750,14 @@ class PlayStoreActivity : Activity() {
                 var globalSrc = PlayStoreDownloadSourcePolicy.GlobalSource.SERVERS_FIRST
                 var appOverrides = emptyMap<String, PlayStoreDownloadSourcePolicy.AppSourceOverride>()
                 var playAvailable = false
+                var classicEnabled = false
+                var iconVisible = true
                 var rows: List<StoreRowModel> = emptyList()
                 try {
                     open = PlayStoreManager.isOpen(ctx)
                     mode = PlayStoreManager.mode(ctx)
+                    classicEnabled = try { PolicyManager(ctx).isClassicStoreEnabled() } catch (_: Exception) { false }
+                    iconVisible = try { LauncherIconsManager.isPlayStoreIconUserVisible(ctx) } catch (_: Exception) { true }
                     val openModeEffective = try {
                         PolicyManager(ctx).isPlayStoreOpenNoImagesEffective()
                     } catch (_: Exception) {
@@ -803,7 +833,7 @@ class PlayStoreActivity : Activity() {
                     Log.w(TAG, "No se pudo armar la Tienda: ${e.message}", e)
                     rows = emptyList()
                 }
-                val result = Snapshot(open, mode, rows, globalSrc, appOverrides, playAvailable)
+                val result = Snapshot(open, mode, rows, globalSrc, appOverrides, playAvailable, classicEnabled, iconVisible)
                 ui.post {
                     if (gen == generation && !isFinishing && !isDestroyed) {
                         snapshot = result
@@ -952,6 +982,9 @@ class PlayStoreActivity : Activity() {
         val keepY = if (pendingRestoreScrollY > 0) pendingRestoreScrollY.also { pendingRestoreScrollY = 0 } else scroll.scrollY
         list.removeAllViews()
 
+        classicStoreBtn.visibility = if (s.classicStoreEnabled) View.VISIBLE else View.GONE
+        iconMenuBtn.visibility = if (s.open) View.VISIBLE else View.GONE
+
         if (!s.open && s.rows.isEmpty()) {
             modeBadge.visibility = View.GONE
             hint.visibility = View.GONE
@@ -1020,10 +1053,41 @@ class PlayStoreActivity : Activity() {
         scroll.post { scroll.scrollTo(0, keepY) }
     }
 
+    private fun showLauncherIconDialog() {
+        val visible = LauncherIconsManager.isPlayStoreIconUserVisible(this)
+        val msgKey = if (visible) {
+            PlayStoreText.Key.ICON_DIALOG_VISIBLE_MSG
+        } else {
+            PlayStoreText.Key.ICON_DIALOG_HIDDEN_MSG
+        }
+        val actionKey = if (visible) {
+            PlayStoreText.Key.ICON_HIDE_ACTION
+        } else {
+            PlayStoreText.Key.ICON_SHOW_ACTION
+        }
+        AlertDialog.Builder(this)
+            .setTitle(PlayStoreText.t(PlayStoreText.Key.ICON_DIALOG_TITLE, lang))
+            .setMessage(PlayStoreText.t(msgKey, lang))
+            .setPositiveButton(PlayStoreText.t(actionKey, lang)) { _, _ ->
+                val newVisible = !visible
+                LauncherIconsManager.setPlayStoreIconUserVisible(this, newVisible)
+                val toastKey = if (newVisible) {
+                    PlayStoreText.Key.ICON_SHOWN_TOAST
+                } else {
+                    PlayStoreText.Key.ICON_HIDDEN_TOAST
+                }
+                Toast.makeText(this, PlayStoreText.t(toastKey, lang), Toast.LENGTH_LONG).show()
+                scheduleRefresh(50L)
+            }
+            .setNegativeButton(PlayStoreText.t(PlayStoreText.Key.CANCEL, lang), null)
+            .show()
+    }
+
     private fun signature(s: Snapshot, visibleRows: List<StoreRowModel>, updatableCount: Int): String {
         val sb = StringBuilder()
         sb.append(s.open).append('|').append(s.mode).append('|')
             .append(s.globalSource.key).append('|').append(s.playAvailable).append('|')
+            .append(s.classicStoreEnabled).append('|').append(s.storeIconVisible).append('|')
             .append(s.appOverrides.hashCode()).append('|').append(lang)
             .append('|').append(filterQuery).append('|').append(updatableCount)
             .append('|').append(activeSilentPkg ?: "")

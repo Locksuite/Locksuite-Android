@@ -1,0 +1,33 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Fondo verde azulado redondeado para el ícono independiente "Tienda" -->
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M24,6h60c9.94,0 18,8.06 18,18v60c0,9.94 -8.06,18 -18,18H24c-9.94,0 -18,-8.06 -18,-18V24C6,14.06 14.06,6 24,6z" />
+    <!-- Brillo interior suave -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M26,10h56c8.84,0 16,7.16 16,16v42c-20,14 -56,14 -88,0V26C10,17.16 17.16,10 26,10z" />
+    <!-- Asa de la bolsa de compras -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:pathData="M41,42 V36 A13,13 0 0 1 67,36 V42" />
+    <!-- Cuerpo de la bolsa -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31,42 H77 L81,77 A6,6 0 0 1 75,83.5 H33 A6,6 0 0 1 27,77 Z" />
+    <!-- Flecha de descarga (instalar) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0F766E"
+        android:strokeWidth="5.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M54,51 V69 M45,61 L54,70.5 L63,61" />
+</vector>

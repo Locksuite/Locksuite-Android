@@ -176,6 +176,11 @@ object DeviceRelease {
         } catch (e: Exception) {
             android.util.Log.w(TAG, "No se pudieron purgar Tiendas Seguras IA: ${e.message}")
         }
+        try {
+            LauncherIconsManager.disableAllForPurge(appCtx)
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "No se pudieron deshabilitar íconos de launcher: ${e.message}")
+        }
 
         // 8. Cerrar cualquier sesión local abierta.
         try { com.ejemplo.locksuite.security.SessionManager.closeSession() } catch (_: Exception) {}

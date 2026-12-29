@@ -34,6 +34,13 @@ window.LOCKSUITE_POLICIES = {
       "off": "UNBLOCK_PLAY_STORE_ACCESSIBILITY"
     },
     {
+      "field": "classicStoreEnabled",
+      "label": "Mostrar Tienda clásica (APKs directos)",
+      "group": "Bloqueo de Play Store",
+      "on": "ENABLE_CLASSIC_STORE",
+      "off": "DISABLE_CLASSIC_STORE"
+    },
+    {
       "field": "factoryResetBlocked",
       "label": "Bloquear Restauración de Fábrica",
       "group": "Políticas de Sistema (Device Owner)",

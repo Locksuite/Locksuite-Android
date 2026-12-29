@@ -53,6 +53,7 @@ class PolicyManager(private val context: Context) {
         const val KEY_WEBVIEW_MANUAL_UNBLOCK_PREFIX = "webview_manual_unblock_"
         const val KEY_PLAY_STORE_A11Y_BLOCKED = "play_store_accessibility_blocked"
         const val KEY_PLAY_STORE_OPEN_NO_IMAGES = PlayStoreOpenModePolicy.PREF_KEY
+        const val KEY_CLASSIC_STORE_ENABLED = "classic_store_enabled"
         const val KEY_MAPS_IMAGES_BLOCKED = MapsNoImagesPolicy.PREF_KEY
         @Volatile private var lastChromePolicyFingerprint: String? = null
 
@@ -597,6 +598,17 @@ class PolicyManager(private val context: Context) {
             .putBoolean(KEY_PLAY_STORE_OPEN_NO_IMAGES, enabled)
             .commit()
         syncPlayStoreOpenModeState()
+        return true
+    }
+
+    fun isClassicStoreEnabled(): Boolean =
+        PrefsHelper.getMdmPrefs(context).getBoolean(KEY_CLASSIC_STORE_ENABLED, false)
+
+    fun setClassicStoreEnabled(enabled: Boolean): Boolean {
+        if (deferIfSuspended(KEY_CLASSIC_STORE_ENABLED, enabled)) return true
+        PrefsHelper.getMdmPrefs(context).edit()
+            .putBoolean(KEY_CLASSIC_STORE_ENABLED, enabled)
+            .commit()
         return true
     }
 
@@ -3234,6 +3246,7 @@ class PolicyManager(private val context: Context) {
         dataObj.put("playStoreAppBlocked", isPlayStoreAppBlocked())
         dataObj.put("playStoreAccessibilityBlocked", isPlayStoreAccessibilityBlocked())
         dataObj.put("playStoreOpenNoImages", isPlayStoreOpenNoImagesEnabled())
+        dataObj.put("classicStoreEnabled", isClassicStoreEnabled())
         dataObj.put("blockPopularNonKosher", isBlockPopularNonKosherEnabled())
         dataObj.put("iabFinderEnabled", isEmbeddedBrowserFinderEnabled())
         dataObj.put("iabFinderSimulation", isEmbeddedBrowserSimulation())
@@ -3518,6 +3531,9 @@ class PolicyManager(private val context: Context) {
             PlayStoreManager.applyProfileMode(context, dataObj.optString("playStoreMode", ""))
             setPlayStoreOpenNoImages(
                 dataObj.optBoolean("playStoreOpenNoImages", isPlayStoreOpenNoImagesEnabled())
+            )
+            setClassicStoreEnabled(
+                dataObj.optBoolean("classicStoreEnabled", isClassicStoreEnabled())
             )
 
             // 9/9/2026 — la lista blanca (B.53). Igual que el resto: el valor por omisión
@@ -4312,6 +4328,7 @@ class PolicyManager(private val context: Context) {
         // Auto-curación de apps esenciales/libres (Archivos, Grabadora, Google Chat, Video)
         healRestrictedEssentialApps()
         syncSafeShoppingComponents()
+        safely { LauncherIconsManager.syncAll(context) }
         safely { WhatsAppMediaCleaner.sync(context) }
         safely { VideoViewStubInstaller.apply(context, isWhatsAppExternalVideoBlocked()) }
         timer.mark("permisos y auto-curación")

@@ -372,9 +372,29 @@
              Solo la abre LockSuite: exported="false". -->
         <activity
             android:name=".ui.playstore.PlayStoreActivity"
+            android:label="@string/widget_play_store_label"
+            android:icon="@drawable/ic_play_store_app"
+            android:roundIcon="@drawable/ic_play_store_app"
             android:exported="false"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.ejemplo.locksuite.store"
+            android:excludeFromRecents="false"
             android:theme="@style/Theme.LockSuite" />
+
+        <!-- ÍCONO INDEPENDIENTE DE LAUNCHER: "Tienda" (visible sin widget cuando la tienda está abierta; el usuario puede ocultarlo) -->
+        <activity-alias
+            android:name=".PlayStoreLauncherAlias"
+            android:targetActivity=".ui.playstore.PlayStoreActivity"
+            android:enabled="false"
+            android:icon="@drawable/ic_play_store_app"
+            android:roundIcon="@drawable/ic_play_store_app"
+            android:label="@string/widget_play_store_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- WIDGET DE LA TIENDA ÚNICA: ícono de una celda, se apaga/enciende según el modo. -->
         <receiver

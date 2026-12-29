@@ -96,6 +96,9 @@ object PlayStoreManager {
         prefs(ctx).edit().putString(KEY_MODE, mode).apply()
         Log.i(TAG, "Modo de la Tienda Play: $before -> $mode")
         reconcile(ctx)
+        try {
+            LauncherIconsManager.syncAll(ctx)
+        } catch (_: Exception) { }
         if (before != mode) {
             try {
                 PolicyManager(ctx).syncPlayStoreOpenModeState()
@@ -733,6 +736,10 @@ object PlayStoreManager {
         // enciende (abierta) sin esperar a la actualización diaria del sistema.
         try {
             com.ejemplo.locksuite.widget.PlayStoreWidgetProvider.refreshAll(ctx)
+        } catch (_: Exception) {
+        }
+        try {
+            LauncherIconsManager.syncAll(ctx)
         } catch (_: Exception) {
         }
         try {

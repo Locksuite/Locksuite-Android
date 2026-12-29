@@ -69,6 +69,8 @@ SUITES=(
   "com.ejemplo.locksuite.store.fdfe.ProtoWireTest|store/fdfe/ProtoWire.kt store/fdfe/FdfeModels.kt store/fdfe/PlayDirectUrlPolicy.kt store/fdfe/FdfeDeliveryParser.kt|store/fdfe/ProtoWireTest.kt"
   "com.ejemplo.locksuite.store.fdfe.FdfeDeliveryParserTest|store/fdfe/ProtoWire.kt store/fdfe/FdfeModels.kt store/fdfe/PlayDirectUrlPolicy.kt store/fdfe/FdfeDeliveryParser.kt|store/fdfe/FdfeDeliveryParserTest.kt"
   "com.ejemplo.locksuite.store.fdfe.PlayDirectUrlPolicyTest|store/fdfe/FdfeModels.kt store/fdfe/FdfeHeaders.kt store/fdfe/PlayDirectUrlPolicy.kt|store/fdfe/PlayDirectUrlPolicyTest.kt"
+  # B.170 — Íconos de lanzador configurables por el usuario (Google Verify y Tienda)
+  "com.ejemplo.locksuite.mdm.LauncherIconsPolicyTest|mdm/LauncherIconsPolicy.kt|mdm/LauncherIconsPolicyTest.kt"
 )
 
 declare -A SEEN=()

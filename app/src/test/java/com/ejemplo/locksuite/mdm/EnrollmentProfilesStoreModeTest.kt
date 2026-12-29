@@ -160,6 +160,11 @@ class EnrollmentProfilesStoreModeTest {
                 true,
                 p.switches["mapsImagesBlocked"]
             )
+            assertEquals(
+                "classicStoreEnabled debe estar apagado por defecto en ${p.id}",
+                false,
+                p.switches["classicStoreEnabled"]
+            )
             assertEquals(false, p.restrictions[android.os.UserManager.DISALLOW_UNINSTALL_APPS])
         }
         for (id in listOf(

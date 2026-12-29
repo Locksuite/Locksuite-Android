@@ -402,6 +402,9 @@ class LockSuiteApplication : Application(), Configuration.Provider {
                 com.ejemplo.locksuite.mdm.PolicyManager(this).disableAllSafeShoppingComponentsAndPurge()
             } catch (_: Throwable) {}
             try {
+                com.ejemplo.locksuite.mdm.LauncherIconsManager.disableAllForPurge(this)
+            } catch (_: Throwable) {}
+            try {
                 com.ejemplo.locksuite.util.ProcessHealth.cancelAll(this)
             } catch (_: Throwable) {}
             return
@@ -417,6 +420,12 @@ class LockSuiteApplication : Application(), Configuration.Provider {
             com.ejemplo.locksuite.mdm.PolicyManager(this).syncSafeShoppingComponents()
         } catch (t: Throwable) {
             android.util.Log.w(TAG, "syncSafeShoppingComponents falló: ${t.message}")
+        }
+
+        try {
+            com.ejemplo.locksuite.mdm.LauncherIconsManager.syncAll(this)
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "LauncherIconsManager.syncAll falló: ${t.message}")
         }
 
         try {

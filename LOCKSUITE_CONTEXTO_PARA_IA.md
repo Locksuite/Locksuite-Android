@@ -3904,24 +3904,49 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 
 ---
 
+### B.170 — Tienda clásica desactivada por defecto (`classicStoreEnabled`), ícono propio de Tienda sin widget e íconos de pantalla configurables por el usuario (`Verificación Google` y `Tienda`) (`29/12/2026`) — implementado y verificado en contenedor; pendiente verificación en equipo físico
+
+- **Objetivo:**
+  1. Ocultar/desactivar la **Tienda clásica (APKs directos)** por defecto en todos los celulares, controlable por el administrador con el nuevo switch `classicStoreEnabled` (default `false`).
+  2. Permitir que el usuario final (sin PIN de administrador) muestre u oculte el ícono de **Verificación Google** en la pantalla de inicio, manteniendo acceso para abrirlo o restaurarlo desde LockSuite.
+  3. Agregar un ícono propio de app en el lanzador (**Tienda**) cuando la Tienda está abierta (sin necesitar widget), y permitir que el usuario final (sin PIN) decida si dejarlo o sacarlo. Los widgets existentes (`PlayStoreWidgetProvider` y `GoogleVerifyWidgetProvider`) se mantienen intactos.
+- **Cambios principales:**
+  - **Política y gestor de íconos:** `LauncherIconsPolicy.kt` (reglas puras sin `android.*`: prefs `user_google_verify_icon_visible` y `user_play_store_icon_visible`, ambos default `true`, aliases `.GoogleVerifyLauncherAlias` / `.PlayStoreLauncherAlias`, cálculo de `needsComponentStateChange` respetando el default de Manifest) y `LauncherIconsManager.kt` (aplica `setComponentEnabledSetting` con `DONT_KILL_APP`, actualiza `launcher_packages_version`, soporta `syncAll`/`disableAllForPurge` y dispara `FirebaseDeviceSync.requestSync`).
+  - **Manifest y drawable:** nuevo ícono `res/drawable/ic_play_store_app.xml` (108dp×108dp). En `AndroidManifest.xml` se configuró `PlayStoreActivity` con `label`, `icon`, `roundIcon`, `singleTask`, `taskAffinity="com.ejemplo.locksuite.store"` y `excludeFromRecents="false"` (conservando `exported="false"`), y se agregó `<activity-alias android:name=".PlayStoreLauncherAlias" android:enabled="false" android:exported="true">` (`MAIN`/`LAUNCHER`).
+  - **Ciclo de vida:** `LauncherIconsManager.syncAll()` en `LockSuiteApplication.kt`, `PlayStoreManager.kt` (`setMode`/`notifyChanged`), `PolicyManager.kt` (`reapplyAllRestrictions`) y `RomAutoEnroll.kt`; `disableAllForPurge()` en `LockSuiteApplication.kt` (`if (purged)`) y `DeviceRelease.kt`.
+  - **Switch admin `classicStoreEnabled` (default `false`):** `PolicyManager.kt` (`KEY_CLASSIC_STORE_ENABLED`, getter/setter, export/import de presets), `EnrollmentProfiles.kt` (`UNIFIED_SWITCHES` y `BASE_SWITCHES`), `CommandProcessor.kt` (`ENABLE_CLASSIC_STORE` / `DISABLE_CLASSIC_STORE`), `FirebaseDeviceSync.kt` (agregados `classicStoreEnabled`, `googleVerifyIconVisible`, `playStoreIconVisible`), `DashboardActivity.kt` (sección `Bloqueo de Play Store`), `admin-backend/functions/index.js` (`ALLOWED_COMMANDS`), `admin-backend/public/{index.html,app.js,celular.html}` (`policies.js?v=14`, `app.js?v=71`) y `admin-backend/public/policies.js` regenerado (`102` políticas en `10` grupos).
+  - **UI usuario (sin PIN) y ocultación de Tienda clásica:**
+    - `PlayStoreText.kt` (8 claves `ICON_*` en ES/EN/HE) y `PlayStoreActivity.kt` (`iconMenuBtn` `⋮` en encabezado cuando la tienda está abierta, `classicStoreBtn` oculto por defecto y reactivo a `classicStoreEnabled`, `showLauncherIconDialog()`, actualización antes del `return` temprano en `renderCurrent()`).
+    - `LoginActivity.kt` (bloqueo de `OPEN_OLD_STORE` si `!isClassicStoreEnabled()`, escucha reactiva de `SharedPreferences`, botón de Tienda clásica condicionado a `classicStoreEnabled`, y botón/diálogo `📱 Íconos en pantalla` con switches para Verificación Google + botón `Abrir` y para Tienda deshabilitado si la tienda está cerrada).
+    - `GoogleVerificationActivity.kt` (tarjeta + `Switch` localizado ES/EN/HE al pie de `VerificationStartPanel`, estado refrescado en `onCreate`/`onResume`; agregados imports `Arrangement` y `Switch`).
+    - `KosherLauncherActivity.kt` (grilla táctil y modo teclado Nokia filtran `PlayStoreTile` y `GoogleVerifyTile` con `LauncherIconsManager.shouldShowPlayStoreIcon` / `shouldShowGoogleVerifyIcon`) y `KosherSettingsActivity.kt` (`SettingsGroup("Íconos en pantalla")` fuera de modo ROM offline, refrescado en `ON_RESUME`).
+  - **Tests:** `LauncherIconsPolicyTest.kt` (3 tests, también registrado en `tools/ia_contenedor/typecheck/run_unit_tests.sh`) y nueva aserción `classicStoreEnabled == false` para todos los perfiles en `EnrollmentProfilesStoreModeTest.kt`.
+- **Verificación en contenedor (NO se tocó `versionCode`/`versionName` ni se desplegó):**
+  - 9/9 checks Python EXIT 0 (`gen_policies_js.py --check` `102` políticas en `10` grupos, `gen_catalog_js.py --check`, `gen_default_whitelist_js.py --check`, `check_command_sync.py`, `check_panel_commands.py`, `check_profile_sync.py`, `check_store_sync.py`, `check_whitelist_sync.py`, `check_diag_sync.py`).
+  - Node EXIT 0: `node --check admin-backend/functions/index.js admin-backend/public/app.js admin-backend/public/policies.js`, `test_pin_security.js` (`14` pruebas) y `test_tienda_logic.js` (`49` pruebas). `test_functions_index.js` omitido en contenedor (`admin-backend/functions/node_modules` no instalado).
+  - Gradle `:app:compileDebugKotlin :app:testDebugUnitTest --no-daemon` en `/tmp/ls-build` (con `tools/ia_contenedor/central-mirror.gradle` en `~/.gradle/init.d/`): **BUILD SUCCESSFUL** — `80` suites, `793` tests (`0` fallos, `0` errores, `0` omitidos), incluyendo `LauncherIconsPolicyTest` (`3/3`) y `EnrollmentProfilesStoreModeTest` (`15/15`).
+- **Pendiente para confirmar en equipo físico antes de tachar `B.170`:**
+  1. Verificar que la **Tienda clásica** aparece oculta por defecto en `PlayStoreActivity` y `LoginActivity`, y que al activar `classicStoreEnabled` desde Dashboard / Panel web aparece (y al apagarlo vuelve a ocultarse y bloquea `OPEN_OLD_STORE`).
+  2. Con la Tienda abierta (`kosher`/`trabajo`/`lite`), confirmar que el ícono **Tienda** aparece en el launcher sin necesidad de widget, y que al cerrar la Tienda desaparece.
+  3. Confirmar que el usuario (sin PIN) puede ocultar/mostrar **Verificación Google** desde `GoogleVerificationActivity`, `LoginActivity` (`📱 Íconos en pantalla`) y `KosherSettingsActivity`, y seguir abriéndolo desde `LoginActivity`.
+  4. Confirmar que el usuario (sin PIN) puede ocultar/mostrar **Tienda** desde `PlayStoreActivity` (`⋮`), `LoginActivity` (`📱 Íconos en pantalla`) y `KosherSettingsActivity`.
+  5. Confirmar que los widgets existentes (`PlayStoreWidgetProvider`, `GoogleVerifyWidgetProvider`) siguen funcionando y que `KosherLauncherActivity` (grilla táctil y modo teclado Nokia) respeta los toggles.
+
+---
+
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**28/12 — Despliegue BETA `0.7.31` (`194`) de LockSuite con par Ed25519 SOS local (`C:\Users\israe\locksuite-keys\`) y preparación de `Mikud` en `E:\Documentos\Mikud`.**
+**29/12 — `B.170`: Tienda clásica oculta por defecto (`classicStoreEnabled`), ícono propio de `Tienda` sin widget e íconos de pantalla configurables por el usuario (`Verificación Google` y `Tienda`).**
 
-- **LockSuite (`Locksuite/Locksuite-Android`):**
-  - Actualizado `origin/main` en `4de2c2f`, generado nuevo par Ed25519 SOS local fuera de git en `C:\Users\israe\locksuite-keys\` (verificado contra TweetNaCl embebido en `admin-backend/support/sos-signer.html`), y estampada la clave pública en `app/build.gradle.kts` (`2779f13`).
-  - Pasadas las 11 validaciones en PC (8 checks Python `check_*`/`gen_*`, `test_pin_security.js` 14/14, `test_installer_bypass.js` 17/17 y `test_functions_index.js` 40/40).
-  - Publicada **BETA `0.7.31` (`194`, `sha256: d0a99b3e53eabd44add65eae43a716049b11fa6d5a2ebcef55b23bee354817b9`)** — **estable intacto en `0.7.27` (`190`)**: `:app:testDebugUnitTest` OK, `:app:assembleRelease` (`14,006,032 B`, `Ed25519Signer` / `Ed25519PublicKeyParameters` / `SosRelease` verificados en `classes.dex`), `:admin-app:assembleRelease` (`1,004,462 B`), HaGeZi R2, OTA R2 (`ota.locksuite.download`), RTDB rules, Firebase Hosting (`version-beta.json = 194`), Cloud Functions (`sendCommandV8`, `auroraStore`, `auroraSyncCatalogScheduled` y `usageMetrics` confirmadas `ACTIVE` vía API GCP), Panel R2 (`panel.locksuite.download`) y Store R2 (44 artefactos sin cambios).
-  - Nota operativa: `firebase-tools` devolvió `HTTP 400` en Hosting y `HTTP 409` en Functions por reintentos duplicados de cliente; ambos quedaron confirmados en vivo directamente contra Firebase Hosting y Cloud Functions API.
-  - **NO** se promovió a estable ni se ejecutó Etapa 2 (`--purge-all-non-custom`).
-- **Mikud (`E:\Documentos\Mikud`, repo `Locksuite/Mikud`):**
-  - Clonado en carpeta separada en `d1c9557` y creado `MIKUD_CONTEXTO_PARA_IA.md` (formato A/B/C, cero rastros de proyectos ajenos/Firebase).
-  - Generadas claves propias fuera de git en `C:\Users\israe\mikud-keys\` (`mikud-release.jks`, `keystore_password.txt`, `sos_private_seed.b64`, `sos_public_key.b64`), creado `local.properties` ignorado y estampados `defaultSosPubKey`, `signatureChecksum`, SHA-256 del certificado y URL `https://github.com/Locksuite/Mikud`. Build/firma/publicación en curso.
-- **Claves privadas fuera de git (respaldar offline):**
-  - LockSuite: `C:\Users\israe\locksuite-keys\` (`sos_private_seed.b64`, `sos_public_key.b64`)
-  - Mikud: `C:\Users\israe\mikud-keys\` (`mikud-release.jks`, `keystore_password.txt`, `sos_private_seed.b64`, `sos_public_key.b64`)
-- **Pendiente para cerrar en equipo físico:**
-  - Probar `B.165`–`B.169` en Beta `0.7.31` (`194`): Tienda FDFE Camino A + 2–5 cuentas en Pool (`tienda.html`), Spotify/WhatsApp media & links, Marca de agua, Android 14/15, migración de PIN a PBKDF2, `CHANGE_PIN` remoto y SOS `LSOS1C:` -> `sos-signer.html` -> `LSOS1R:`.
-  - Recién tras confirmar OK en equipo físico: `.\deploy_all.ps1 -PromoteBeta -ExpectedVersion "0.7.31"`, y cuando la flota esté en `0.7.30+`, Etapa 2 (`tools/cleanup_bloat_post_fdfe.py --purge-all-non-custom` + `tools/sync_store_r2.py --prune`).
+- **Cambios en `Locksuite/Locksuite-Android`:**
+  - Agregada política admin `classicStoreEnabled` (default `false`) de punta a punta: `PolicyManager`, `EnrollmentProfiles`, `CommandProcessor`, `FirebaseDeviceSync`, `DashboardActivity`, `admin-backend/functions/index.js` y `admin-backend/public/{index.html,app.js,celular.html,policies.js}` (`policies.js?v=14`, `app.js?v=71`, `102` políticas en `10` grupos). Bloqueado también el intent `OPEN_OLD_STORE` en `LoginActivity` cuando está apagada.
+  - Agregado `LauncherIconsPolicy.kt`, `LauncherIconsManager.kt`, `res/drawable/ic_play_store_app.xml` y `.PlayStoreLauncherAlias` (`enabled="false"` en Manifest; se habilita solo con Tienda abierta y preferencia de usuario en `true`). Widgets existentes intactos.
+  - Habilitados toggles sin PIN para el usuario en `LoginActivity` (`📱 Íconos en pantalla`, con botón `Abrir` para Verificación Google), `PlayStoreActivity` (`⋮` en header, ES/EN/HE), `GoogleVerificationActivity` (tarjeta + `Switch` ES/EN/HE en `VerificationStartPanel`; corregidos imports `Arrangement` y `Switch`) y `KosherSettingsActivity` (`Íconos en pantalla`), además de filtrado en `KosherLauncherActivity` (grilla táctil y modo teclado Nokia).
+  - Agregados tests en `LauncherIconsPolicyTest.kt` (3 tests, registrado en `tools/ia_contenedor/typecheck/run_unit_tests.sh`) y aserción `classicStoreEnabled == false` en `EnrollmentProfilesStoreModeTest.kt`.
+- **Verificación en contenedor:**
+  - 9/9 checks Python EXIT 0; `node --check`, `test_pin_security.js` (`14/14`) y `test_tienda_logic.js` (`49/49`) EXIT 0 (`test_functions_index.js` omitido por falta de `node_modules`).
+  - Gradle `:app:compileDebugKotlin :app:testDebugUnitTest --no-daemon` (vía `sync_build_copy.py` + `central-mirror.gradle`): **BUILD SUCCESSFUL**, `80` suites / `793` tests (`0` fallos, `0` errores, `0` omitidos).
+- **Versiones y despliegue:** sin cambios (`versionCode = 194` / `"0.7.31"` BETA, estable `190` / `"0.7.27"`). No se ejecutó deploy ni promoción. No se tachó ningún punto previo de la sección B.
+- **Pendiente en equipo físico:** probar checklist de `B.170` (Tienda clásica oculta/encendida, ícono de Tienda sin widget, ocultar/mostrar ambos íconos sin PIN, widgets y Kosher Launcher), además de los pendientes previos de `B.165`–`B.169`. Si se despliega al panel web, recordar publicar también `admin-backend/functions` y Hosting/Panel R2 para que el panel reconozca `ENABLE_CLASSIC_STORE` / `DISABLE_CLASSIC_STORE`.
