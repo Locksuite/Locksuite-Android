@@ -11,6 +11,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -103,6 +104,32 @@ def gradle_cmd(*tasks: str) -> tuple[list[str], dict[str, str]]:
     cleaned_opts = re.sub(r"-Djavax\.net\.ssl\.trustStoreType=\S+", "", gradle_opts).strip()
     env["GRADLE_OPTS"] = cleaned_opts
     return ["bash", "./gradlew", "-Djavax.net.ssl.trustStoreType=jks", *tasks], env
+
+
+@contextlib.contextmanager
+def linux_gradle_properties_guard():
+    """Comenta temporalmente trustStoreType=WINDOWS-ROOT en Linux/macOS y restaura los bytes exactos."""
+    gp = REPO_ROOT / "gradle.properties"
+    if os.name == "nt" or not gp.is_file():
+        yield
+        return
+
+    original = gp.read_bytes()
+    text = original.decode("utf-8", errors="surrogateescape")
+    patched, count = re.subn(
+        r"(?m)^(\s*systemProp\.javax\.net\.ssl\.trustStoreType\s*=\s*WINDOWS-ROOT\b.*)$",
+        r"# [CI-Linux-temp] \1",
+        text,
+    )
+    if count == 0:
+        yield
+        return
+
+    gp.write_bytes(patched.encode("utf-8", errors="surrogateescape"))
+    try:
+        yield
+    finally:
+        gp.write_bytes(original)
 
 
 def firebase_bin() -> str:
@@ -269,7 +296,8 @@ def run_prechecks() -> None:
             run_checked(f"node --check {js_file}", ["node", "--check", js_file])
 
     cmd, env = gradle_cmd(":app:testDebugUnitTest", "--no-daemon")
-    run_checked("Gradle :app:testDebugUnitTest", cmd, env=env)
+    with linux_gradle_properties_guard():
+        run_checked("Gradle :app:testDebugUnitTest", cmd, env=env)
     print("[OK] Pruebas unitarias y chequeos de sincronía OK.")
 
 
@@ -412,7 +440,8 @@ def run_build_and_deploy(args: argparse.Namespace) -> int:
         print("=== Modo --dry-run: compilando firmado y verificando integraciones sin mutar producción ===")
         ensure_public_assets_present()
         cmd, env = gradle_cmd("clean", "assembleRelease", "--no-daemon")
-        run_checked("Gradle clean assembleRelease (dry-run)", cmd, env=env)
+        with linux_gradle_properties_guard():
+            run_checked("Gradle clean assembleRelease (dry-run)", cmd, env=env)
         apk_source = REPO_ROOT / "app/build/outputs/apk/release/app-release.apk"
         admin_apk_source = REPO_ROOT / "admin-app/build/outputs/apk/release/admin-app-release.apk"
         if not apk_source.is_file():
@@ -463,7 +492,8 @@ def run_build_and_deploy(args: argparse.Namespace) -> int:
 
     # Compilar APK release limpiando caché previamente
     cmd, env = gradle_cmd("clean", "assembleRelease", "--no-daemon")
-    run_checked("Gradle clean assembleRelease", cmd, env=env)
+    with linux_gradle_properties_guard():
+        run_checked("Gradle clean assembleRelease", cmd, env=env)
 
     apk_source = REPO_ROOT / "app/build/outputs/apk/release/app-release.apk"
     admin_apk_source = REPO_ROOT / "admin-app/build/outputs/apk/release/admin-app-release.apk"
