@@ -360,11 +360,10 @@ fun DashboardScreen(
                         reauthBusy = true
                         dashboardScope.launch {
                             try {
-                                val ok = withContext(Dispatchers.IO) {
-                                    com.ejemplo.locksuite.security.PinManager.verifyPin(appCtx, enteredPin)
+                                val intento = withContext(Dispatchers.IO) {
+                                    com.ejemplo.locksuite.security.PinManager.tryPin(appCtx, enteredPin)
                                 }
-                                if (ok) {
-                                    com.ejemplo.locksuite.security.PinManager.resetAttempts(appCtx)
+                                if (intento is com.ejemplo.locksuite.security.PinManager.AttemptResult.Success) {
                                     reauthPinInput = ""
                                     val released = withContext(Dispatchers.IO) {
                                         com.ejemplo.locksuite.mdm.DeviceRelease.releaseAndPrepareUninstall(
@@ -389,16 +388,13 @@ fun DashboardScreen(
                                 } else {
                                     reauthBusy = false
                                     reauthPinInput = ""
-                                    when (val status = com.ejemplo.locksuite.security.PinManager.recordFailedAttempt(appCtx)) {
-                                        is com.ejemplo.locksuite.security.LockoutStatus.LockedOut -> {
-                                            showReauthDialogForPermissions = false
-                                            showReauthDialogForUninstall = false
-                                            com.ejemplo.locksuite.security.SessionManager.closeSession()
-                                            (context as? Activity)?.finish()
-                                        }
-                                        is com.ejemplo.locksuite.security.LockoutStatus.Warning -> {
-                                            reauthError = "PIN incorrecto. Intentos restantes: ${status.remainingAttempts}"
-                                        }
+                                    if (intento is com.ejemplo.locksuite.security.PinManager.AttemptResult.Wrong) {
+                                        reauthError = "PIN incorrecto. Intentos restantes: ${intento.remainingAttempts}"
+                                    } else {
+                                        showReauthDialogForPermissions = false
+                                        showReauthDialogForUninstall = false
+                                        com.ejemplo.locksuite.security.SessionManager.closeSession()
+                                        (context as? Activity)?.finish()
                                     }
                                 }
                             } catch (e: Exception) {

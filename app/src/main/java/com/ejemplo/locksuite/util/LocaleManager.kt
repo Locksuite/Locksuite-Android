@@ -25,7 +25,6 @@ object LocaleManager {
         "active_protection" to mapOf("es" to "Protección Activa", "en" to "Active Protection", "he" to "הגנה פעילה"),
         "enter_pin" to mapOf("es" to "Ingrese PIN de Administrador", "en" to "Enter Administrator PIN", "he" to "נא להזין קוד מנהל"),
         "incorrect_pin" to mapOf("es" to "PIN incorrecto. Intentos restantes: ", "en" to "Incorrect PIN. Remaining attempts: ", "he" to "קוד שגוי. ניסיונות נותרים: "),
-        "device_locked_5m" to mapOf("es" to "Dispositivo bloqueado por 5 minutos", "en" to "Device blocked for 5 minutes", "he" to "המכשיר חסום ל-5 דקות"),
         "try_again_in" to mapOf("es" to "Intente nuevamente en ", "en" to "Try again in ", "he" to "נא לנסות שוב בעוד "),
         "entry_blocked" to mapOf("es" to "Entrada bloqueada por seguridad", "en" to "Entry blocked for security", "he" to "הכניסה חסומה מטעמי אבטחה"),
         "settings" to mapOf("es" to "Configuración", "en" to "Settings", "he" to "הגדרות"),
@@ -122,6 +121,16 @@ object LocaleManager {
         // EmergencyActivity por consistencia)
         "emergency_call" to mapOf("es" to "Llamada de Emergencia", "en" to "Emergency Call", "he" to "שיחת חירום")
     )
+
+    /** «Demasiados intentos. Probá de nuevo en N min.», con los minutos que faltan de verdad (hacia arriba). */
+    fun lockedForMinutes(remainingMs: Long): String {
+        val min = ((remainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+        return when (lang) {
+            "he" -> "יותר מדי ניסיונות. נסה שוב בעוד $min דקות"
+            "en" -> "Too many attempts. Try again in $min min"
+            else -> "Demasiados intentos. Probá de nuevo en $min min"
+        }
+    }
 
     fun t(key: String): String {
         val entry = translations[key] ?: return key

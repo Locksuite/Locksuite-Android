@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ejemplo.locksuite.R
 import com.ejemplo.locksuite.security.LockoutState
-import com.ejemplo.locksuite.security.LockoutStatus
 import com.ejemplo.locksuite.security.PinManager
 import com.ejemplo.locksuite.security.SessionManager
 import com.ejemplo.locksuite.ui.dashboard.DashboardActivity
@@ -92,10 +91,13 @@ class LoginActivity : ComponentActivity() {
             return
         }
 
-        // Bloquear el botón atrás — el usuario no puede salir de la pantalla de login
+        // Atrás sale de LockSuite, como en cualquier app (la pantalla del PIN tiene su propio
+        // «volver», ver BackHandler en LoginScreen). Hasta el 30/12/2026 no hacía nada: con Inicio
+        // se salía igual, así que no protegía de nada y en un teléfono de teclas la pantalla
+        // parecía colgada.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // No hacer nada — no se puede salir del login
+                moveTaskToBack(true)
             }
         })
 
@@ -332,6 +334,39 @@ fun LoginScreen(
         showPinInput = false
         inputPin = ""
         warningText = ""
+    }
+
+    // El mismo camino para el botón OK, el Enter del teclado físico y la tecla del medio. El bloqueo
+    // por intentos lo decide PinManager.tryPin con lo que está guardado, no con lo que esta pantalla
+    // vio por última vez (30/12/2026, B.173).
+    fun submitPin() {
+        if (inputPin.isEmpty() || verifyingPin) return
+        val candidate = inputPin
+        val appCtx = context.applicationContext
+        verifyingPin = true
+        pinVerifyScope.launch {
+            val result = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    PinManager.tryPin(appCtx, candidate)
+                }
+            } finally {
+                verifyingPin = false
+            }
+            when (result) {
+                PinManager.AttemptResult.Success -> onLoginSuccess()
+                is PinManager.AttemptResult.Wrong -> {
+                    inputPin = ""
+                    warningText = LocaleManager.t("incorrect_pin") + "${result.remainingAttempts}"
+                }
+                is PinManager.AttemptResult.Locked -> {
+                    inputPin = ""
+                    updateLockoutState()
+                    Toast.makeText(
+                        context, LocaleManager.lockedForMinutes(result.remainingMs), Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
     }
 
     BackHandler(enabled = showPinInput) {
@@ -903,33 +938,9 @@ fun LoginScreen(
                                     }
                                     true
                                 }
-                                Key.Enter, Key.NumPadEnter -> {
-                                    if (inputPin.isNotEmpty() && !verifyingPin) {
-                                        val candidate = inputPin
-                                        val appCtx = context.applicationContext
-                                        verifyingPin = true
-                                        pinVerifyScope.launch {
-                                            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                PinManager.verifyPin(appCtx, candidate)
-                                            }
-                                            verifyingPin = false
-                                            if (ok) {
-                                                PinManager.resetAttempts(appCtx)
-                                                onLoginSuccess()
-                                            } else {
-                                                inputPin = ""
-                                                when (val status = PinManager.recordFailedAttempt(appCtx)) {
-                                                    LockoutStatus.LockedOut -> {
-                                                        updateLockoutState()
-                                                        Toast.makeText(context, LocaleManager.t("device_locked_5m"), Toast.LENGTH_LONG).show()
-                                                    }
-                                                    is LockoutStatus.Warning -> {
-                                                        warningText = LocaleManager.t("incorrect_pin") + "${status.remainingAttempts}"
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                // DirectionCenter: la tecla del medio de los teléfonos de teclas (Qin F21).
+                                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                                    submitPin()
                                     true
                                 }
                                 Key.Escape -> {
@@ -1108,34 +1119,7 @@ fun LoginScreen(
                                         if (isLocked) return@Button
                                         when (key) {
                                             "C" -> inputPin = ""
-                                            "OK" -> {
-                                                if (inputPin.isNotEmpty() && !verifyingPin) {
-                                                    val candidate = inputPin
-                                                    val appCtx = context.applicationContext
-                                                    verifyingPin = true
-                                                    pinVerifyScope.launch {
-                                                        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                            PinManager.verifyPin(appCtx, candidate)
-                                                        }
-                                                        verifyingPin = false
-                                                        if (ok) {
-                                                            PinManager.resetAttempts(appCtx)
-                                                            onLoginSuccess()
-                                                        } else {
-                                                            inputPin = ""
-                                                            when (val status = PinManager.recordFailedAttempt(appCtx)) {
-                                                                LockoutStatus.LockedOut -> {
-                                                                    updateLockoutState()
-                                                                    Toast.makeText(context, LocaleManager.t("device_locked_5m"), Toast.LENGTH_LONG).show()
-                                                                }
-                                                                is LockoutStatus.Warning -> {
-                                                                    warningText = LocaleManager.t("incorrect_pin") + "${status.remainingAttempts}"
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            "OK" -> submitPin()
                                             else -> {
                                                 if (inputPin.length < 16) {
                                                     inputPin += key

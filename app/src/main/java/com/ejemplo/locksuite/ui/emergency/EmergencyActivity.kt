@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.repeatOnLifecycle
 import com.ejemplo.locksuite.mdm.DeviceRelease
 import com.ejemplo.locksuite.security.LockoutState
-import com.ejemplo.locksuite.security.LockoutStatus
 import com.ejemplo.locksuite.security.PinManager
 import com.ejemplo.locksuite.security.SosRelease
 import com.ejemplo.locksuite.ui.verification.GoogleQrScannerScreen
@@ -382,22 +381,24 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                         val pwd = inputPassword
                         verifying = true
                         verifyScope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                PinManager.verifyMasterPassword(context, pwd)
+                            // El bloqueo por intentos lo decide PinManager con lo guardado, no esta
+                            // pantalla (30/12/2026, B.173).
+                            val result = try {
+                                withContext(Dispatchers.IO) {
+                                    PinManager.tryMasterPassword(context.applicationContext, pwd)
+                                }
+                            } finally {
+                                verifying = false
                             }
-                            verifying = false
-                            if (ok) {
-                                PinManager.resetAttempts(context)
-                                onPurgeSuccess()
-                            } else {
-                                inputPassword = ""
-                                when (val status = PinManager.recordFailedAttempt(context)) {
-                                    is LockoutStatus.LockedOut -> {
-                                        updateLockoutState()
-                                    }
-                                    is LockoutStatus.Warning -> {
-                                        errorMessage = LocaleManager.t("incorrect_pin") + "${status.remainingAttempts}"
-                                    }
+                            when (result) {
+                                PinManager.AttemptResult.Success -> onPurgeSuccess()
+                                is PinManager.AttemptResult.Wrong -> {
+                                    inputPassword = ""
+                                    errorMessage = LocaleManager.t("incorrect_pin") + "${result.remainingAttempts}"
+                                }
+                                is PinManager.AttemptResult.Locked -> {
+                                    inputPassword = ""
+                                    updateLockoutState()
                                 }
                             }
                         }

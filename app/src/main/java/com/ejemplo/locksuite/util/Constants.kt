@@ -32,7 +32,12 @@ object Constants {
     // PinManager.getLockoutState().
     const val LOCKOUT_ELAPSED_KEY = "lockout_elapsed_realtime"
     const val MAX_ATTEMPTS = 5
+    // Primer bloqueo: 5 minutos. Cada bloqueo seguido (sin un PIN correcto en el medio) dura el
+    // doble que el anterior, con tope de una hora: 5, 10, 20, 40, 60. Es la misma escalera que
+    // usa el servidor (admin-backend/functions/pin_security.js). Ver PinManager.lockoutDurationMs().
     const val LOCKOUT_DURATION_MS = 5 * 60 * 1000L // 5 minutos
+    const val LOCKOUT_MAX_DURATION_MS = 60 * 60 * 1000L // 1 hora
+    const val LOCKOUT_ROUNDS_KEY = "lockout_rounds"
     
     const val MDM_STATE_PREFS = "mdm_state"
     const val KIOSK_MODE_KEY = "kiosk_mode"
