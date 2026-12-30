@@ -136,12 +136,18 @@ class CommandProcessor(private val context: Context) {
          * diez apps juntas desde el panel, si la segunda ya no estaba instalada las otras ocho quedaban sin
          * bloquear, y el panel solo decía "falló".
          */
-        internal inline fun failedPackages(packages: List<String>, action: (String) -> Boolean): List<String> =
+        internal inline fun failedPackages(
+            packages: List<String>,
+            onError: (String, Exception) -> Unit = { pkg, e ->
+                android.util.Log.w("LockSuiteFCM", "No se pudo aplicar el comando a $pkg", e)
+            },
+            action: (String) -> Boolean
+        ): List<String> =
             packages.filterNot { pkg ->
                 try {
                     action(pkg)
                 } catch (e: Exception) {
-                    android.util.Log.w("LockSuiteFCM", "No se pudo aplicar el comando a $pkg", e)
+                    onError(pkg, e)
                     false
                 }
             }

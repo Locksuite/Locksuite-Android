@@ -26,12 +26,17 @@ class CommandProcessorBatchTest {
     @Test
     fun unaExcepcionCuentaComoFallaYNoFrenaALasDemas() {
         val aplicadas = mutableListOf<String>()
-        val fallidas = CommandProcessor.failedPackages(listOf("a.uno", "b.dos")) { pkg ->
+        val avisadas = mutableListOf<String>()
+        val fallidas = CommandProcessor.failedPackages(
+            listOf("a.uno", "b.dos"),
+            onError = { pkg, e -> avisadas.add("$pkg: ${e.message}") }
+        ) { pkg ->
             if (pkg == "a.uno") throw SecurityException("protegida")
             aplicadas.add(pkg)
         }
         assertEquals(listOf("b.dos"), aplicadas)
         assertEquals(listOf("a.uno"), fallidas)
+        assertEquals(listOf("a.uno: protegida"), avisadas)
     }
 
     @Test
