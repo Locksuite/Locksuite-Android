@@ -1373,6 +1373,7 @@ exports.auroraStore = onRequest(
           userAgent: out.userAgent,
           locale: out.locale,
           expiresAt: out.expiresAt,
+          serverNow: Date.now(), // para que el celular cuente el tiempo que queda y no compare relojes
           accountSlot: out.accountSlot,
         });
         return;

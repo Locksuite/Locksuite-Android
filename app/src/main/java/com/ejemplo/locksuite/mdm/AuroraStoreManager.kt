@@ -126,11 +126,18 @@ object AuroraStoreManager {
      * Intenta resolver una variante compatible y viva en el servidor antes de caer a Google Play:
      * primero relee Firebase para ese paquete; si aún falta ABI o `minSdk <= Build.VERSION.SDK_INT`,
      * solicita al servidor sincronización bajo demanda (`deviceSyncPackage`).
+     *
+     * [failedUrl] y [failedSha256] son los de la copia que acaba de fallar: esa misma no se vuelve a
+     * ofrecer. La huella importa (30/12/2026, B.173): los espejos reescriben el archivo en la MISMA
+     * dirección, así que "misma dirección con otra huella" es justamente la copia ya corregida. Antes se
+     * miraba solo la dirección y esa copia buena se descartaba: la descarga fallaba igual aunque el
+     * servidor ya la hubiera arreglado.
      */
     fun ensureCompatibleVariantFromServer(
         context: Context,
         packageName: String,
-        failedUrl: String? = null
+        failedUrl: String? = null,
+        failedSha256: String? = null
     ): EnsureVariantResult {
         val ctx = context.applicationContext
         val abis = deviceAbis()
@@ -144,7 +151,7 @@ object AuroraStoreManager {
 
         if (pulled != null && pulled.status == AuroraStoreCatalog.STATUS_READY) {
             val v = AuroraStoreCatalog.selectVariant(pulled, abis, sdk)
-            if (v != null && (failedUrl.isNullOrBlank() || v.apkUrl != failedUrl)) {
+            if (v != null && !AuroraStoreCatalog.isSameFailedCopy(v, failedUrl, failedSha256)) {
                 return EnsureVariantResult.Ready(v, pulled)
             }
         }
@@ -159,7 +166,7 @@ object AuroraStoreManager {
         val freshPkg = syncResp.auroraPkg ?: packageEntry(ctx, packageName)
         if (freshPkg != null && freshPkg.status == AuroraStoreCatalog.STATUS_READY) {
             val v = AuroraStoreCatalog.selectVariant(freshPkg, abis, sdk)
-            if (v != null && (failedUrl.isNullOrBlank() || v.apkUrl != failedUrl)) {
+            if (v != null && !AuroraStoreCatalog.isSameFailedCopy(v, failedUrl, failedSha256)) {
                 return EnsureVariantResult.Ready(v, freshPkg)
             }
             val reqMin = AuroraStoreCatalog.lowestRequiredSdkForAbis(freshPkg, abis)

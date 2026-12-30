@@ -40,6 +40,29 @@ data class FdfeSession(
             gsfId.isNotBlank() &&
             userAgent.isNotBlank() &&
             expiresAtMs > nowMs + skewMs
+
+    companion object {
+        /** Lo que dura una sesión si el servidor no dice cuánto (él las entrega por 40 min). */
+        internal const val DEFAULT_TTL_MS = 35L * 60_000L
+        private const val MIN_TTL_MS = 60_000L
+        private const val MAX_TTL_MS = 60L * 60_000L
+
+        /**
+         * Vencimiento de la sesión en el reloj de ESTE equipo.
+         *
+         * 30/12/2026 (B.173): antes se guardaba tal cual la hora de vencimiento del servidor y se la
+         * comparaba con el reloj del celular. Con el celular adelantado más de media hora la sesión nacía
+         * vencida: cada descarga pedía otra, hasta agotar las 20 por hora que da el servidor y quedarse sin
+         * Tienda. Con el celular atrasado, se usaba una sesión ya vencida. Ahora se cuenta cuánto le QUEDA
+         * según el servidor ([serverNowMs]) y se suma al reloj local. Un servidor que todavía no manda su
+         * hora, o un dato absurdo, cae en [DEFAULT_TTL_MS].
+         */
+        fun localExpiry(serverExpiresAtMs: Long, serverNowMs: Long, localNowMs: Long): Long {
+            val reference = if (serverNowMs > 0L) serverNowMs else localNowMs
+            val ttl = serverExpiresAtMs - reference
+            return localNowMs + if (ttl in MIN_TTL_MS..MAX_TTL_MS) ttl else DEFAULT_TTL_MS
+        }
+    }
 }
 
 data class FdfeAppDetails(

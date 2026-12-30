@@ -2067,7 +2067,11 @@ object FirebaseDeviceSync {
                 dfeCookie = resp.optString("dfeCookie"),
                 userAgent = resp.optString("userAgent"),
                 locale = resp.optString("locale").ifBlank { "es-AR" },
-                expiresAtMs = resp.optLong("expiresAt", System.currentTimeMillis() + 35L * 60_000L),
+                expiresAtMs = com.ejemplo.locksuite.store.fdfe.FdfeSession.localExpiry(
+                    serverExpiresAtMs = resp.optLong("expiresAt", 0L),
+                    serverNowMs = resp.optLong("serverNow", 0L),
+                    localNowMs = System.currentTimeMillis()
+                ),
                 accountSlot = resp.optString("accountSlot")
             )
             if (session.authToken.isBlank() || session.gsfId.isBlank() || session.userAgent.isBlank()) {

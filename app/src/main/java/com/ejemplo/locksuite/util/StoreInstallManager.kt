@@ -301,7 +301,10 @@ object StoreInstallManager {
         }
 
         DiagLog.i("store", "Autorreparando URL de $packageName tras fallo: $err1")
-        return when (val ensured = com.ejemplo.locksuite.mdm.AuroraStoreManager.ensureCompatibleVariantFromServer(app, packageName, initialUrl)) {
+        // La huella solo se manda si lo que falló fue la huella: con un 404 la dirección está muerta y no
+        // sirve aunque el catálogo ya tenga otra huella para ella.
+        val failedSha = initialSha256.takeIf { SelfUpdater.isChecksumFailureMessage(err1) }
+        return when (val ensured = com.ejemplo.locksuite.mdm.AuroraStoreManager.ensureCompatibleVariantFromServer(app, packageName, initialUrl, failedSha)) {
             is com.ejemplo.locksuite.mdm.AuroraStoreManager.EnsureVariantResult.Ready -> {
                 if (isCancelled()) return "Actualización cancelada"
                 val fresh = ensured.variant

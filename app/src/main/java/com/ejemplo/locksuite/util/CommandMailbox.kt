@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * pierde mensajes en casos que en una flota real pasan todas las semanas:
  *
  *  • El equipo estuvo apagado o sin red más de 24 h: el mensaje llega, pero
- *    `timestampOutOfWindow()` lo rechaza (y hace bien: FCM no es un buzón confiable).
+ *    `checkCommandTemporalValidity()` lo rechaza (y hace bien: FCM no es un buzón confiable).
  *  • FCM entrega fuera de orden: el piso monotónico rechaza el más viejo.
  *  • Más de 100 mensajes en cola para un equipo: FCM los descarta todos y avisa con
  *    `onDeletedMessages()`, que no estaba implementado.
