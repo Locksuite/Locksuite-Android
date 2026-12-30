@@ -17,6 +17,10 @@ const LEGACY_PATH = "serverSecrets/aurora";
 const LEGACY_STATS_PATH = "auroraStore/meta/legacyPoolStats";
 const CHECKIN_CACHE_PATH = "serverSecrets/auroraCheckinCache";
 const RATE_LIMIT_PATH = "serverSecrets/dispenserLimits";
+// B.173: qué cuenta se le entregó por última vez a cada equipo, y qué equipos tuvieron problemas con
+// cada cuenta en la última media hora. Ver noteDeviceTrouble().
+const GRANTS_PATH = "serverSecrets/dispenserGrants";
+const TROUBLE_PATH = "serverSecrets/dispenserTrouble";
 
 const CHECKIN_TTL_MS = 24 * 3600 * 1000;
 const AUTH_TOKEN_TTL_MS = 40 * 60 * 1000;
@@ -27,6 +31,9 @@ const COOLDOWN_BASE_MS = 15 * 60 * 1000;
 const COOLDOWN_AUTH_BASE_MS = 30 * 60 * 1000;
 const COOLDOWN_MAX_MS = 6 * 3600 * 1000;
 const MAX_ACCOUNTS_TO_TRY = 3;
+const GRANT_TTL_MS = 2 * 3600 * 1000;
+const TROUBLE_WINDOW_MS = 30 * 60 * 1000;
+const TROUBLE_MIN_DEVICES = 2;
 
 const SLOT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -230,6 +237,39 @@ async function recordAccountFailure(db, slotId, isLegacy, reason, httpStatus, no
   return { consecutiveErrors: nextErrors, cooldownUntil, cooldownMs };
 }
 
+/**
+ * A ESTE equipo le fue mal con una cuenta, y el motivo no prueba que la cuenta esté mal.
+ *
+ * Hasta el 30/12/2026 (B.173) alcanzaba con UN aviso para dejar la cuenta en descanso entre 15 minutos y
+ * 6 horas PARA TODA LA FLOTA: un solo celular con mala conexión, detrás de una red que Google rechaza, o
+ * alguien haciéndose pasar por un equipo, dejaba a todos sin descarga directa. Ahora hace falta que les
+ * pase a [TROUBLE_MIN_DEVICES] equipos distintos en media hora; mientras tanto el error queda anotado
+ * para que se vea en el panel. Los rechazos de la credencial misma (BadAuthentication y parecidos) no
+ * pasan por acá: esos sí hablan de la cuenta y la frenan en el acto.
+ */
+async function noteDeviceTrouble(db, slotId, isLegacy, deviceId, reason, httpStatus, now) {
+  const ref = db.ref(`${TROUBLE_PATH}/${slotId}`);
+  let devices = 1;
+  await ref.transaction((cur) => {
+    const recent = {};
+    for (const [id, at] of Object.entries(cur && typeof cur === "object" ? cur : {})) {
+      if (now - Number(at || 0) < TROUBLE_WINDOW_MS) recent[id] = Number(at);
+    }
+    recent[deviceId] = now;
+    devices = Object.keys(recent).length;
+    return recent;
+  });
+  if (devices >= TROUBLE_MIN_DEVICES) {
+    await ref.remove().catch(() => {});
+    await recordAccountFailure(db, slotId, isLegacy, reason, httpStatus, now);
+    return { cooled: true, devices };
+  }
+  await statsRefForSlot(db, slotId, isLegacy)
+    .update({ lastError: truncateError(reason), lastErrorAt: now })
+    .catch(() => {});
+  return { cooled: false, devices };
+}
+
 async function dispenseToken({
   db,
   deviceId,
@@ -377,6 +417,7 @@ async function dispenseToken({
       }
 
       await recordAccountSuccess(db, account, now);
+      await db.ref(`${GRANTS_PATH}/${deviceId}`).set({ slot: account.slotId, at: now }).catch(() => {});
       return {
         ok: true,
         status: 200,
@@ -394,7 +435,13 @@ async function dispenseToken({
       lastErr = err;
       clearSlotMemoryCache(account.slotId);
       const msg = truncateError(err);
-      await recordAccountFailure(db, account.slotId, account.isLegacy, msg, 0, now);
+      if (isAuthErrorReason(msg)) {
+        await recordAccountFailure(db, account.slotId, account.isLegacy, msg, 0, now);
+      } else {
+        // Un corte de red del servidor, o un equipo con datos raros que Google no acepta: no es (todavía)
+        // culpa de la cuenta. Se prueba con la siguiente.
+        await noteDeviceTrouble(db, account.slotId, account.isLegacy, deviceId, msg, 0, now);
+      }
     }
   }
 
@@ -416,10 +463,14 @@ async function reportDispenserFailure({
 }) {
   const slotId = sanitizeSlotId(accountSlot);
   if (!slotId) return { ok: false, status: 400, error: "accountSlot inválido." };
-  const rate = await reserveDeviceDispenserSlot(db, deviceId, now);
-  if (!rate.allowed) {
-    return { ok: false, status: 429, error: "Límite horario alcanzado.", retryAfterSec: rate.retryAfterSec };
+  // Solo se le cree a un equipo sobre la cuenta que se le entregó hace poco, y una vez por entrega. (Las
+  // entregas ya tienen tope por hora, así que esto también limita los avisos sin gastarle ese cupo.)
+  const grantRef = db.ref(`${GRANTS_PATH}/${deviceId}`);
+  const grant = (await grantRef.once("value")).val();
+  if (!grant || grant.slot !== slotId || now - Number(grant.at || 0) > GRANT_TTL_MS) {
+    return { ok: true, ignored: true };
   }
+  await grantRef.remove().catch(() => {});
   clearSlotMemoryCache(slotId);
   const isLegacy = slotId === "legacy";
   if (!isLegacy) {
@@ -428,8 +479,10 @@ async function reportDispenserFailure({
   }
   const code = Number(httpStatus) || 0;
   const fullReason = code > 0 ? `HTTP ${code}: ${reason || "rechazado por Google Play"}` : (reason || "error reportado");
-  await recordAccountFailure(db, slotId, isLegacy, fullReason, code, now);
-  return { ok: true };
+  // Lo que cuenta un celular nunca frena la cuenta por sí solo, ni siquiera un 401: si la credencial está
+  // mal de verdad, el servidor lo comprueba solo al pedir el próximo token.
+  const out = await noteDeviceTrouble(db, slotId, isLegacy, deviceId, fullReason, code, now);
+  return { ok: true, cooled: out.cooled };
 }
 
 async function hasConfiguredAccount(db) {
@@ -456,6 +509,24 @@ async function pruneExpiredCheckinCache(db, now = Date.now()) {
   if (deleted > 0) {
     await db.ref(CHECKIN_CACHE_PATH).update(updates).catch(() => {});
   }
+  return { deleted };
+}
+
+/** Limpieza semanal de las anotaciones por equipo (topes, entregas y problemas) que ya vencieron. */
+async function pruneDispenserBookkeeping(db, now = Date.now()) {
+  const old = (at) => now - Number(at || 0) > 24 * 3600 * 1000;
+  const [limits, grants, trouble] = await Promise.all(
+    [RATE_LIMIT_PATH, GRANTS_PATH, TROUBLE_PATH].map(async (p) => (await db.ref(p).once("value")).val() || {})
+  );
+  let deleted = 0;
+  const drop = async (p, keys) => {
+    if (keys.length === 0) return;
+    deleted += keys.length;
+    await db.ref(p).update(Object.fromEntries(keys.map((k) => [k, null]))).catch(() => {});
+  };
+  await drop(RATE_LIMIT_PATH, Object.keys(limits).filter((id) => Object.values(limits[id] || {}).every(old)));
+  await drop(GRANTS_PATH, Object.keys(grants).filter((id) => old(grants[id] && grants[id].at)));
+  await drop(TROUBLE_PATH, Object.keys(trouble).filter((id) => Object.values(trouble[id] || {}).every(old)));
   return { deleted };
 }
 
@@ -623,6 +694,10 @@ module.exports = {
   LEGACY_STATS_PATH,
   CHECKIN_CACHE_PATH,
   RATE_LIMIT_PATH,
+  GRANTS_PATH,
+  TROUBLE_PATH,
+  TROUBLE_MIN_DEVICES,
+  pruneDispenserBookkeeping,
   CHECKIN_TTL_MS,
   AUTH_TOKEN_TTL_MS,
   DEVICE_MAX_PER_HOUR,

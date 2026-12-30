@@ -1,7 +1,7 @@
 # Pruebas de las reglas de Realtime Database
 
 `test_rules.mjs` prueba `admin-backend/database.rules.json` contra el **emulador real**
-de Realtime Database (no es una simulación a mano). Son 90 comprobaciones:
+de Realtime Database (no es una simulación a mano). Son 137 comprobaciones:
 
 - lo que el celular legítimo TIENE que poder hacer (leer su `appPolicy`, su nombre,
   sus pedidos, su buzón `pendingCommands`, escribir el latido y los acks, etc.);
@@ -27,6 +27,10 @@ de Realtime Database (no es una simulación a mano). Son 90 comprobaciones:
   `devices/<id>/ownerUid` con el uid de una sesión anónima suya y, desde esa sesión, reemplazar
   `pinHash`/`pinSalt`; ninguna regla actual lo impide (B.113, final del punto 2). Es la causa de fondo de
   B.3; cuando se cierre, ese rodeo tiene que pasar a la lista de ataques que fallan.
+- **(30/12/2026, B.173) `auroraStore`** (9 comprobaciones): la lista de paquetes de la Tienda se sigue
+  leyendo sin sesión, pero **ya no el nodo entero**, que tenía adentro los topes por equipo
+  (`deviceSyncLimits/<id>`, `deviceMissingSyncLimits/<id>`): con eso cualquiera sacaba el identificador de
+  todos los celulares. `auroraStore/meta` lo lee solo el panel.
 
 ## Cómo correrlas
 
@@ -38,12 +42,17 @@ npm install
 npm test
 ```
 
-Tiene que terminar con `TODAS VERDES (90)` y código 0. Cualquier `✗ ROJO` es un
+Tiene que terminar con `TODAS VERDES (137)` y código 0. Cualquier `✗ ROJO` es un
 cambio de reglas que rompe algo: no se despliega hasta entender por qué.
 
 > ⚠️ **Estado al 9/11/2026:** las 90 comprobaciones corrieron SOLO en el evaluador sin emulador
 > (abajo), no en el emulador real. Hasta que alguien corra `npm test` con el emulador, las
 > reglas de B.113 están verificadas contra la documentación de RTDB, no contra la base.
+>
+> **Estado al 30/12/2026:** 137 verdes con las dos lecturas del evaluador sin emulador; tampoco esta vez hubo
+> emulador. Había 3 en rojo que NO eran de las reglas: las de B.135 usaban la sesión `devA` después de que la
+> misma prueba re-vincula D1 a `devA2`. Las de B.131 tenían el mismo descuido y daban verde sin probar nada.
+> Con las reglas anteriores (`git show 24bfa7d:admin-backend/database.rules.json`) salen 5 en rojo, las de B.173.
 >
 > ⚠️ Las 11 comprobaciones `diag:` (B.110) se escribieron en un contenedor **sin emulador**:
 > nunca corrieron de verdad. Si alguna sale en rojo, el que manda es el emulador, no esta

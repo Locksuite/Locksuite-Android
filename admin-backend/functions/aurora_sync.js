@@ -396,6 +396,16 @@ function signersCompatible(setA, setB) {
   return false;
 }
 
+/** ¿Esta copia se baja de esa dirección (la principal o una de respaldo)? */
+function variantUsesUrl(v, url) {
+  if (!v || typeof v !== "object" || typeof url !== "string" || !url) return false;
+  if (v.apkUrl === url) return true;
+  const extra = Array.isArray(v.fallbackUrls)
+    ? v.fallbackUrls
+    : (v.fallbackUrls && typeof v.fallbackUrls === "object" ? Object.values(v.fallbackUrls) : []);
+  return extra.includes(url);
+}
+
 function hasSignerMismatch(variants) {
   if (!variants || typeof variants !== "object") return false;
   const nonAuroraVariantSets = [];
@@ -674,11 +684,16 @@ async function syncSinglePackage({
   allowAurora = true,
   onAuroraUsed = null,
   markDemand = false,
+  // B.173: dirección de una copia que un celular no pudo bajar o verificar. Esa copia se vuelve a
+  // armar, pero NO es `force`: se siguen exigiendo la firma ya conocida y una versión igual o más nueva.
+  // (`force` saltea las dos cosas y queda solo para el administrador.)
+  brokenUrl = "",
 }) {
   const key = pkgKey(packageName);
   const pkgRef = db.ref(`auroraStore/packages/${key}`);
   const existingSnap = await pkgRef.once("value");
-  const existing = existingSnap.exists() ? existingSnap.val() : null;
+  const stored = existingSnap.exists() ? existingSnap.val() : null;
+  let existing = stored;
   if (
     existing &&
     existing.status === "ready" &&
@@ -695,10 +710,22 @@ async function syncSinglePackage({
       variants: Object.keys(existing.variants || {}),
     };
   }
+  // Las firmas de referencia salen de TODO lo guardado, incluida la copia rota.
+  const existingSigner = uniformExistingSigner(stored);
+  const existingSigners = existingSignerSet(stored);
+  const existingSignerConflict = hasSignerMismatch(stored && stored.variants);
+  const brokenVariants = brokenUrl
+    ? Object.values((stored && stored.variants) || {}).filter((v) => variantUsesUrl(v, brokenUrl))
+    : [];
+  if (brokenVariants.length > 0) {
+    existing = {
+      ...stored,
+      variants: Object.fromEntries(
+        Object.entries(stored.variants).filter(([, v]) => !variantUsesUrl(v, brokenUrl))
+      ),
+    };
+  }
   const existingVc = existing && existing.status === "ready" ? Number(existing.versionCode || 0) : 0;
-  const existingSigner = uniformExistingSigner(existing);
-  const existingSigners = existingSignerSet(existing);
-  const existingSignerConflict = hasSignerMismatch(existing && existing.variants);
   const isLegacyPrimaryAurora = !!(existing && existing.status === "ready" && existing.primarySource === "aurora");
   const requestedSdk = Number(targetSdk || 0) > 0 ? Math.min(40, Math.max(21, Math.floor(Number(targetSdk)))) : 0;
 
@@ -1193,6 +1220,19 @@ async function syncSinglePackage({
       }
     }
 
+    // Si se pudo rehacer una arquitectura pero no la de la copia denunciada, esa copia se conserva: que
+    // UN celular no la haya podido bajar no es motivo para sacársela a los demás.
+    if (abiPool.arm64_v8a.length + abiPool.armeabi_v7a.length > 0) {
+      for (const v of brokenVariants) {
+        if (!isVariantSchemaComplete(v)) continue;
+        for (const abiKey of PROFILE_ORDER) {
+          if (abiPool[abiKey].length === 0 && variantCoversAbi(v, abiKey)) {
+            abiPool[abiKey].push(wrapReusedVariant(v, abiKey));
+          }
+        }
+      }
+    }
+
     const auroraMaxVc = Object.values(detailsByAbi).reduce((mx, d) => Math.max(mx, Number(d.versionCode || 0)), 0);
     const auroraVn = (Object.values(detailsByAbi).find((d) => Number(d.versionCode || 0) === auroraMaxVc) || {}).versionName || "";
     const latestKnownVc = Math.max(knownMirrorVc, auroraMaxVc, existingVc);
@@ -1209,7 +1249,7 @@ async function syncSinglePackage({
         errorsBySource.aurora ||
         errorsBySource.auroraCompat ||
         "No se pudo descargar el APK desde ningún servidor.";
-      if (existing && existing.variants && Object.keys(existing.variants).length > 0) {
+      if (stored && stored.variants && Object.keys(stored.variants).length > 0) {
         const upd = { lastSyncError: errMsg, lastSyncAttemptAt: now, failCount: nextFailCount, lastFailedAt: now };
         if (markDemand) upd.demandSyncedAt = now;
         if (latestKnownVc > 0) {
@@ -1249,7 +1289,7 @@ async function syncSinglePackage({
         error: errMsg,
         errorsBySource,
         latestVersionCode: latestKnownVc,
-        preservedPrevious: !!(existing && existing.variants),
+        preservedPrevious: !!(stored && stored.variants),
       };
     }
 
@@ -1684,6 +1724,7 @@ module.exports = {
   deletePackageArtifacts,
   purgeExpiredObsoleteAuroraObjects,
   isNonStoreFleetJunk,
+  variantUsesUrl,
   collectCatalogPackages,
   orderPackagesForSync,
   backfillVariantSigners,

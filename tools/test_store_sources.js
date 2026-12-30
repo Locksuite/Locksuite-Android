@@ -428,9 +428,86 @@ test("collectCatalogPackages includes catalog, Android Auto, fleet user apps, sa
   assert.ok(!list.includes("com.samsung.sys.junk"));
 });
 
-test("auroraSyncCatalogScheduled uses every 12 hours schedule", () => {
+test("auroraSyncCatalogScheduled corre una vez por semana (B.168: solo mantenimiento)", () => {
   const indexSrc = fs.readFileSync(path.join(FN_DIR, "index.js"), "utf8");
-  assert.ok(indexSrc.includes('schedule: "every 12 hours"'), "Cron debe ser cada 12 horas");
+  assert.ok(indexSrc.includes('schedule: "every 168 hours"'), "Cron debe ser cada 168 horas");
+});
+
+// ── B.173: «rehacé esta copia» (lo que puede pedir un celular) no es «confiá en cualquier firma» ──
+const SIG_BUENA = "a".repeat(64);
+const SIG_AJENA = "b".repeat(64);
+const URL_ROTA = "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_mi_app/100_universal.apk";
+const paqueteListo = () => ({
+  auroraStore: { packages: { com_mi_app: {
+    packageName: "com.mi.app", title: "Mi App", versionCode: 100, versionName: "1.0", latestVersionCode: 100,
+    primarySource: "apkpure", status: "ready", updatedAt: Date.now(), compatCheckedAt: Date.now(),
+    variants: { universal: {
+      apkUrl: URL_ROTA, fallbackUrls: ["https://store.locksuite.download/aurora/com_mi_app/100_universal.apk"],
+      sha256: "1".repeat(64), versionCode: 100, minSdk: 24, abis: ["arm64-v8a", "armeabi-v7a"], bundleFormat: "apk",
+      source: "apkpure", signerSha256: SIG_BUENA, signerSha256s: [SIG_BUENA],
+    } },
+  } } },
+});
+const espejo = (versionCode, signer) => [{
+  name: "apkpure",
+  async probe(pkg) { return { found: true, source: "apkpure", packageName: pkg, versionCode, versionName: "v" + versionCode }; },
+  async download(_pr, workDir) {
+    const fp = path.join(workDir, "app-" + versionCode + ".apk");
+    const data = "APK-" + versionCode + "-" + signer.slice(0, 4);
+    await fs.promises.writeFile(fp, data);
+    return {
+      source: "apkpure", title: "Mi App", versionCode, versionName: "v" + versionCode, variantKey: "universal",
+      abis: ["arm64-v8a", "armeabi-v7a"], bundleFormat: "apk", ext: "apk", splitCount: 0, sizeBytes: data.length, minSdk: 24,
+      sha256: crypto.createHash("sha256").update(data).digest("hex"), signerSha256: signer, filePath: fp, hasObb: false,
+    };
+  },
+}];
+const sincronizar = (db, opts) => auroraSync.syncSinglePackage({ packageName: "com.mi.app", db, bucket: makeBucket(), allowAurora: false, ...opts });
+
+test("B.173: un celular que denuncia una copia rota NO logra que el servidor acepte otra firma", async () => {
+  const db = makeDb(paqueteListo());
+  const r = await sincronizar(db, { brokenUrl: URL_ROTA, mirrorProviders: espejo(200, SIG_AJENA) });
+  assert.strictEqual(r.ok, false);
+  const v = db.root.auroraStore.packages.com_mi_app;
+  assert.strictEqual(v.status, "ready", "la app sigue ofrecida para el resto");
+  assert.strictEqual(v.variants.universal.sha256, "1".repeat(64));
+  assert.strictEqual(v.variants.universal.signerSha256, SIG_BUENA);
+  assert.ok(/Firma/.test(v.lastSyncError), v.lastSyncError);
+  // El administrador sí puede forzarlo (la app cambió de firma de verdad).
+  const f = await sincronizar(db, { force: true, mirrorProviders: espejo(200, SIG_AJENA) });
+  assert.strictEqual(f.ok, true);
+  assert.strictEqual(db.root.auroraStore.packages.com_mi_app.variants.universal.signerSha256, SIG_AJENA);
+});
+
+test("B.173: ... ni una versión más vieja que la publicada", async () => {
+  const db = makeDb(paqueteListo());
+  const r = await sincronizar(db, { brokenUrl: URL_ROTA, mirrorProviders: espejo(90, SIG_BUENA) });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(db.root.auroraStore.packages.com_mi_app.versionCode, 100);
+});
+
+test("B.173: con la misma firma, la copia rota se vuelve a armar (también si falló la de respaldo)", async () => {
+  for (const rota of [URL_ROTA, "https://store.locksuite.download/aurora/com_mi_app/100_universal.apk"]) {
+    const db = makeDb(paqueteListo());
+    const r = await sincronizar(db, { brokenUrl: rota, mirrorProviders: espejo(100, SIG_BUENA) });
+    assert.strictEqual(r.ok, true);
+    assert.notStrictEqual(r.upToDate, true);
+    assert.notStrictEqual(db.root.auroraStore.packages.com_mi_app.variants.universal.sha256, "1".repeat(64));
+  }
+  // Una dirección que no es de ninguna copia no cambia nada.
+  const db = makeDb(paqueteListo());
+  const r = await sincronizar(db, { brokenUrl: "https://example.com/x.apk", mirrorProviders: espejo(100, SIG_BUENA) });
+  assert.strictEqual(r.upToDate, true);
+});
+
+test("B.173: si los sitios fallan, denunciar una copia no la borra para los demás", async () => {
+  const db = makeDb(paqueteListo());
+  const caido = [{ name: "apkpure", async probe() { return { found: false, error: "HTTP 503" }; } }];
+  const r = await sincronizar(db, { brokenUrl: URL_ROTA, mirrorProviders: caido });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.preservedPrevious, true);
+  assert.strictEqual(db.root.auroraStore.packages.com_mi_app.status, "ready");
+  assert.strictEqual(db.root.auroraStore.packages.com_mi_app.variants.universal.apkUrl, URL_ROTA);
 });
 
 function buildTinyAxmlManifest(pkgName, versionCode, minSdk) {
