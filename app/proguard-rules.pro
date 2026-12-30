@@ -61,6 +61,8 @@
 -keep class org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters { *; }
 -keep class org.bouncycastle.crypto.signers.Ed25519Signer { *; }
 -keep class org.bouncycastle.math.ec.rfc8032.Ed25519** { *; }
+# Keep BouncyCastle lightweight TLS 1.3 classes used by AdbTlsChannel/AdbClientCertificate
+-keep class org.bouncycastle.tls.crypto.impl.bc.** { *; }
 -dontwarn org.bouncycastle.**
 
 # Keep LiteRT / TFLite classes for JNI runtime (on-demand Safe Shopping AI models)

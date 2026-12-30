@@ -4,9 +4,12 @@ import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import com.ejemplo.locksuite.provisioning.adb.ClassicAdbChannelOpener
+import com.ejemplo.locksuite.provisioning.adb.SetupStateBypassScript
 import com.ejemplo.locksuite.provisioning.adb.WirelessDebugLocator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +31,10 @@ object LocalProvisioningProbe {
         val adbConfiguredPort: Int?,
         val adbEnabledInSettings: Boolean,
         val wirelessDebugSupported: Boolean = WirelessDebugLocator.isSupported(),
-        val wirelessDebugEnabled: Boolean = false
+        val wirelessDebugEnabled: Boolean = false,
+        val wifiConnected: Boolean = true,
+        val deviceAdminSupported: Boolean = true,
+        val setupStateBypassSupported: Boolean = SetupStateBypassScript.canUseSetupStateBypass(Build.VERSION.SDK_INT)
     ) {
         val recommendedPath: RecommendedPath
             get() = when {
@@ -40,15 +46,22 @@ object LocalProvisioningProbe {
     }
 
     suspend fun run(context: Context): Report = withContext(Dispatchers.IO) {
-        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        val isDo = dpm.isDeviceOwnerApp(context.packageName)
-        val snap = ClassicAdbChannelOpener.inspect(context)
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        val isDo = dpm.isDeviceOwnerApp(appContext.packageName)
+        val snap = ClassicAdbChannelOpener.inspect(appContext)
         val rootOk = if (snap.suBinaryPresent) testRootId() else false
 
         val wifiDebugEnabled = try {
-            Settings.Global.getInt(context.applicationContext.contentResolver, "adb_wifi_enabled", 0) == 1
+            Settings.Global.getInt(appContext.contentResolver, "adb_wifi_enabled", 0) == 1
         } catch (_: Exception) {
             false
+        }
+        val wifiConnected = isWifiConnected(appContext)
+        val deviceAdminSupported = try {
+            appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_DEVICE_ADMIN)
+        } catch (_: Exception) {
+            true
         }
         Report(
             isAlreadyDeviceOwner = isDo,
@@ -57,8 +70,23 @@ object LocalProvisioningProbe {
             adbConfiguredPort = snap.configuredPort,
             adbEnabledInSettings = snap.adbEnabledInSettings,
             wirelessDebugSupported = WirelessDebugLocator.isSupported(),
-            wirelessDebugEnabled = wifiDebugEnabled
+            wirelessDebugEnabled = wifiDebugEnabled,
+            wifiConnected = wifiConnected,
+            deviceAdminSupported = deviceAdminSupported,
+            setupStateBypassSupported = SetupStateBypassScript.canUseSetupStateBypass(Build.VERSION.SDK_INT)
         )
+    }
+
+    private fun isWifiConnected(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     internal fun readProcessOutputBounded(

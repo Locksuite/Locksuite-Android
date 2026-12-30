@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.ejemplo.locksuite.provisioning.LocalProvisioningProbe
 import com.ejemplo.locksuite.provisioning.MultimediaDeviceOwnerActivator
 import com.ejemplo.locksuite.provisioning.adb.AdbPairingNotificationService
@@ -106,13 +109,38 @@ fun MultimediaProvisioningDialog(
                 LocalProvisioningProbe.RecommendedPath.LOCAL_ADB_READY ->
                     "Canal ADB local detectado en el puerto ${rep.adbOpenPort}: listo para activar."
                 LocalProvisioningProbe.RecommendedPath.NEEDS_ADB_SETUP ->
-                    "Modo Multimedia / Sin PC: requiere abrir el puerto ADB local (5555)."
+                    if (rep.wirelessDebugSupported) {
+                        "Listo para emparejar por Depuración inalámbrica (Sin PC)."
+                    } else {
+                        "Modo Multimedia / Sin PC: requiere abrir el puerto ADB local (5555)."
+                    }
             }
             isBusy = false
             if (rep.isAlreadyDeviceOwner) {
                 currentOnActivated()
             }
         }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentIsBusy by rememberUpdatedState(isBusy)
+    val currentIsWaitingForToggle by rememberUpdatedState(isWaitingForToggle)
+    var hasSeenFirstResume by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (!hasSeenFirstResume) {
+                    hasSeenFirstResume = true
+                    return@LifecycleEventObserver
+                }
+                if (!currentIsBusy && !currentIsWaitingForToggle) {
+                    refreshProbe()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun runActivation(port: Int? = null) {
@@ -122,8 +150,8 @@ fun MultimediaProvisioningDialog(
                 isBusy = true
                 errorDetail = ""
                 showAuthPromptNotice = false
-                statusTitle = "Congelando autenticadores de cuentas temporalmente y activando Device Owner…"
-                statusDetail = "Tus cuentas NO se borrarán; se reactivarán automáticamente en unos segundos."
+                statusTitle = "Activando Device Owner…"
+                statusDetail = "Tus cuentas NO se borrarán; si el sistema lo requiere, se restaurarán automáticamente."
             }
 
             val outcome = MultimediaDeviceOwnerActivator.activate(
@@ -256,10 +284,27 @@ fun MultimediaProvisioningDialog(
                         }
                         val rep = probeReport
                         if (rep != null) {
+                            if (rep.wirelessDebugSupported && !rep.wifiConnected && !rep.rootAvailable && rep.adbOpenPort == null) {
+                                Text(
+                                    text = "⚠️ Wi-Fi desconectado: conectate a una red Wi-Fi para usar «Depuración inalámbrica» (sin PC).",
+                                    color = accentGold,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            if (!rep.deviceAdminSupported) {
+                                Text(
+                                    text = "⚠️ Este firmware (posible Android Go recortado) no declara soporte de administración de dispositivos (FEATURE_DEVICE_ADMIN). Puede no permitir activar Device Owner.",
+                                    color = alertRed,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                )
+                            }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "• Root (su): ${if (rep.rootAvailable) "Sí" else "No"}   " +
-                                    "• Puerto ADB 5555: ${rep.adbOpenPort?.toString() ?: "Cerrado"}   " +
+                                    "• Wi-Fi: ${if (rep.wifiConnected) "Sí" else "No"}   " +
+                                    "• Puerto 5555: ${rep.adbOpenPort?.toString() ?: "Cerrado"}   " +
                                     "• Dep. inalámbrica: ${if (!rep.wirelessDebugSupported) "Android <11" else if (rep.wirelessDebugEnabled) "Activa" else "Inactiva"}",
                                 color = Color.White.copy(alpha = 0.65f),
                                 fontSize = 12.sp
@@ -334,26 +379,30 @@ fun MultimediaProvisioningDialog(
                     }
                 }
 
-                // Botón Principal: Activar Ahora
-                Button(
-                    onClick = { runActivation() },
-                    enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentGold,
-                        contentColor = navyDark
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "⚡ Activar Device Owner Ahora",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
+                val preferWirelessFirst = WirelessDebugLocator.isSupported() &&
+                    probeReport?.rootAvailable != true &&
+                    probeReport?.adbOpenPort == null
+
+                val activateButton: @Composable () -> Unit = {
+                    Button(
+                        onClick = { runActivation() },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentGold,
+                            contentColor = navyDark
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "⚡ Activar Device Owner Ahora",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
                 }
 
-                // Emparejamiento ADB inalámbrico nativo (Android 11+, sin PC ni puerto 5555)
-                if (WirelessDebugLocator.isSupported()) {
+                val wirelessCard: @Composable () -> Unit = {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = navyCard),
                         shape = RoundedCornerShape(14.dp),
@@ -373,7 +422,8 @@ fun MultimediaProvisioningDialog(
                                 text = "Requisito: Wi-Fi conectado y Opciones de desarrollador activadas (Ajustes → Acerca del teléfono → 7 toques en Número de compilación).\n" +
                                     "1. Tocá el botón de abajo para iniciar la notificación interactiva y abrir Opciones de Desarrollador.\n" +
                                     "2. Activá «Depuración inalámbrica» y entrá en «Emparejar dispositivo con código de vinculación».\n" +
-                                    "3. Sin salir de Ajustes, bajá la barra de notificaciones, tocá «Ingresar código», escribí los 6 dígitos y enviá.",
+                                    "3. Sin salir de Ajustes, bajá la barra de notificaciones, tocá «Ingresar código», escribí los 6 dígitos y enviá.\n" +
+                                    "Si no detecta el puerto automáticamente, escribí «PUERTO CÓDIGO» (ej. 37451 123456).",
                                 color = Color.White.copy(alpha = 0.82f),
                                 fontSize = 12.sp
                             )
@@ -491,7 +541,8 @@ fun MultimediaProvisioningDialog(
                                             AdbPairingNotificationService.submitCode(
                                                 context = appContext,
                                                 code = manualCodeInput,
-                                                manualPort = parsedPort
+                                                manualPort = parsedPort,
+                                                mode = WirelessProvisioningState.Mode.ACTIVATE_DEVICE_OWNER
                                             )
                                         },
                                         enabled = manualCodeInput.isNotBlank(),
@@ -511,7 +562,12 @@ fun MultimediaProvisioningDialog(
                                 }
                                 if (wirelessState.connectPort != null) {
                                     TextButton(
-                                        onClick = { AdbPairingNotificationService.connectExisting(appContext) },
+                                        onClick = {
+                                            AdbPairingNotificationService.connectExisting(
+                                                context = appContext,
+                                                mode = WirelessProvisioningState.Mode.ACTIVATE_DEVICE_OWNER
+                                            )
+                                        },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
@@ -523,6 +579,16 @@ fun MultimediaProvisioningDialog(
                                 }
                             }
                         }
+                    }
+                }
+
+                if (preferWirelessFirst) {
+                    wirelessCard()
+                    activateButton()
+                } else {
+                    activateButton()
+                    if (WirelessDebugLocator.isSupported()) {
+                        wirelessCard()
                     }
                 }
 

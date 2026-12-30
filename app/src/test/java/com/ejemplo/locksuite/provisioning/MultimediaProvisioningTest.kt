@@ -337,4 +337,80 @@ class MultimediaProvisioningTest {
     fun policyManager_adbTempUnlockWindowMatchesFiveMinutePairingTimeout() {
         assertEquals(300_000L, com.ejemplo.locksuite.mdm.PolicyManager.ADB_TEMP_UNLOCK_WINDOW_MS)
     }
+
+    @Test
+    fun buildDirectDpmAttempt_checksUsersAndFallsBackToCmdDevicePolicy() {
+        val script = AccountAuthenticatorGateScript.buildDirectDpmAttempt(
+            "com.ejemplo.locksuite",
+            "com.ejemplo.locksuite/com.ejemplo.locksuite.receiver.DeviceAdminReceiver"
+        )
+        assertTrue(script.contains("pre-created"))
+        assertTrue(script.contains("for_testing"))
+        assertTrue(script.contains("dpm set-device-owner \"\$ADMIN\""))
+        assertTrue(script.contains("cmd device_policy set-device-owner \"\$ADMIN\""))
+        assertTrue(script.contains(AccountAuthenticatorGateScript.MARKER_DPM_EXIT_PREFIX))
+        assertFalse(script.contains("pm disable-user"))
+        val openPayloadSize = "shell:$script\u0000".toByteArray(Charsets.UTF_8).size
+        assertTrue("Direct DPM payload ($openPayloadSize B) < MAX_DATA", openPayloadSize < AdbProtocol.MAX_DATA)
+    }
+
+    @Test
+    fun buildActivation_protectsKeyboardsSystemUiSettingsAndXiaomiPackages() {
+        val script = AccountAuthenticatorGateScript.buildActivation(
+            "com.ejemplo.locksuite",
+            "com.ejemplo.locksuite/com.ejemplo.locksuite.receiver.DeviceAdminReceiver"
+        )
+        for (pattern in listOf(
+            "*inputmethod*",
+            "*gboard*",
+            "*honeyboard*",
+            "*swiftkey*",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.xiaomi.account",
+            "com.xiaomi.finddevice",
+            "pre-created",
+            "for_testing"
+        )) {
+            assertTrue("Falta protección para $pattern en buildActivation", script.contains(pattern))
+        }
+    }
+
+    @Test
+    fun generatedShellScripts_passPosixShSyntaxCheck() {
+        val scripts = listOf(
+            "direct" to AccountAuthenticatorGateScript.buildDirectDpmAttempt(
+                "com.ejemplo.locksuite",
+                "com.ejemplo.locksuite/.Admin"
+            ),
+            "activation" to AccountAuthenticatorGateScript.buildActivation(
+                "com.ejemplo.locksuite",
+                "com.ejemplo.locksuite/.Admin"
+            ),
+            "grantOnly" to AccountAuthenticatorGateScript.buildPrivilegedGrantOnly("com.ejemplo.locksuite"),
+            "restore" to AccountAuthenticatorGateScript.buildRestoration(listOf("com.google.android.gms"))
+        )
+        for ((name, script) in scripts) {
+            assertFalse("$name no debe contener 'then;'", script.contains("then;"))
+            assertFalse("$name no debe contener 'else;'", script.contains("else;"))
+            assertFalse("$name no debe contener 'do;'", script.contains("do;"))
+            val proc = ProcessBuilder("sh", "-n").redirectErrorStream(true).start()
+            proc.outputStream.use { it.write(script.toByteArray(Charsets.UTF_8)) }
+            val stderr = proc.inputStream.bufferedReader().readText()
+            val rc = proc.waitFor()
+            assertEquals("sh -n falló en $name: $stderr", 0, rc)
+        }
+    }
+
+    @Test
+    fun wirelessDebugLocator_isLocalPortListeningDetectsOpenAndClosedPorts() {
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val port = server.localPort
+        try {
+            assertTrue("Puerto abierto debe detectarse como ocupado", WirelessDebugLocator.isLocalPortListening("127.0.0.1", port))
+        } finally {
+            server.close()
+        }
+        assertFalse("Puerto cerrado no debe figurar escuchando", WirelessDebugLocator.isLocalPortListening("127.0.0.1", port))
+    }
 }

@@ -9,6 +9,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicInteger
 
 class LocalAdbClient(
     private val context: Context? = null,
@@ -18,6 +19,38 @@ class LocalAdbClient(
 
     fun interface Listener {
         fun onAuthorizationPromptShown()
+    }
+
+    internal class ShellSession internal constructor(
+        private val socket: Socket,
+        private val stream: AdbFrameStream,
+        private val tlsSession: AdbTlsChannel.TlsSession?
+    ) : Closeable {
+        private val nextLocalId = AtomicInteger(1)
+
+        @Throws(IOException::class)
+        fun run(command: String, commandTimeoutMs: Int = 30_000): String {
+            socket.soTimeout = commandTimeoutMs
+            val localId = nextLocalId.getAndIncrement()
+            return runShellStream(stream, command, localId)
+        }
+
+        fun lastTlsAlertDetail(): String? = tlsSession?.lastAlertDetail()
+
+        override fun close() {
+            try {
+                tlsSession?.close()
+            } catch (_: Exception) {
+            }
+            try {
+                stream.close()
+            } catch (_: Exception) {
+            }
+            try {
+                socket.close()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     suspend fun executeShell(
@@ -52,6 +85,66 @@ class LocalAdbClient(
         listener = null
     )
 
+    internal suspend fun <T> withSession(
+        connectTimeoutMs: Int = 3_000,
+        authTimeoutMs: Int = 60_000,
+        listener: Listener? = null,
+        block: suspend (ShellSession) -> T
+    ): T = withSessionInternal(
+        requireTls = false,
+        connectTimeoutMs = connectTimeoutMs,
+        authTimeoutMs = authTimeoutMs,
+        listener = listener,
+        block = block
+    )
+
+    internal suspend fun <T> withTlsSession(
+        connectTimeoutMs: Int = 4_000,
+        authTimeoutMs: Int = 20_000,
+        block: suspend (ShellSession) -> T
+    ): T = withSessionInternal(
+        requireTls = true,
+        connectTimeoutMs = connectTimeoutMs,
+        authTimeoutMs = authTimeoutMs,
+        listener = null,
+        block = block
+    )
+
+    internal suspend fun openTlsSession(
+        connectTimeoutMs: Int = 4_000,
+        authTimeoutMs: Int = 20_000
+    ): ShellSession = withContext(Dispatchers.IO) {
+        val ctx = checkNotNull(context) { "LocalAdbClient requiere Context para cargar AdbAuthKey" }
+        val authKey = AdbAuthKey.loadOrCreate(ctx)
+        openSessionWithKey(
+            authKey = authKey,
+            requireTls = true,
+            connectTimeoutMs = connectTimeoutMs,
+            authTimeoutMs = authTimeoutMs,
+            listener = null
+        )
+    }
+
+    private suspend fun <T> withSessionInternal(
+        requireTls: Boolean,
+        connectTimeoutMs: Int,
+        authTimeoutMs: Int,
+        listener: Listener?,
+        block: suspend (ShellSession) -> T
+    ): T = withContext(Dispatchers.IO) {
+        val ctx = checkNotNull(context) { "LocalAdbClient requiere Context para cargar AdbAuthKey" }
+        val authKey = AdbAuthKey.loadOrCreate(ctx)
+        openSessionWithKey(
+            authKey = authKey,
+            requireTls = requireTls,
+            connectTimeoutMs = connectTimeoutMs,
+            authTimeoutMs = authTimeoutMs,
+            listener = listener
+        ).use { session ->
+            block(session)
+        }
+    }
+
     private suspend fun executeShellInternal(
         command: String,
         requireTls: Boolean,
@@ -83,31 +176,63 @@ class LocalAdbClient(
         commandTimeoutMs: Int = 30_000,
         listener: Listener? = null
     ): String {
-        Socket().use { socket ->
+        openSessionWithKey(
+            authKey = authKey,
+            requireTls = requireTls,
+            connectTimeoutMs = connectTimeoutMs,
+            authTimeoutMs = authTimeoutMs,
+            listener = listener
+        ).use { session ->
+            return session.run(command, commandTimeoutMs)
+        }
+    }
+
+    @Throws(IOException::class)
+    internal fun openSessionWithKey(
+        authKey: AdbAuthKey,
+        requireTls: Boolean = false,
+        connectTimeoutMs: Int = 3_000,
+        authTimeoutMs: Int = 60_000,
+        listener: Listener? = null
+    ): ShellSession {
+        val socket = Socket()
+        var tlsSession: AdbTlsChannel.TlsSession? = null
+        try {
             socket.tcpNoDelay = true
             socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
             socket.soTimeout = authTimeoutMs
 
-            var tlsSession: Closeable? = null
             val plainStream = AdbFrameStream(socket.getInputStream(), socket.getOutputStream())
+            val (activeStream, openedTls) = handshake(
+                initialStream = plainStream,
+                socket = socket,
+                authKey = authKey,
+                authTimeoutMs = authTimeoutMs,
+                requireTls = requireTls,
+                listener = listener
+            )
+            tlsSession = openedTls
+            return ShellSession(socket, activeStream, tlsSession)
+        } catch (e: IOException) {
             try {
-                val (activeStream, openedTls) = handshake(
-                    initialStream = plainStream,
-                    socket = socket,
-                    authKey = authKey,
-                    authTimeoutMs = authTimeoutMs,
-                    requireTls = requireTls,
-                    listener = listener
-                )
-                tlsSession = openedTls
-                socket.soTimeout = commandTimeoutMs
-                return runShellStream(activeStream, command)
-            } finally {
-                try {
-                    tlsSession?.close()
-                } catch (_: Exception) {
-                }
+                tlsSession?.close()
+            } catch (_: Exception) {
             }
+            try {
+                socket.close()
+            } catch (_: Exception) {
+            }
+            throw e
+        } catch (e: Exception) {
+            try {
+                tlsSession?.close()
+            } catch (_: Exception) {
+            }
+            try {
+                socket.close()
+            } catch (_: Exception) {
+            }
+            throw IOException(e.message ?: e.javaClass.simpleName, e)
         }
     }
 
@@ -119,7 +244,7 @@ class LocalAdbClient(
         authTimeoutMs: Int,
         requireTls: Boolean,
         listener: Listener?
-    ): Pair<AdbFrameStream, Closeable?> {
+    ): Pair<AdbFrameStream, AdbTlsChannel.TlsSession?> {
         var stream = initialStream
         var tlsSession: AdbTlsChannel.TlsSession? = null
 
@@ -134,7 +259,18 @@ class LocalAdbClient(
         var sentPublicKey = false
 
         while (true) {
-            val frame = stream.readFrame()
+            val frame = try {
+                stream.readFrame()
+            } catch (e: IOException) {
+                val alert = tlsSession?.lastAlertDetail()
+                if (alert != null) {
+                    throw IOException(
+                        "Error post-A_STLS ($alert): ${e.message ?: e.javaClass.simpleName}",
+                        e
+                    )
+                }
+                throw e
+            }
             when (frame.command) {
                 AdbProtocol.A_CNXN -> {
                     if (requireTls && tlsSession == null) {
@@ -204,48 +340,52 @@ class LocalAdbClient(
         }
     }
 
-    @Throws(IOException::class)
-    private fun runShellStream(stream: AdbFrameStream, command: String): String {
-        val localId = 1
-        val openPayload = "shell:$command\u0000".toByteArray(StandardCharsets.UTF_8)
-        stream.writeFrame(AdbProtocol.A_OPEN, localId, 0, openPayload)
-
-        var remoteId = 0
-        val out = ByteArrayOutputStream()
-
-        while (true) {
-            val frame = stream.readFrame()
-            when (frame.command) {
-                AdbProtocol.A_OKAY -> {
-                    if (remoteId == 0) {
-                        remoteId = frame.arg0
-                    }
-                }
-                AdbProtocol.A_WRTE -> {
-                    if (remoteId == 0) {
-                        remoteId = frame.arg0
-                    }
-                    out.write(frame.payload)
-                    stream.writeFrame(AdbProtocol.A_OKAY, localId, remoteId)
-                }
-                AdbProtocol.A_CLSE -> {
-                    if (remoteId != 0) {
-                        try {
-                            stream.writeFrame(AdbProtocol.A_CLSE, localId, remoteId)
-                        } catch (_: Exception) {
-                        }
-                    }
-                    return out.toString(StandardCharsets.UTF_8.name())
-                }
-                else -> {
-                    // Ignorar otras tramas mientras corre el comando
-                }
-            }
-        }
-    }
-
     companion object {
         const val DEFAULT_HOST = "127.0.0.1"
         const val DEFAULT_PORT = 5555
+
+        @Throws(IOException::class)
+        private fun runShellStream(
+            stream: AdbFrameStream,
+            command: String,
+            localId: Int
+        ): String {
+            val openPayload = "shell:$command\u0000".toByteArray(StandardCharsets.UTF_8)
+            stream.writeFrame(AdbProtocol.A_OPEN, localId, 0, openPayload)
+
+            var remoteId = 0
+            val out = ByteArrayOutputStream()
+
+            while (true) {
+                val frame = stream.readFrame()
+                when (frame.command) {
+                    AdbProtocol.A_OKAY -> {
+                        if (remoteId == 0) {
+                            remoteId = frame.arg0
+                        }
+                    }
+                    AdbProtocol.A_WRTE -> {
+                        if (remoteId == 0) {
+                            remoteId = frame.arg0
+                        }
+                        out.write(frame.payload)
+                        stream.writeFrame(AdbProtocol.A_OKAY, localId, remoteId)
+                    }
+                    AdbProtocol.A_CLSE -> {
+                        val closeRemoteId = if (remoteId != 0) remoteId else frame.arg0
+                        if (closeRemoteId != 0) {
+                            try {
+                                stream.writeFrame(AdbProtocol.A_CLSE, localId, closeRemoteId)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        return out.toString(StandardCharsets.UTF_8.name())
+                    }
+                    else -> {
+                        // Ignorar otras tramas mientras corre el comando
+                    }
+                }
+            }
+        }
     }
 }

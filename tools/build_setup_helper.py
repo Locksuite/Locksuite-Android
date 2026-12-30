@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC_FILE = ROOT / "tools" / "setup-helper" / "src" / "com" / "locksuite" / "SetupHelper.java"
 OUT_DEX = ROOT / "admin-backend" / "public" / "installer" / "assets" / "setup-helper.dex"
+OUT_APP_ASSET_DEX = ROOT / "app" / "src" / "main" / "assets" / "setup-helper.dex"
 OUT_JS = ROOT / "admin-backend" / "public" / "installer" / "js" / "setup-helper-dex.js"
 
 MIN_DEX_BYTES = 500
@@ -193,11 +194,14 @@ def build() -> int:
         sha256_hex = hashlib.sha256(data).hexdigest()
 
         OUT_DEX.parent.mkdir(parents=True, exist_ok=True)
+        OUT_APP_ASSET_DEX.parent.mkdir(parents=True, exist_ok=True)
         OUT_JS.parent.mkdir(parents=True, exist_ok=True)
         OUT_DEX.write_bytes(data)
+        OUT_APP_ASSET_DEX.write_bytes(data)
         OUT_JS.write_text(_render_js_module(data, sha256_hex), encoding="utf-8", newline="\n")
 
     print(f"OK: wrote {OUT_DEX.relative_to(ROOT)} ({len(data)} bytes, sha256={sha256_hex})")
+    print(f"OK: wrote {OUT_APP_ASSET_DEX.relative_to(ROOT)}")
     print(f"OK: wrote {OUT_JS.relative_to(ROOT)}")
     return 0
 
@@ -206,6 +210,9 @@ def check() -> int:
     if not OUT_DEX.is_file():
         print(f"ERROR: Missing DEX artifact: {OUT_DEX}", file=sys.stderr)
         return 1
+    if not OUT_APP_ASSET_DEX.is_file():
+        print(f"ERROR: Missing Android asset DEX artifact: {OUT_APP_ASSET_DEX}", file=sys.stderr)
+        return 1
     if not OUT_JS.is_file():
         print(f"ERROR: Missing JS module: {OUT_JS}", file=sys.stderr)
         return 1
@@ -213,6 +220,16 @@ def check() -> int:
     data = OUT_DEX.read_bytes()
     _validate_dex_bytes(data)
     sha256_hex = hashlib.sha256(data).hexdigest()
+
+    app_data = OUT_APP_ASSET_DEX.read_bytes()
+    _validate_dex_bytes(app_data)
+    if len(app_data) != len(data) or hashlib.sha256(app_data).hexdigest() != sha256_hex:
+        print(
+            "ERROR: DEX mismatch between admin-backend/public/installer/assets/setup-helper.dex "
+            "and app/src/main/assets/setup-helper.dex.",
+            file=sys.stderr,
+        )
+        return 1
 
     js_text = OUT_JS.read_text(encoding="utf-8")
     m_b64 = re.search(r'export const SETUP_HELPER_DEX_BASE64 = "([^"]+)";', js_text)
@@ -237,7 +254,7 @@ def check() -> int:
         print("ERROR: DEX SHA-256 mismatch between setup-helper.dex and setup-helper-dex.js.", file=sys.stderr)
         return 1
 
-    print(f"CHECK OK: {len(data)} bytes, sha256={sha256_hex}")
+    print(f"CHECK OK: {len(data)} bytes, sha256={sha256_hex} (3 artifacts in sync)")
     return 0
 
 

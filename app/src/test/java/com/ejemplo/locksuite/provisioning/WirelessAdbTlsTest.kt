@@ -10,6 +10,7 @@ import com.ejemplo.locksuite.provisioning.adb.AdbProtocol
 import com.ejemplo.locksuite.provisioning.adb.AdbTlsChannel
 import com.ejemplo.locksuite.provisioning.adb.LocalAdbClient
 import com.ejemplo.locksuite.provisioning.adb.Spake2Context
+import org.bouncycastle.tls.AlertDescription
 import org.bouncycastle.tls.Certificate
 import org.bouncycastle.tls.CertificateEntry
 import org.bouncycastle.tls.CertificateRequest
@@ -21,17 +22,20 @@ import org.bouncycastle.tls.SignatureScheme
 import org.bouncycastle.tls.TlsCredentialedDecryptor
 import org.bouncycastle.tls.TlsCredentialedSigner
 import org.bouncycastle.tls.TlsCredentials
+import org.bouncycastle.tls.TlsFatalAlert
 import org.bouncycastle.tls.TlsServerProtocol
 import org.bouncycastle.tls.TlsUtils
 import org.bouncycastle.tls.crypto.TlsCryptoParameters
-import org.bouncycastle.tls.crypto.impl.jcajce.JcaDefaultTlsCredentialedSigner
-import org.bouncycastle.tls.crypto.impl.jcajce.JcaTlsCertificate
-import org.bouncycastle.tls.crypto.impl.jcajce.JcaTlsCryptoProvider
+import org.bouncycastle.tls.crypto.impl.bc.BcDefaultTlsCredentialedSigner
+import org.bouncycastle.tls.crypto.impl.bc.BcTlsCertificate
+import org.bouncycastle.tls.crypto.impl.bc.BcTlsCrypto
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
@@ -50,9 +54,9 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.AEADBadTagException
 
 /**
- * Pruebas unitarias de integración para validar la pila TLS 1.3 con BouncyCastle
- * (`AdbClientCertificate`, `AdbTlsChannel`, SPAKE2/AES-GCM de `AdbPairingClient`
- * y actualización `A_STLS` sobre TCP loopback de `LocalAdbClient`).
+ * Pruebas unitarias de integración para validar la pila TLS 1.3 lightweight con BouncyCastle
+ * (`AdbClientCertificate`, `AdbTlsChannel`, SPAKE2/AES-GCM y parser de `AdbPairingClient`,
+ * y actualización `A_STLS` / `ShellSession` sobre TCP loopback de `LocalAdbClient`).
  */
 class WirelessAdbTlsTest {
 
@@ -61,12 +65,12 @@ class WirelessAdbTlsTest {
         outputStream: OutputStream,
         serverKeyPair: KeyPair,
         ekmLabel: String? = null,
+        failWithAlert: Short? = null,
         onClientCertReceived: (Certificate?) -> Unit = {}
     ): Pair<TlsServerProtocol, ByteArray?> {
-        val serverCert = AdbClientCertificate.createSelfSignedCertificate(serverKeyPair)
-        val crypto = JcaTlsCryptoProvider()
-            .setProvider(AdbClientCertificate.provider())
-            .create(SecureRandom())
+        val privKeyParam = AdbClientCertificate.extractPrivateKeyParam(serverKeyPair)
+        val serverCertDer = AdbClientCertificate.createSelfSignedCertificateDer(serverKeyPair, privKeyParam)
+        val crypto = BcTlsCrypto(SecureRandom())
         val serverEkm = AtomicReference<ByteArray?>()
 
         val server = object : DefaultTlsServer(crypto) {
@@ -96,15 +100,18 @@ class WirelessAdbTlsTest {
             }
 
             override fun getRSASignerCredentials(): TlsCredentialedSigner {
-                val tlsCert = JcaTlsCertificate(crypto, serverCert)
+                if (failWithAlert != null) {
+                    throw TlsFatalAlert(failWithAlert)
+                }
+                val tlsCert = BcTlsCertificate(crypto, serverCertDer)
                 val chain = Certificate(
                     TlsUtils.EMPTY_BYTES,
                     arrayOf(CertificateEntry(tlsCert, null))
                 )
-                return JcaDefaultTlsCredentialedSigner(
+                return BcDefaultTlsCredentialedSigner(
                     TlsCryptoParameters(context),
                     crypto,
-                    serverKeyPair.private,
+                    privKeyParam,
                     chain,
                     SignatureAndHashAlgorithm.getInstance(
                         SignatureScheme.getHashAlgorithm(SignatureScheme.rsa_pss_rsae_sha256),
@@ -370,5 +377,179 @@ class WirelessAdbTlsTest {
         assertTrue(latch.await(10, TimeUnit.SECONDS))
         serverError.get()?.let { throw AssertionError("Error del servidor A_STLS mock", it) }
         assertTrue(out.contains("__LS_PRIV_GRANT_DONE__"))
+    }
+
+    @Test
+    fun tls13_capturesReceivedFatalAlertInExceptionMessage() {
+        val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+        val clientAuth = AdbAuthKey.fromKeyPair(kpg.generateKeyPair())
+        val serverKeyPair = kpg.generateKeyPair()
+        val latch = CountDownLatch(1)
+        val clientDone = CountDownLatch(1)
+
+        val serverSocket = ServerSocket(0, 10, InetAddress.getLoopbackAddress())
+        Thread {
+            try {
+                serverSocket.use { listener ->
+                    listener.accept().use { sock ->
+                        try {
+                            createMockTlsServer(
+                                inputStream = sock.getInputStream(),
+                                outputStream = sock.getOutputStream(),
+                                serverKeyPair = serverKeyPair,
+                                failWithAlert = AlertDescription.bad_certificate
+                            )
+                        } catch (_: Exception) {
+                        }
+                        clientDone.await(3, TimeUnit.SECONDS)
+                    }
+                }
+            } finally {
+                latch.countDown()
+            }
+        }.start()
+
+        var thrown: IOException? = null
+        Socket(InetAddress.getLoopbackAddress(), serverSocket.localPort).use { sock ->
+            sock.soTimeout = 10_000
+            try {
+                AdbTlsChannel.handshake(
+                    socket = sock,
+                    authKey = clientAuth,
+                    exportKeyingMaterialLabel = AdbTlsChannel.PAIRING_EKM_LABEL
+                ).close()
+            } catch (e: IOException) {
+                thrown = e
+            } finally {
+                clientDone.countDown()
+            }
+        }
+        assertTrue(latch.await(10, TimeUnit.SECONDS))
+        assertNotNull("Se esperaba IOException por alert TLS recibido", thrown)
+        val msg = thrown!!.message.orEmpty()
+        assertTrue("El mensaje debe incluir rx-alert/bad_certificate, actual='$msg'", msg.contains("rx-alert") && msg.contains("bad_certificate"))
+    }
+
+    @Test
+    fun localAdbClient_shellSessionRunsMultipleCommandsWithIncrementingLocalIdOverTls() {
+        val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+        val clientAuth = AdbAuthKey.fromKeyPair(kpg.generateKeyPair())
+        val serverKeyPair = kpg.generateKeyPair()
+        val seenLocalIds = mutableListOf<Int>()
+        val serverError = AtomicReference<Throwable?>()
+        val latch = CountDownLatch(1)
+
+        val serverSocket = ServerSocket(0, 10, InetAddress.getLoopbackAddress())
+        Thread {
+            try {
+                serverSocket.use { listener ->
+                    listener.accept().use { conn ->
+                        val plain = AdbFrameStream(conn.getInputStream(), conn.getOutputStream())
+                        plain.readFrame()
+                        plain.writeFrame(AdbProtocol.A_STLS, AdbProtocol.STLS_VERSION, 0)
+                        plain.readFrame()
+
+                        val (tlsProto, _) = createMockTlsServer(
+                            inputStream = conn.getInputStream(),
+                            outputStream = conn.getOutputStream(),
+                            serverKeyPair = serverKeyPair
+                        )
+                        try {
+                            val tlsFrames = AdbFrameStream(tlsProto.inputStream, tlsProto.outputStream)
+                            tlsFrames.writeFrame(
+                                AdbProtocol.A_CNXN,
+                                AdbProtocol.VERSION,
+                                AdbProtocol.MAX_DATA,
+                                "device::mock\u0000".toByteArray(StandardCharsets.UTF_8)
+                            )
+                            repeat(2) { idx ->
+                                val openFrame = tlsFrames.readFrame()
+                                assertEquals(AdbProtocol.A_OPEN, openFrame.command)
+                                seenLocalIds.add(openFrame.arg0)
+                                tlsFrames.writeFrame(AdbProtocol.A_OKAY, 100 + idx, openFrame.arg0)
+                                tlsFrames.writeFrame(
+                                    AdbProtocol.A_WRTE,
+                                    100 + idx,
+                                    openFrame.arg0,
+                                    "OUT_$idx\n".toByteArray(StandardCharsets.UTF_8)
+                                )
+                                assertEquals(AdbProtocol.A_OKAY, tlsFrames.readFrame().command)
+                                tlsFrames.writeFrame(AdbProtocol.A_CLSE, 100 + idx, openFrame.arg0)
+                                assertEquals(AdbProtocol.A_CLSE, tlsFrames.readFrame().command)
+                            }
+                        } finally {
+                            try {
+                                tlsProto.close()
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                serverError.set(t)
+            } finally {
+                latch.countDown()
+            }
+        }.start()
+
+        val client = LocalAdbClient(host = "127.0.0.1", port = serverSocket.localPort)
+        client.openSessionWithKey(authKey = clientAuth, requireTls = true).use { session ->
+            val out0 = session.run("echo first")
+            val out1 = session.run("echo second")
+            assertEquals("OUT_0\n", out0)
+            assertEquals("OUT_1\n", out1)
+        }
+        assertTrue(latch.await(10, TimeUnit.SECONDS))
+        serverError.get()?.let { throw AssertionError("Error en servidor ShellSession mock", it) }
+        assertEquals(2, seenLocalIds.size)
+        assertTrue("localId debe incrementarse entre comandos: $seenLocalIds", seenLocalIds[1] > seenLocalIds[0])
+    }
+
+    @Test
+    fun pairingInputParser_handlesAllSupportedFormatsAndRejectsInvalidInputs() {
+        val codeOnly = AdbPairingClient.parsePairingInput("123456")
+        assertNotNull(codeOnly)
+        assertEquals("123456", codeOnly!!.code)
+        assertNull(codeOnly.port)
+        assertNull(codeOnly.host)
+
+        val spaced = AdbPairingClient.parsePairingInput("123 456")
+        assertEquals("123456", spaced?.code)
+        assertNull(spaced?.port)
+
+        val dashed = AdbPairingClient.parsePairingInput("123-456")
+        assertEquals("123456", dashed?.code)
+        assertNull(dashed?.port)
+
+        val portThenCode = AdbPairingClient.parsePairingInput("37451 123456")
+        assertEquals("123456", portThenCode?.code)
+        assertEquals(37451, portThenCode?.port)
+
+        val codeThenPort = AdbPairingClient.parsePairingInput("123456 37451")
+        assertEquals("123456", codeThenPort?.code)
+        assertEquals(37451, codeThenPort?.port)
+
+        val portColonCode = AdbPairingClient.parsePairingInput("37451:123456")
+        assertEquals("123456", portColonCode?.code)
+        assertEquals(37451, portColonCode?.port)
+
+        val codeColonPort = AdbPairingClient.parsePairingInput("123456:37451")
+        assertEquals("123456", codeColonPort?.code)
+        assertEquals(37451, codeColonPort?.port)
+
+        val hostPortCode = AdbPairingClient.parsePairingInput("192.168.1.42:37451 123456")
+        assertEquals("123456", hostPortCode?.code)
+        assertEquals(37451, hostPortCode?.port)
+        assertEquals("192.168.1.42", hostPortCode?.host)
+
+        val hostPortColonCode = AdbPairingClient.parsePairingInput("192.168.1.42:37451:123456")
+        assertEquals("123456", hostPortColonCode?.code)
+        assertEquals(37451, hostPortColonCode?.port)
+        assertEquals("192.168.1.42", hostPortColonCode?.host)
+
+        assertNull(AdbPairingClient.parsePairingInput(""))
+        assertNull(AdbPairingClient.parsePairingInput("12345"))
+        assertNull(AdbPairingClient.parsePairingInput("abcdef"))
+        assertNull(AdbPairingClient.parsePairingInput("99999 123456"))
     }
 }

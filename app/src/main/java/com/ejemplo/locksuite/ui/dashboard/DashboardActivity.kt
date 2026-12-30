@@ -3932,17 +3932,25 @@ fun ServicesTabContent(
                                         )
                                     }
                                 }
-                                val desc = if (wirelessState.serviceRunning &&
-                                    wirelessState.mode == WirelessProvisioningState.Mode.GRANT_PRIVILEGED_PERMISSIONS &&
-                                    wirelessState.statusMessage.isNotBlank()
-                                ) {
-                                    wirelessState.statusMessage
-                                } else {
-                                    "Falta WRITE_SECURE_SETTINGS (típico tras alta por QR). Concedelo con Depuración inalámbrica sin conectar una PC."
+                                val isGrantMode = wirelessState.mode == WirelessProvisioningState.Mode.GRANT_PRIVILEGED_PERMISSIONS
+                                val errorMsg = wirelessState.errorMessage?.takeIf { it.isNotBlank() }
+                                val desc = when {
+                                    isGrantMode && errorMsg != null -> errorMsg
+                                    wirelessState.serviceRunning &&
+                                        isGrantMode &&
+                                        wirelessState.statusMessage.isNotBlank() -> wirelessState.statusMessage
+                                    isGrantMode &&
+                                        wirelessState.phase == WirelessProvisioningState.Phase.ERROR &&
+                                        wirelessState.statusMessage.isNotBlank() -> wirelessState.statusMessage
+                                    else -> "Falta WRITE_SECURE_SETTINGS (típico tras alta por QR). Concedelo con Depuración inalámbrica sin conectar una PC."
                                 }
                                 Text(
                                     desc,
-                                    color = Color.LightGray,
+                                    color = if (isGrantMode && (errorMsg != null || wirelessState.phase == WirelessProvisioningState.Phase.ERROR)) {
+                                        Color(0xFFF87171)
+                                    } else {
+                                        Color.LightGray
+                                    },
                                     fontSize = 11.sp,
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
