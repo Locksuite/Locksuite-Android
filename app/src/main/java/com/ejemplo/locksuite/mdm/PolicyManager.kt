@@ -2595,17 +2595,18 @@ class PolicyManager(private val context: Context) {
     }
 
     fun setInternetBlocked(block: Boolean): Boolean {
-        if (deferIfSuspended("internet_blocked", block)) return true
+        if (deferIfSuspended(InternetCutPolicy.PREF_KEY, block)) return true
         return try {
             if (block) {
-                // Configura un proxy local inexistente (127.0.0.1:9999) para forzar el fallo de toda conexión de red (WiFi y Datos)
+                // Configura un proxy local inexistente (127.0.0.1:9999): los navegadores y casi todas las apps fallan al instante.
                 val proxyInfo = android.net.ProxyInfo.buildDirectProxy("127.0.0.1", 9999)
                 dpm.setRecommendedGlobalProxy(adminComponent, proxyInfo)
             } else if (!com.ejemplo.locksuite.util.BootGate.isActive(context)) {
                 dpm.setRecommendedGlobalProxy(adminComponent, null)
             }
-            PrefsHelper.getMdmPrefs(context).edit().putBoolean("internet_blocked", block).apply()
-            true
+            // Las apps que no miran el proxy las corta la VPN (ver InternetCutPolicy). Los perfiles
+            // traen este campo casi siempre en «no»: si ya estaba así, no hay VPN que mover.
+            if (!block && !isInternetBlocked()) true else setDnsTogglePref(InternetCutPolicy.PREF_KEY, block)
         } catch (e: Exception) {
             e.printStackTrace()
             false
@@ -2613,7 +2614,7 @@ class PolicyManager(private val context: Context) {
     }
 
     fun isInternetBlocked(): Boolean {
-        return PrefsHelper.getMdmPrefs(context).getBoolean("internet_blocked", false)
+        return PrefsHelper.getMdmPrefs(context).getBoolean(InternetCutPolicy.PREF_KEY, false)
     }
 
     /**

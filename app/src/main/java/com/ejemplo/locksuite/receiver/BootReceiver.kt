@@ -172,6 +172,7 @@ class BootReceiver : BroadcastReceiver() {
                 }
 
                 val isVpnConfigBlocked = prefs?.getBoolean(android.os.UserManager.DISALLOW_CONFIG_VPN, false) ?: false
+                val hasInternetCut = prefs?.getBoolean(com.ejemplo.locksuite.mdm.InternetCutPolicy.PREF_KEY, false) == true
                 val hasAdBlocking = prefs?.getBoolean("global_ad_blocking", false) ?: false
                 val hasHageziLists = prefs?.getBoolean(com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_DOH_BYPASS, false) == true ||
                     prefs?.getBoolean(com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_NSFW, false) == true ||
@@ -240,7 +241,7 @@ class BootReceiver : BroadcastReceiver() {
                     false
                 }
 
-                isVpnConfigBlocked || hasAdBlocking || hasHageziLists || hasGifsBlocked || hasMapsImagesBlocked ||
+                isVpnConfigBlocked || hasInternetCut || hasAdBlocking || hasHageziLists || hasGifsBlocked || hasMapsImagesBlocked ||
                     hasWaMediaStrict || hasWaMediaBalanced || hasMlClipsBlocked ||
                     hasSheinImagesBlocked || hasAliExpressImagesBlocked ||
                     hasSpotifyImagesBlocked || hasCookidooImagesBlocked ||

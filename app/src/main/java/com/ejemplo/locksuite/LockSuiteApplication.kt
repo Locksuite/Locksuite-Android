@@ -355,6 +355,9 @@ class LockSuiteApplication : Application(), Configuration.Provider {
      * segundos del arranque) no debe impedir que corran los demás.
      */
     private fun initializeUnlocked() {
+        // 0a. Se lee antes que nada, mientras las marcas siguen como las dejó el proceso anterior.
+        val installsBefore = com.ejemplo.locksuite.mdm.MissedInstallSweep.stateBefore(this)
+
         // 0b. Reglas DNS desde disco.
         ensureDomainRulesLoaded(this)
 
@@ -515,6 +518,8 @@ class LockSuiteApplication : Application(), Configuration.Provider {
 
         // 6. Receptor de instalaciones REGISTRADO EN TIEMPO DE EJECUCIÓN (22/9/2026).
         registerPackageReceiver()
+        // 6b. ... y lo que se instaló mientras no había nadie escuchando (30/12/2026, B.173).
+        com.ejemplo.locksuite.mdm.MissedInstallSweep.onProcessStart(this, installsBefore)
 
         // 7. Buzón de comandos: lo que el panel mandó mientras el proceso no estaba
         //    (FCM perdido, equipo apagado). Ver util/CommandMailbox.kt.

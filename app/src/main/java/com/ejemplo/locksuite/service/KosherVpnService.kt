@@ -740,6 +740,7 @@ class KosherVpnService : VpnService() {
     @Volatile private var needsUidLookupEpoch = -1L
     @Volatile private var perAppCacheEpoch = -1L
 
+    @Volatile private var cachedInternetCut = false
     @Volatile private var cachedAdBlocking = false
     @Volatile private var cachedHageziDohBypass = com.ejemplo.locksuite.mdm.HageziListsPolicy.DEFAULT_DOH_BYPASS
     @Volatile private var cachedHageziNsfw = com.ejemplo.locksuite.mdm.HageziListsPolicy.DEFAULT_NSFW
@@ -769,6 +770,7 @@ class KosherVpnService : VpnService() {
             key == com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_GAMBLING_FAKE
         if (key == null ||
             isHageziKey ||
+            key == com.ejemplo.locksuite.mdm.InternetCutPolicy.PREF_KEY ||
             key == "block_gifs" ||
             key == "block_google_account_web" ||
             key == com.ejemplo.locksuite.mdm.GoogleAccountWebPolicy.KEY_MODE ||
@@ -799,6 +801,7 @@ class KosherVpnService : VpnService() {
 
     private fun refreshHotPolicyCache() {
         try {
+            cachedInternetCut = mdmPrefs.getBoolean(com.ejemplo.locksuite.mdm.InternetCutPolicy.PREF_KEY, false)
             cachedAdBlocking = mdmPrefs.getBoolean("global_ad_blocking", false)
             cachedHageziDohBypass = mdmPrefs.getBoolean(
                 com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_DOH_BYPASS,
@@ -1463,6 +1466,18 @@ class KosherVpnService : VpnService() {
                 return
             }
             else -> normalCustomRule = customRule
+        }
+
+        // «Bloquear Todo el Internet»: el proxy global no alcanza a las apps que arman sus
+        // conexiones por su cuenta. Ver InternetCutPolicy (y qué queda abierto a propósito).
+        if (cachedInternetCut && !com.ejemplo.locksuite.mdm.InternetCutPolicy.isRescueDomain(queriedDomain)) {
+            com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(
+                queriedDomain,
+                logPackage,
+                com.ejemplo.locksuite.dns.DnsAction.BLOCKED
+            )
+            NetworkForwarder.sendBlockedDnsResponse(packet, output)
+            return
         }
 
         // Bloqueo de internet por dominios para apps soportadas (B.127: Pulsar y Subway Surfers).
