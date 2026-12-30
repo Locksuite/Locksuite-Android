@@ -34,7 +34,7 @@ jobs:
       - name: Claves de mentira y control remoto
         run: tools/emulador/preparar.sh
       - name: Compilar la app (release, con R8)
-        run: sh ./gradlew --no-configuration-cache -Djavax.net.ssl.trustStoreType=jks :app:assembleRelease -q
+        run: sh ./gradlew --no-configuration-cache :app:assembleRelease
       - name: Compilar la sonda
         run: |
           mkdir -p salida/clases

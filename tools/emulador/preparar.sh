@@ -34,6 +34,9 @@ P
 mkdir -p app/src/release
 cp -r tools/emulador/gancho/. app/src/release/
 
+# gradle.properties fija el almacén de certificados de Windows, que acá no existe.
+sed -i '/trustStoreType/d' gradle.properties
+
 # El emulador es x86: se suma esa arquitectura a las dos de los celulares.
 sed -i 's/setOf("arm64-v8a", "armeabi-v7a")/setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")/' app/build.gradle.kts
 grep -q '"x86_64"' app/build.gradle.kts
