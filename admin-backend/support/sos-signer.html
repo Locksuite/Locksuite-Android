@@ -182,17 +182,35 @@ function genKeypair(){
   document.getElementById("kpout").style.display="block";
 }
 
+// Letras del código dictado (base32) y del texto LSOS1C (base64url) para los 31 bytes del desafío.
+const DICTATED_CHARS = Math.ceil(CHALLENGE_LEN*8/5); // 50
+const BASE64URL_CHARS = Math.ceil(CHALLENGE_LEN*8/6); // 42
+
+function es(){ return document.documentElement.getAttribute("lang") !== "en"; }
+
+// El celular muestra el código para dictar en base32, en grupos de 5 separados por GUIONES. El guion
+// también es una letra válida de base64url, así que mirando solo los caracteres se confundían y el
+// código dictado se rechazaba siempre (30/12/2026, B.173). Se distinguen por la cantidad de letras.
 function parseChallenge(text){
   text=text.trim();
-  let bytes;
-  if(text.startsWith(CHALLENGE_PREFIX)) bytes=b64urlToBytes(text.slice(CHALLENGE_PREFIX.length));
-  else if(/^[A-Za-z0-9_-]+$/.test(text)) bytes=b64urlToBytes(text);
-  else bytes=crockDecode(text);
-  if(bytes.length!==CHALLENGE_LEN||bytes[0]!==VERSION) throw new Error("challenge length/version");
+  const compact=text.replace(/[^0-9A-Za-z]/g,"");
+  let bytes, dictated=false;
+  if(text.toUpperCase().startsWith(CHALLENGE_PREFIX)) bytes=b64urlToBytes(text.slice(CHALLENGE_PREFIX.length));
+  else if(/^[A-Za-z0-9_-]+$/.test(text) && text.length===BASE64URL_CHARS) bytes=b64urlToBytes(text);
+  else {
+    dictated=true;
+    if(compact.length!==DICTATED_CHARS) throw new Error(es()
+      ? "el código dictado tiene "+DICTATED_CHARS+" letras y números, y acá hay "+compact.length+". Revisá si falta o sobra alguno."
+      : "the dictated code has "+DICTATED_CHARS+" letters and digits, but there are "+compact.length+" here. Check for a missing or extra one.");
+    bytes=crockDecode(compact);
+  }
+  if(bytes.length!==CHALLENGE_LEN||bytes[0]!==VERSION) throw new Error(es()
+    ? "el desafío está incompleto o mal copiado. Copialo de nuevo desde el celular."
+    : "the challenge is incomplete or mistyped. Copy it again from the phone.");
   const dv=new DataView(bytes.buffer);
   const did=[...bytes.slice(1,9)].map(x=>x.toString(16).padStart(2,"0")).join("");
   const ts=dv.getUint32(25)>>>0, ttl=dv.getUint16(29);
-  return {bytes,did,ts,ttl};
+  return {bytes,did,ts,ttl,dictated};
 }
 
 function sign(){
@@ -202,8 +220,12 @@ function sign(){
     const seed=b64stdToBytes(document.getElementById("priv").value);
     if(seed.length!==32) throw new Error("private key must be 32 bytes (base64)");
     const c=parseChallenge(document.getElementById("challenge").value);
+    parsedEl.className="muted";
     parsedEl.textContent="device="+c.did+" · issued="+new Date(c.ts*1000).toLocaleString()+
-      " · window="+c.ttl+" min (expires "+new Date((c.ts+c.ttl*60)*1000).toLocaleString()+")";
+      " · window="+c.ttl+" min (expires "+new Date((c.ts+c.ttl*60)*1000).toLocaleString()+")"+
+      (!c.dictated ? "" : es()
+        ? " — Si el celular contesta «Firma inválida», alguna letra del código dictado se anotó mal: revisalo letra por letra."
+        : " — If the phone answers “Firma inválida” (invalid signature), a letter was misheard: check the code letter by letter.");
 
     const kp=nacl.sign.keyPair.fromSeed(seed);
     const dom=new TextEncoder().encode(DOMAIN);
