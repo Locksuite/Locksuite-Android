@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Solo para la prueba en Android emulado: ver tools/emulador/LEEME.md. No forma parte de la app. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <application android:usesCleartextTraffic="true">
         <receiver
             android:name="com.ejemplo.locksuite.emu.EmuDriver"
             android:exported="true"

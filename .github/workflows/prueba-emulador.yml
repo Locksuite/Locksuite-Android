@@ -1,8 +1,8 @@
 name: Prueba en Android emulado
 
 # Compila la app con claves DE MENTIRA (tools/emulador/preparar.sh) y la prueba en Android de verdad,
-# emulado: alta como dueño del equipo, VPN, DNS, cambios de red, reinicio y pantallas.
-# No usa secretos, no publica nada y no toca producción.
+# emulado: alta como dueño del equipo, actualización desde la versión publicada, VPN, DNS, cambios de
+# red, reinicio y pantallas. No usa secretos, no publica nada y no toca producción.
 on:
   push:
     branches: [claude/gracious-edison-mu7x0e]
@@ -13,72 +13,85 @@ permissions:
   contents: read
 
 concurrency:
-  group: prueba-emulador-${{ github.ref }}
+  group: prueba-emulada-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  # La versión que tienen hoy los celulares: desde esa se actualiza.
+  PUBLICADA: 24bfa7d
 
 jobs:
   compilar:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        cual: [nueva, vieja]
+    name: compilar ${{ matrix.cual }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Si solo cambiaron las comprobaciones, se usa la app ya compilada.
+      - id: clave
+        env:
+          COMUN: ${{ hashFiles('tools/emulador/gancho/**', 'tools/emulador/sonda/**', 'tools/emulador/preparar.sh', 'tools/emulador/compilar.sh') }}
+          CODIGO: ${{ hashFiles('app/**', 'gradle/**', '*.kts', 'gradle.properties') }}
+        run: |
+          if [ "${{ matrix.cual }}" = vieja ]; then CODIGO="$PUBLICADA"; fi
+          echo "clave=prueba-${{ matrix.cual }}-$COMUN-$CODIGO" >> "$GITHUB_OUTPUT"
+      - id: hecha
+        uses: actions/cache@v4
+        with:
+          path: salida
+          key: ${{ steps.clave.outputs.clave }}
       - uses: actions/setup-java@v5
+        if: steps.hecha.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: SDK 36
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
-      - name: Claves de mentira y control remoto
-        run: tools/emulador/preparar.sh
-      - name: Compilar la app (release, con R8)
-        run: sh ./gradlew --no-configuration-cache :app:assembleRelease
-      - name: Compilar la sonda
-        run: |
-          mkdir -p salida/clases
-          javac -nowarn --release 8 -cp "$ANDROID_HOME/platforms/android-36/android.jar" -d salida/clases tools/emulador/sonda/Sonda.java
-          "$ANDROID_HOME/build-tools/36.0.0/d8" --min-api 24 --output salida/sonda.jar salida/clases/*.class
-          cp app/build/outputs/apk/release/*.apk salida/app.apk
-          ls -la salida
+        if: steps.hecha.outputs.cache-hit != 'true'
+      - name: Compilar (release, con R8)
+        if: steps.hecha.outputs.cache-hit != 'true'
+        run: tools/emulador/compilar.sh ${{ matrix.cual }}
       - uses: actions/upload-artifact@v4
         with:
-          name: prueba
-          path: |
-            salida/app.apk
-            salida/sonda.jar
+          name: prueba-${{ matrix.cual }}
+          path: salida
           retention-days: 3
 
   probar:
     needs: compilar
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
+        api: [24, 28, 30, 33, 36]
+        modo: [nueva]
+        parte: [red, pantallas, equipo]
         include:
-          - { api: 28, imagen: google_apis, abi: x86_64 }
-          - { api: 30, imagen: google_apis, abi: x86_64 }
-          - { api: 33, imagen: google_apis, abi: x86_64 }
-          - { api: 36, imagen: google_apis, abi: x86_64 }
-    name: Android API ${{ matrix.api }}
+          # La versión publicada, con las mismas comprobaciones, para comparar.
+          - { api: 30, modo: vieja, parte: red }
+          - { api: 30, modo: vieja, parte: pantallas }
+          - { api: 30, modo: vieja, parte: equipo }
+    name: API ${{ matrix.api }} ${{ matrix.modo }} ${{ matrix.parte }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: prueba
+          pattern: prueba-*
           path: salida
+          merge-multiple: true
       - name: Permitir la virtualización
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Bajar Android ${{ matrix.api }}
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "system-images;android-${{ matrix.api }};${{ matrix.imagen }};${{ matrix.abi }}" > /dev/null
       - name: Encender y probar
         env:
-          IMAGEN: system-images;android-${{ matrix.api }};${{ matrix.imagen }};${{ matrix.abi }}
-        run: tools/emulador/encender.sh salida
+          IMAGEN: system-images;android-${{ matrix.api }};google_apis;x86_64
+        run: |
+          pip install --quiet --user pillow || true
+          tools/emulador/encender.sh salida ${{ matrix.modo }} ${{ matrix.parte }}

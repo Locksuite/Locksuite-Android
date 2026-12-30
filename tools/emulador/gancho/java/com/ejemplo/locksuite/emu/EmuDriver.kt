@@ -1,11 +1,23 @@
 package com.ejemplo.locksuite.emu
 
+import android.app.Activity
+import android.app.Application
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.ProxyInfo
+import android.net.wifi.WifiConfiguration
+import android.net.wifi.WifiManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
+import android.view.WindowManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import com.ejemplo.locksuite.LockSuiteApplication
 import com.ejemplo.locksuite.dns.RuleType
 import com.ejemplo.locksuite.mdm.EnrollmentProfiles
@@ -22,6 +34,11 @@ import com.ejemplo.locksuite.util.AdBlocker
 import com.ejemplo.locksuite.util.PrefsHelper
 import org.json.JSONObject
 import java.io.File
+import java.net.ProxySelector
+import java.net.URI
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * El «control remoto» de la prueba en Android emulado. Vive en tools/emulador y se copia a la
@@ -34,6 +51,7 @@ class EmuDriver : BroadcastReceiver() {
     companion object {
         @Volatile private var busy: String? = null
         @Volatile private var last: String = ""
+        private var photographable = false
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -100,6 +118,12 @@ class EmuDriver : BroadcastReceiver() {
             "unrule" -> { LockSuiteApplication.domainRuleManager.clearRule(a); "OK" }
             "internet" -> pm.setInternetBlocked(a == "off").toString()
             "vpn" -> pm.setVpnConfigBlocked(a == "on").toString()
+            "trypin" -> {
+                // `tryPin` es de la versión nueva; la publicada tiene solo `verifyPin`.
+                val m = PinManager.javaClass.methods.firstOrNull { it.name == "tryPin" }
+                if (m == null) PinManager.verifyPin(ctx, a).toString()
+                else m.invoke(PinManager, ctx, a)!!.javaClass.simpleName
+            }
             "pin" -> { PinManager.saveAdminPin(ctx, a); PinManager.isPinConfigured(ctx).toString() }
             // Cualquier `setAlgo(Boolean)` de PolicyManager.
             "set" -> pm.javaClass.getMethod(a, Boolean::class.javaPrimitiveType).invoke(pm, b == "true").toString()
@@ -111,14 +135,39 @@ class EmuDriver : BroadcastReceiver() {
             "adblock" -> { AdBlocker.reloadAsync(ctx); "OK" }
             "open" -> {
                 SessionManager.openSession()
+                allowPhotos(ctx as Application)
                 ctx.startActivity(
                     Intent().setClassName(ctx, a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 )
                 "OK"
             }
             "diag" -> diag(ctx, a.toIntOrNull() ?: 40)
+            // Deja instalar solo [a]: es el modo en que filtra PackageReceiver y no el sistema.
+            "onlyinstall" -> {
+                PrefsHelper.getMdmPrefs(ctx).edit().putStringSet("allowed_packages", setOf(a)).commit()
+                pm.setInstallAppsBlocked(true).toString()
+            }
+            "wifiproxy" -> wifiProxy(ctx, a)
+            "proxies" -> proxies(ctx)
+            "web" -> web(ctx, a)
             else -> "orden desconocida: $cmd"
         }
+    }
+
+    /** El panel y el PIN no se dejan fotografiar (`FLAG_SECURE`). Acá sí, para poder mirarlos. */
+    private fun allowPhotos(app: Application) {
+        if (photographable) return
+        photographable = true
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) =
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, out: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
     }
 
     /** El perfil entero menos el bloqueo de depuración, que dejaría a la prueba sin ADB. */
@@ -135,6 +184,55 @@ class EmuDriver : BroadcastReceiver() {
             .put("data", data)
             .put("signature", sign.invoke(pm, canon.invoke(pm, data) as String) as String)
         return pm.importPolicyPresetJson(root.toString())
+    }
+
+    /** Le pone (o le saca, con «no») un proxy al Wi-Fi del emulador, como quien lo escribe en Ajustes. */
+    @Suppress("DEPRECATION")
+    private fun wifiProxy(ctx: Context, hostPort: String): String {
+        val wifi = ctx.getSystemService(WifiManager::class.java)
+        val conf = WifiConfiguration().apply {
+            SSID = "\"AndroidWifi\""
+            allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
+            if (hostPort != "no") {
+                httpProxy = ProxyInfo.buildDirectProxy(hostPort.substringBefore(':'), hostPort.substringAfter(':').toInt())
+            }
+        }
+        val id = wifi.addNetwork(conf)
+        val on = id >= 0 && wifi.enableNetwork(id, true)
+        wifi.reconnect()
+        return "red=$id activada=$on"
+    }
+
+    private fun proxies(ctx: Context): String {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        @Suppress("DEPRECATION")
+        val nets = cm.allNetworks.joinToString { "${cm.getLinkProperties(it)?.interfaceName}=${cm.getLinkProperties(it)?.httpProxy}" }
+        return "elegido=${ProxySelector.getDefault().select(URI("http://neverssl.com/"))} propiedad=${System.getProperty("http.proxyHost")}" +
+            " redes=[$nets]"
+    }
+
+    /** Abre [url] en un WebView (el motor de Chrome) y cuenta cómo terminó. */
+    private fun web(ctx: Context, url: String): String {
+        val done = CountDownLatch(1)
+        val result = AtomicReference("vencido")
+        Handler(Looper.getMainLooper()).post {
+            val view = WebView(ctx)
+            view.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(v: WebView, u: String) {
+                    result.compareAndSet("vencido", "titulo=${v.title}")
+                    done.countDown()
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onReceivedError(v: WebView, code: Int, text: String?, failing: String?) {
+                    result.set("error $code $text")
+                    done.countDown()
+                }
+            }
+            view.loadUrl(url)
+        }
+        done.await(25, TimeUnit.SECONDS)
+        return result.get()
     }
 
     private fun diag(ctx: Context, lines: Int): String {

@@ -5,9 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ "${CI:-}" = "true" ] || { echo "Solo en CI."; exit 1; }
 
-# Firma de mentira.
+# Firma de mentira, nueva en cada máquina: encender.sh vuelve a firmar todo con una sola.
 KS="$RUNNER_TEMP/prueba.p12"
-keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass prueba123 -alias prueba \
+[ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass prueba123 -alias prueba \
   -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Prueba en emulador"
 cat > local.properties <<P
 sdk.dir=${ANDROID_HOME}
