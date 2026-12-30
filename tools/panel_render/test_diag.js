@@ -200,17 +200,17 @@ const URL = (id, hash) => 'file://' + path.resolve('celular.html') + '?id=' + id
   await p.evaluate(() => __deviceApplies('dev1', __lastCid, null)); await sleep(300);
 
   // PIN: el diagnóstico NO lo pide; el interruptor SÍ
-  await p.evaluate(() => { window.__prompts = 0; window.prompt = () => { window.__prompts++; return '1234'; }; window.__fnMode = 'pin_requerido'; delete LS.pins['dev1']; });
+  await p.evaluate(() => { __pinAuto(['1234']); window.__fnMode = 'pin_requerido'; delete LS.pins['dev1']; });
   n = await p.evaluate(() => __calls.length);
   await p.click('#dr-pedir'); await sleep(250);
-  ok((await p.evaluate(() => __prompts)) === 0 && (await p.evaluate((n) => __calls.slice(n).filter((c) => c.command === 'COLLECT_DIAGNOSTICS').length, n)) === 1,
+  ok((await p.evaluate(() => __pinPedidos.length)) === 0 && (await p.evaluate((n) => __calls.slice(n).filter((c) => c.command === 'COLLECT_DIAGNOSTICS').length, n)) === 1,
     'F: con la puerta del PIN activa, «Pedir diagnóstico» pasa SIN pedir el PIN (es de solo lectura)');
   await p.evaluate(() => __deviceApplies('dev1', __lastCid, null)); await sleep(300);
 
   n = await p.evaluate(() => __calls.length);
   await p.click('#dr-interruptor'); await sleep(500);
   const apagar = await p.evaluate((n) => __calls.slice(n), n);
-  ok((await p.evaluate(() => __prompts)) === 1 && apagar.length === 2 && apagar.every((c) => c.command === 'SET_DIAGNOSTICS_UPLOAD' && c.enabled === false) && apagar[1].devicePin === '1234',
+  ok((await p.evaluate(() => __pinPedidos.length)) === 1 && apagar.length === 2 && apagar.every((c) => c.command === 'SET_DIAGNOSTICS_UPLOAD' && c.enabled === false) && apagar[1].devicePin === '1234',
     'F: «Apagar la subida» pide el PIN (1 vez), y manda SET_DIAGNOSTICS_UPLOAD con enabled=false → ' + JSON.stringify(apagar.map((c) => [c.command, c.enabled, !!c.devicePin])));
   await p.evaluate(() => { window.__fnMode = 'fcm_new'; __deviceApplies('dev1', __lastCid, 'diagUploadEnabled', false); });
   await sleep(300);

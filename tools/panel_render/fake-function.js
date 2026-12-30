@@ -4,6 +4,21 @@
   const realFetch = window.fetch;
   window.__fnMode = "fcm_old";
   window.__calls = [];
+  // 30/12/2026 (B.173): la ficha pide el PIN con su propio cuadro (LS.askPin, `.ls-pin-backdrop`), no con
+  // window.prompt. `__pinAuto(["0000", "1234"])` lo contesta solo, un elemento por pedido (null = Cancelar;
+  // si se terminan, cancela). `__pinPedidos` guarda, por cada pedido, el aviso que mostró ("" si ninguno).
+  window.__pinPedidos = [];
+  let respuestasPin = null;
+  window.__pinAuto = (lista) => { window.__pinPedidos = []; respuestasPin = lista ? lista.slice() : null; };
+  new MutationObserver((cambios) => cambios.forEach((c) => c.addedNodes.forEach((n) => {
+    if (!(n instanceof HTMLElement) || !n.classList.contains("ls-pin-backdrop")) return;
+    window.__pinPedidos.push((n.querySelector(".ls-pin-aviso") || {}).textContent || "");
+    if (respuestasPin === null) return;   // la prueba lo va a contestar a mano
+    const v = respuestasPin.length ? respuestasPin.shift() : null;
+    const [cancelar, confirmar] = n.querySelectorAll("button");
+    if (v === null) cancelar.click();
+    else { n.querySelector("input").value = v; confirmar.click(); }
+  }))).observe(document.documentElement, { childList: true, subtree: true });
   window.fetch = async (url, opts) => {
     // Tienda Play (B.101): «Verificar en Play». `window.__playTable` dice qué contesta Play por
     // paquete ({status, title, iconUrl}); lo que no está en la tabla se contesta como «missing».
@@ -29,6 +44,8 @@
       // Pasada la puerta se contesta como "fcm_new".
       const EXENTOS = ["UPDATE_LOCKSUITE", "UPDATE_APP", "CANCEL_UPDATE_APP", "COLLECT_DIAGNOSTICS"];
       const modo0 = window.__fnMode;
+      // Un 200 que no es JSON: un proxy en el medio o un corte a mitad de la respuesta.
+      if (modo0 === "ilegible") return new Response("<html>gateway</html>", { status: 200, headers: { "Content-Type": "text/html" } });
       // 9/11/2026 (auditoría): lo que la Function real contesta ahora en dos casos nuevos.
       //   "sesion_revocada": 401 SESSION_REVOKED (el ID token se verifica con checkRevoked).
       //   "pin_bloqueado":   429 PIN_LOCKED (demasiados PIN incorrectos de esta cuenta para ese celular).
@@ -54,6 +71,15 @@
       else if (m === "notoken_new") resp = { success: true, commandId: cid, queued: true, delivered: false, channel: "buzon", fcmError: "NO_FCM_TOKEN" };
       if (m.startsWith("notoken")) __fakeDb.setAt(d + "/commandAcks/" + cid, { status: "queued", command: body.command, timestamp: Date.now(), reason: "sin token" });
       return new Response(JSON.stringify(resp), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    // Tienda Aurora (B.132): lo que la pantalla de la tienda pide al abrir. Sin cuenta configurada.
+    if (String(url).includes("/api/auroraStore")) {
+      const body = JSON.parse((opts && opts.body) || "{}");
+      window.__auroraCalls = (window.__auroraCalls || []).concat([body]);
+      const vacio = body.action === "poolStatus"
+        ? { success: true, accounts: [], usingLegacyFallback: false, activeCount: 0, totalCount: 0 }
+        : { success: true, auth: { configured: false }, packages: __fakeDb.getAt("auroraStore/packages") || {}, meta: __fakeDb.getAt("auroraStore/meta") || {} };
+      return new Response(JSON.stringify(vacio), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (String(url).includes("/api/usageMetrics") || String(url).includes("usagemetrics")) {
       const body = JSON.parse((opts && opts.body) || "{}");

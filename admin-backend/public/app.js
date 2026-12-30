@@ -1502,6 +1502,21 @@ function pintarCanalDeComandos(t) {
     });
 }
 
+/**
+ * Lo que se le muestra al administrador cuando la Function rechaza un comando: sin el código interno
+ * (`PIN_LOCKED:`, `SESSION_REVOKED:`…), que ya viene seguido de una explicación en castellano.
+ */
+function textoErrorServidor(msg) {
+    return String(msg || "desconocido").replace(/^(PIN_LOCKED|SESSION_INVALID|SESSION_REVOKED):\s*/, "");
+}
+
+/** Aviso para el pedido de PIN cuando el anterior no era. `quedan` lo informa la Function. */
+function avisoPinIncorrecto(quedan) {
+    if (typeof quedan !== "number" || quedan > 3) return "PIN incorrecto. Intentá de nuevo.";
+    if (quedan <= 0) return "PIN incorrecto. Si el próximo tampoco es, el panel queda bloqueado unos minutos para este celular.";
+    return "PIN incorrecto. " + (quedan === 1 ? "Queda 1 intento" : `Quedan ${quedan} intentos`) + " antes del bloqueo temporal.";
+}
+
 async function runCommandOnDevice(e, t, n = null, a = null, i = null, extraParams = null) {
     a && (a.disabled = !0), setCommandStatus("Enviando comando al celular...");
     let d = verifiedDevicePins[e] || null,
@@ -1534,10 +1549,16 @@ async function runCommandOnDevice(e, t, n = null, a = null, i = null, extraParam
         if (!response.ok) {
             const errData = await response.json().catch(() => ({}));
             const errMsg = errData.error || `HTTP_${response.status}`;
-            throw new Error(errMsg);
+            const fallo = new Error(errMsg);
+            fallo.attemptsLeft = errData.attemptsLeft;
+            throw fallo;
         }
 
-        const resData = await response.json();
+        // Un 200 ilegible (un proxy, un corte a mitad de camino) no puede terminar en un error críptico.
+        const resData = await response.json().catch(() => null);
+        if (!resData || typeof resData !== "object") {
+            throw new Error("el servidor contestó algo que el panel no entiende. Fijate si el cambio se aplicó antes de repetirlo.");
+        }
         const commandId = resData.commandId;
         if (commandId) {
             // ─────────────────────────────────────────────────────────────────────
@@ -1665,7 +1686,7 @@ async function runCommandOnDevice(e, t, n = null, a = null, i = null, extraParam
             if ("PIN_INCORRECT" === err.message) {
                 delete verifiedDevicePins[e];
             }
-            o = "PIN_INCORRECT" === err.message ? "PIN incorrecto. Intentá de nuevo." : "";
+            o = "PIN_INCORRECT" === err.message ? avisoPinIncorrecto(err.attemptsLeft) : "";
             const t = await showPinModal(r, o);
             if (!t) {
                 setCommandStatus("Cancelado — PIN requerido.");
@@ -1688,7 +1709,9 @@ async function runCommandOnDevice(e, t, n = null, a = null, i = null, extraParam
             if (i) i();
             return false;
         }
-        setCommandStatus("✗ Error: " + (err.message || "desconocido"));
+        // Bloqueado por demasiados PIN malos: el que quedó recordado no sirve (30/12/2026, B.173).
+        if (/^PIN_LOCKED/.test(err.message || "")) delete verifiedDevicePins[e];
+        setCommandStatus("✗ Error: " + textoErrorServidor(err.message));
         if (a) a.disabled = false;
         if (i) i();
         return false;
@@ -2225,9 +2248,11 @@ if (quickPolicySearch) {
 sidebarAllowlistBtn.addEventListener("click", () => {
     const e = sidebarAllowlistInput.value.split(",").map(e => e.trim()).filter(Boolean);
     if (e.length === 0) {
-        if (!confirm("¿Seguro que querés vaciar la lista de aplicaciones permitidas? Esto bloqueará el acceso a todas las aplicaciones no esenciales.")) {
-            return;
-        }
+        // La Function rechaza una lista vacía (30/12/2026, B.173): antes se pedía confirmación para algo
+        // que después fallaba con un error. Lo que de verdad la vacía es el otro botón.
+        setCommandStatus("✗ La lista no se puede mandar vacía. Para vaciarla usá «Desbloquear todas», " +
+            "que además saca las suspensiones.");
+        return;
     }
     sidebarAllowlistBtn.disabled = !0, runCommandOnDevice(selectedDeviceId, "UPDATE_ALLOWLIST", e, sidebarAllowlistBtn);
 });
@@ -2255,6 +2280,10 @@ sidebarLockBtn.addEventListener("click", () => {
                 await database.ref(`devices/${selectedDeviceId}/trustedAdmins/${adminUid}`).remove();
                 await database.ref(`devices/${selectedDeviceId}/info/trustedAdmins/${adminUid}`).remove();
             }
+            // 30/12/2026 (B.173): y el PIN que esta pestaña tenía en memoria. Sin esto el botón no
+            // servía de nada: el comando siguiente lo volvía a mandar solo y no se pedía ningún PIN.
+            delete verifiedDevicePins[selectedDeviceId];
+            delete verifiedDevicePinHashes[selectedDeviceId];
             sidebarStatusMsg.textContent = "Confianza del PIN olvidada.";
         } catch (e) {
             sidebarStatusMsg.textContent = "Error al olvidar confianza: " + e.message
@@ -2280,7 +2309,12 @@ sidebarLockBtn.addEventListener("click", () => {
     if (!confirm("¿Seguro que querés cambiar el PIN de administrador de este celular?")) {
         return;
     }
-    runCommandOnDevice(selectedDeviceId, "CHANGE_PIN", null, sidebarChangePinBtn, null, { newPin: pin });
+    // 30/12/2026 (B.173): la Function cambia el verificador apenas acepta el comando, así que desde ese
+    // momento el PIN recordado en esta pestaña es el VIEJO y el comando siguiente decía «PIN incorrecto»
+    // sin que nadie hubiera escrito nada. Se recuerda el nuevo, como hace la ficha completa.
+    const equipoDelPin = selectedDeviceId;
+    runCommandOnDevice(equipoDelPin, "CHANGE_PIN", null, sidebarChangePinBtn, null, { newPin: pin })
+        .then(aceptado => { if (aceptado) verifiedDevicePins[equipoDelPin] = pin; });
     sidebarNewPinInput.value = "";
 }), auth.onAuthStateChanged(async e => {
     if (e && !e.isAnonymous) {
@@ -3784,7 +3818,13 @@ async function runCommandOnGroup(groupId, command, packages = null, buttonEl = n
     groupSidebarStatusMsg.textContent = `Enviando comando a ${deviceIds.length} celulares...`;
     
     let successCount = 0;
-    let failCount = 0;
+    // 30/12/2026 (B.173): con nombre y motivo. Antes decía «3 exitosos, 2 fallidos» y se borraba solo a
+    // los 5 segundos: no había forma de saber qué celulares habían quedado sin el cambio.
+    const fallaron = [];
+    const nombreDelEquipo = id => {
+        const d = currentDevicesData[id];
+        return field(d, "deviceName") || field(d, "model") || id;
+    };
     
     for (const deviceId of deviceIds) {
         try {
@@ -3820,20 +3860,37 @@ async function runCommandOnGroup(groupId, command, packages = null, buttonEl = n
             if (response.ok) {
                 successCount++;
             } else {
-                failCount++;
+                const cuerpo = await response.json().catch(() => ({}));
+                const codigo = String(cuerpo.error || `HTTP_${response.status}`);
+                if (codigo === "PIN_INCORRECT" || /^PIN_LOCKED/.test(codigo)) delete verifiedDevicePins[deviceId];
+                fallaron.push({ nombre: nombreDelEquipo(deviceId), motivo: motivoFalloEnGrupo(codigo) });
             }
         } catch (err) {
-            failCount++;
+            fallaron.push({ nombre: nombreDelEquipo(deviceId), motivo: "sin conexión con el servidor" });
         }
     }
     
-    groupSidebarStatusMsg.textContent = `Enviado: ${successCount} exitosos, ${failCount} fallidos.`;
     if (buttonEl) buttonEl.disabled = false;
-    setTimeout(() => {
-        if (groupSidebarStatusMsg.textContent.startsWith("Enviado:")) {
-            groupSidebarStatusMsg.textContent = "";
-        }
-    }, 5000);
+    if (fallaron.length === 0) {
+        groupSidebarStatusMsg.textContent = `Enviado: ${successCount} exitosos, 0 fallidos.`;
+        setTimeout(() => {
+            if (groupSidebarStatusMsg.textContent.startsWith("Enviado:")) {
+                groupSidebarStatusMsg.textContent = "";
+            }
+        }, 5000);
+        return;
+    }
+    // Los que fallaron quedan a la vista (no se borran solos): son los que hay que ir a mirar.
+    groupSidebarStatusMsg.textContent = `Salió a ${successCount} de ${deviceIds.length}. No se pudo en: ` +
+        fallaron.map(f => `${f.nombre} (${f.motivo})`).join("; ") + ".";
+}
+
+/** El motivo de un comando de grupo rechazado, en palabras del administrador. */
+function motivoFalloEnGrupo(codigo) {
+    if (codigo === "PIN_REQUIRED") return "falta su PIN: abrí ese celular una vez y escribilo";
+    if (codigo === "PIN_INCORRECT") return "el PIN recordado ya no es el suyo: abrilo y escribilo de nuevo";
+    if (codigo === "DEVICE_PIN_NOT_ENROLLED") return "todavía no le avisó a la nube su PIN";
+    return textoErrorServidor(codigo).replace(/\.$/, "");
 }
 
 // 9. Aplicar Políticas del Grupo al Asociar un Nuevo Celular
@@ -4079,7 +4136,8 @@ if (groupSidebar) {
         const cmd = active ? mapping[0] : mapping[1];
         const pkgs = (policyKey === "webviewBlocked") ? ["com.android.chrome"] : null;
         
-        database.ref(`groups/${selectedGroupId}/policies/${policyKey}`).set(active);
+        database.ref(`groups/${selectedGroupId}/policies/${policyKey}`).set(active)
+            .catch(err => alert("✗ No se pudo guardar la política en el grupo: " + err.message));
         runCommandOnGroup(selectedGroupId, cmd, pkgs, el);
     });
 }
@@ -4289,6 +4347,9 @@ async function deleteArchivedDevicePermanently(deviceId, name, button) {
         // 6/11/2026 (B.110): también su registro de errores (el aviso promete borrar "todos los registros").
         await database.ref(`deviceDiag/${deviceId}`).remove().catch(() => {});
         await database.ref(`deviceApps/${deviceId}`).remove().catch(() => {});
+        await database.ref(`deviceClaims/${deviceId}`).remove().catch(() => {});
+        await database.ref(`deviceWhitelists/${deviceId}`).remove().catch(() => {});
+        await database.ref(`deviceWhitelistBackups/${deviceId}`).remove().catch(() => {});
     } catch (err) {
         alert("Error al eliminar dispositivo: " + err.message);
         button.disabled = false;
@@ -4617,14 +4678,22 @@ function setQrStatus(msg, isError) {
     if (msg) setTimeout(() => { if (qrStatusMsg.textContent === msg) qrStatusMsg.textContent = ""; }, 8000);
 }
 
-/** La huella de firma la publica cualquier equipo ya enrolado. */
+/**
+ * La huella de firma la publican los equipos ya enrolados.
+ *
+ * 30/12/2026 (B.173): se tomaba la del PRIMER equipo de la lista, sin mirar nada. Es un dato que
+ * escribe cada celular: uno solo con un LockSuite compilado con otra clave (o un registro basura)
+ * alcanzaba para que TODOS los QR salieran con una huella ajena, y el alta fallaba con «no se puede
+ * configurar el dispositivo» sin decir por qué. Ahora gana la que publica la mayoría, y solo si tiene
+ * la forma de una huella (SHA-256 en base64 de URL, sin relleno: 43 caracteres).
+ */
 function huellaDeFirmaConocida() {
-    const vals = Object.values(currentDevicesData || {});
-    for (const d of vals) {
+    const votos = {};
+    Object.values(currentDevicesData || {}).forEach(d => {
         const h = field(d, "signatureChecksum", "");
-        if (h) return h;
-    }
-    return "";
+        if (typeof h === "string" && /^[A-Za-z0-9_-]{43}$/.test(h)) votos[h] = (votos[h] || 0) + 1;
+    });
+    return Object.keys(votos).sort((a, b) => votos[b] - votos[a])[0] || "";
 }
 
 function renderQrLevels() {
@@ -4816,6 +4885,10 @@ function renderIabAudit() {
     }
     const audit = dev.embeddedBrowserAudit || {};
     const appModes = field(dev, "iabAppModes", {}) || {};
+    // 30/12/2026 (B.173) — `iabAppModes` lo escribe el CELULAR, y se dibujaba como HTML sin filtrar:
+    // un equipo modificado podía mandar ahí código que se ejecutaba en el panel, con la sesión del
+    // administrador. Ahora solo se aceptan los cuatro modos que existen; cualquier otra cosa es «inherit».
+    const MODOS_APP = new Set(["allow", "standard", "strict", "inherit"]);
     const filas = Object.values(audit).filter(Boolean)
         .sort((a, b) => (b.hits || 0) - (a.hits || 0));
     iabAuditList.innerHTML = "";
@@ -4828,7 +4901,8 @@ function renderIabAudit() {
     const descartadas = field(dev, "iabFinderDropped", 0);
     filas.forEach(f => {
         const pkg = f.packageName || "";
-        const currentAppMode = appModes[String(pkg).replace(/\./g, "_")] || "inherit";
+        const modoInformado = appModes[String(pkg).replace(/\./g, "_")];
+        const currentAppMode = MODOS_APP.has(modoInformado) ? modoInformado : "inherit";
         const card = document.createElement("div");
         card.className = "group-card";
         const color = f.blocked ? "var(--alert-red)" : "var(--accent)";
@@ -4843,7 +4917,7 @@ function renderIabAudit() {
             '<div class="js-url" style="font-size:11px; color:var(--accent); margin-top:3px; word-break:break-all;"></div>' +
             '<div style="font-size:11px; color:var(--text-gray); margin-top:4px;">' + (Number(f.hits) || 0) + ' vez/veces' +
               (f.antiLoopTriggered ? ' · <strong style="color:var(--accent-orange);">🛡️ Anti-bucle activado</strong>' : '') +
-              (currentAppMode !== "inherit" ? ' · Regla app: <strong>' + currentAppMode + '</strong>' : '') +
+              (currentAppMode !== "inherit" ? ' · Regla app: <strong>' + escapeHtml(currentAppMode) + '</strong>' : '') +
             '</div>' +
             '<div class="js-quick-actions" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;"></div>';
         // textContent: el nombre del paquete, URL y el motivo vienen del equipo.
@@ -5086,11 +5160,8 @@ function renderAppRequests() {
 /**
  * Aprueba o rechaza un pedido.
  *
- * APROBAR hace lo mismo que «Permitir» en la lista blanca —que ya es el "un solo
- * toque" de B.53— y después despierta la app en ESE equipo. Se reusa
- * `setWhitelistDecision()` en vez de repetir su lógica: si mañana permitir pasa a
- * hacer una cuarta cosa, aprobar un pedido la hace sola. Duplicarla acá sería
- * estrenar la cuarta repetición del bug de `no_apps_control` (B.28).
+ * APROBAR suma la app a la tienda administrada (`globalSettings/allowedPackages`, decisión
+ * de B.59), la permite en la política de ESE equipo y después la despierta ahí.
  *
  * ⚠️ EL ORDEN NO ES CASUAL. Primero se guarda la decisión (que abre los dominios en
  * el catálogo y suma el paquete a `allowedPackages`), después se sincroniza el
@@ -5105,9 +5176,8 @@ function renderAppRequests() {
  */
 /**
  * APROBAR un pedido de la Tienda Play (29/10/2026, B.101): la app queda HABILITADA solo para ese
- * celular, como paquete extra suyo (`devices/<id>/playStoreExtras`). NO se llama a
- * `setWhitelistDecision`: eso la permitiría en el catálogo y en `allowedPackages` de TODA la flota,
- * que es lo contrario de «solo a pedido». El extra copia lo que el dueño ya decidió en el catálogo
+ * celular, como paquete extra suyo (`devices/<id>/playStoreExtras`). NO se toca `allowedPackages`:
+ * eso la permitiría en TODA la flota, que es lo contrario de «solo a pedido». El extra copia lo que el dueño ya decidió en el catálogo
  * (acceso «sin web», dominios…): ver TiendaLogic.approveRequest, que tiene su banco de pruebas.
  *
  * El orden importa: primero el extra (lo que hace instalable la app), después el pedido marcado

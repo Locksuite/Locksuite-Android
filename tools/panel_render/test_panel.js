@@ -17,8 +17,18 @@ const SEED = {
     // 9/11/2026 (auditoría): celulares con PIN y SIN «recordar este celular», para probar la verificación del PIN
     // por la Cloud Function. dev7: se prueba con un PIN malo y uno bueno. dev8: la Function contesta «bloqueado».
     dev7: { deviceName: "con PIN", model: "Z7", lastSeen: now - 10000, fcmToken: "tok7", hasPinConfigured: true, versionName: "0.6.81", versionCode: 144 },
-    dev8: { deviceName: "con PIN bloqueado", model: "Z8", lastSeen: now - 10000, fcmToken: "tok8", hasPinConfigured: true, versionName: "0.6.81", versionCode: 144 }
+    dev8: { deviceName: "con PIN bloqueado", model: "Z8", lastSeen: now - 10000, fcmToken: "tok8", hasPinConfigured: true, versionName: "0.6.81", versionCode: 144 },
+    // 30/12/2026 (B.173): un equipo HOSTIL. Todo lo que publica un celular lo escribe el celular: si el panel
+    // lo dibuja como HTML, quien controle un equipo ejecuta código con la sesión del administrador.
+    dev9: { deviceName: "<img src=x onerror=\"window.__xss='nombre'\">", model: "<b>H</b>", lastSeen: now - 10000, fcmToken: "tok9", hasPinConfigured: true, trustedAdmins: { admin1: true },
+      versionName: "0.7.36", versionCode: 199, iabFinderEnabled: true, signatureChecksum: "<svg onload=\"window.__xss='huella'\">",
+      iabAppModes: { com_mala: "<img src=x onerror=\"window.__xss='modo'\">", com_buena: "strict" },
+      embeddedBrowserAudit: {
+        com_mala: { packageName: "com.mala", reason: "<img src=x onerror=\"window.__xss='motivo'\">", detectedUrl: "<img src=x onerror=\"window.__xss='url'\">", hits: "<img src=x onerror=\"window.__xss='hits'\">", blocked: true, effectiveMode: "<img src=x onerror=\"window.__xss='efectivo'\">" },
+        com_buena: { packageName: "com.buena", reason: "barra de direcciones", hits: 2, blocked: true, effectiveMode: "strict" }
+      } }
   },
+  groups: { g1: { name: "Familia", devices: { dev1: true, dev7: true } } },
   // Un archivado que se llevó consigo la copia de «recordar este celular» (el panel viejo la escribía a mano).
   archivedDevices: {
     arch1: { deviceName: "archivado", model: "Q", lastSeen: now - 99999, hasPinConfigured: true, trustedAdmins: { admin1: true },
@@ -234,6 +244,59 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   }));
   ok(navCheck.noTabWl && navCheck.noTabDom && navCheck.hasTabUsage && navCheck.activeBoxHidden,
     'navegación sin Lista blanca/Dominios globales, con Límites y caja activa oculta: ' + JSON.stringify(navCheck));
+  // ── 30/12/2026 (B.173): lo que publica el celular se muestra como texto ──
+  await page.evaluate(() => { closeDeviceSidebar(); window.__alerts = []; window.alert = (m) => window.__alerts.push(m); });
+  await page.evaluate(() => { renderIabDeviceSelect(); document.getElementById('iab-device').value = 'dev9'; renderIabAudit(); openDeviceSidebar('dev9', currentDevicesData['dev9']); });
+  await sleep(300);
+  const hostil = await page.evaluate(() => {
+    const t = document.getElementById('iab-audit-list');
+    return { xss: window.__xss || null, imgs: t.querySelectorAll('img, svg, script').length, filas: t.querySelectorAll('.group-card').length, texto: t.textContent.replace(/\s+/g, ' ') };
+  });
+  ok(hostil.xss === null && hostil.imgs === 0 && hostil.filas === 2, 'B.173 un equipo hostil no ejecuta nada en el panel (modo por app, motivo, URL, veces, nombre) → ' + JSON.stringify({ xss: hostil.xss, imgs: hostil.imgs, filas: hostil.filas }));
+  ok((hostil.texto.match(/Regla app: strict/g) || []).length === 1 && !/onerror/.test(hostil.texto.replace(/URL: \S+.*?>/g, '').split('Regla app')[1] || ''),
+    'B.173 …y el modo verdadero de la otra app se sigue viendo («Regla app: strict»)');
+  // La huella del QR: por mayoría y con forma de huella; un solo equipo con basura no la cambia.
+  const huella = await page.evaluate(() => {
+    const buena = 'A'.repeat(43), otra = 'B'.repeat(43);
+    const previo = currentDevicesData;
+    const con = (lista) => { currentDevicesData = {}; lista.forEach((h, i) => { currentDevicesData['x' + i] = { signatureChecksum: h }; }); return huellaDeFirmaConocida(); };
+    const r = { mayoria: con([otra, buena, buena]) === buena, basura: con(['<svg>', 'corta', buena]) === buena, nada: con(['<svg>', '']) === '' };
+    currentDevicesData = previo;
+    return r;
+  });
+  ok(huella.mayoria && huella.basura && huella.nada, 'B.173 QR de alta: gana la huella de la mayoría y se descarta lo que no es una huella → ' + JSON.stringify(huella));
+
+  // ── B.173: el PIN que esta pestaña recuerda ──
+  await page.evaluate(() => { verifiedDevicePins['dev9'] = '1111'; });
+  await page.evaluate(() => document.getElementById('sidebar-forget-pin-btn').click());
+  await sleep(200);
+  ok(await page.evaluate(() => verifiedDevicePins['dev9'] === undefined), 'B.173 «Olvidar PIN» también borra el que la pestaña tenía en memoria');
+  await page.evaluate(() => { window.__fnMode = 'pin_bloqueado'; verifiedDevicePins['dev9'] = '9999'; });
+  await page.evaluate(() => runCommandOnDevice('dev9', 'BLOCK_WIFI'));
+  const blq = await page.evaluate(() => ({ st: document.getElementById('sidebar-status-msg').textContent, pin: verifiedDevicePins['dev9'] }));
+  ok(/demasiados PIN incorrectos/.test(blq.st) && !/PIN_LOCKED/.test(blq.st) && blq.pin === undefined, 'B.173 bloqueado por PIN: el motivo sin el código interno, y el PIN malo se olvida → ' + JSON.stringify(blq));
+  await page.evaluate(() => { window.__fnMode = 'sesion_revocada'; });
+  await page.evaluate(() => runCommandOnDevice('dev9', 'BLOCK_WIFI'));
+  const ses = await page.evaluate(() => document.getElementById('sidebar-status-msg').textContent);
+  ok(/tu sesión fue revocada/.test(ses) && !/SESSION_/.test(ses), 'B.173 sesión vencida: se dice sin el código interno → ' + ses);
+  await page.evaluate(() => { window.__fnMode = 'fcm_new'; window.confirm = () => true; document.getElementById('sidebar-new-pin-input').value = '7391'; document.getElementById('sidebar-change-pin-btn').click(); });
+  await sleep(400);
+  ok(await page.evaluate(() => verifiedDevicePins['dev9'] === '7391'), 'B.173 cambiar el PIN deja recordado el NUEVO (el viejo ya no sirve en la nube)');
+  await page.evaluate(() => __deviceApplies('dev9', __lastCid, null));
+  // Lista de permitidas vacía: la Function la rechaza, así que no se manda y se dice qué usar.
+  const nLista = await page.evaluate(() => __calls.length);
+  await page.evaluate(() => { document.getElementById('sidebar-allowlist-input').value = ' , '; document.getElementById('sidebar-allowlist-btn').click(); });
+  await sleep(200);
+  ok(await page.evaluate((n) => __calls.length === n && /Desbloquear todas/.test(document.getElementById('sidebar-status-msg').textContent), nLista), 'B.173 lista de permitidas vacía: no manda nada y explica qué botón usar');
+  await page.evaluate(() => closeDeviceSidebar());
+
+  // ── B.173: comando a un grupo: dice en qué celulares no se pudo y por qué ──
+  await page.evaluate(() => { window.__fnMode = 'pin_requerido'; verifiedDevicePins['dev1'] = '1234'; delete verifiedDevicePins['dev7']; });
+  await page.evaluate(() => runCommandOnGroup('g1', 'BLOCK_WIFI'));
+  const grupo = await page.evaluate(() => groupSidebarStatusMsg.textContent);
+  ok(/Salió a 1 de 2/.test(grupo) && /con PIN \(falta su PIN/.test(grupo) && !/PIN_REQUIRED/.test(grupo), 'B.173 grupo: nombra el celular que quedó afuera y el motivo → ' + grupo);
+  await page.evaluate(() => { window.__fnMode = 'fcm_new'; });
+
   await page.click('#main-tab-usage');
   await sleep(250);
   const usageUi = await page.evaluate(() => {

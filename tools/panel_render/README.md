@@ -19,6 +19,10 @@ Necesita `node` y el paquete `playwright` con su Chromium (en el contenedor de l
 sesiones de IA ya están; en una PC: `npm i -g playwright && npx playwright install chromium`).
 No necesita red ni credenciales: nunca toca el Firebase de verdad.
 
+Las cinco pruebas corren **siempre y a la vez** (~50 s); al final dice «TODO EL PANEL EN VERDE» o cuáles
+fallaron. *(Hasta el 30/12/2026 iban en fila y la primera falla cortaba las demás: una prueba mal armada de
+la barra lateral estuvo tapando que «Actualizar apps» de la ficha no se dibujaba.)*
+
 ## Qué prueba
 
 `test_panel.js` (barra lateral, `app.js`):
@@ -51,6 +55,20 @@ poder afirmar qué NO hizo el panel. En `test_panel.js` (`dev7`, `dev8`, `arch1`
 - Restaurar un archivado NO devuelve `trustedAdmins` (las reglas lo rechazarían y el equipo no volvería).
 
 `fake-function.js` suma dos modos: `sesion_revocada` (401) y `pin_bloqueado` (429).
+
+**(30/12/2026, B.173) Auditoría general.** Casos nuevos:
+
+- `test_panel.js`: un equipo **hostil** (`dev9`) publica HTML en su nombre, en `iabAppModes`, en el motivo, la
+  URL y las veces de la auditoría: nada se ejecuta en el panel. La huella del QR de alta sale por mayoría y
+  con el formato verificado. «Olvidar PIN» borra también el que la pestaña tenía en memoria; bloqueo por PIN y
+  sesión vencida se dicen sin el código interno; cambiar el PIN deja recordado el nuevo; la lista de permitidas
+  vacía no manda nada; un comando de grupo nombra los celulares que quedaron afuera y por qué.
+- `test_ficha.js`: la lista «Actualizar apps» se dibuja; un PIN malo se vuelve a pedir (con los intentos que
+  quedan) y **no queda recordado**; tres malos seguidos cortan; un 200 ilegible y una sesión cerrada devuelven
+  un aviso en vez de trabar el botón; el carrito pide el PIN una sola vez y conserva lo que no se mandó;
+  archivar se lleva la lista de apps (`deviceApps/<id>`).
+- El PIN de la ficha se pide con un cuadro propio: `__pinAuto(["0000", "1234"])` lo contesta solo y
+  `__pinPedidos` guarda el aviso que mostró cada pedido. Modo nuevo de la Function: `ilegible`.
 
 `test_ficha.js` (ficha completa, `comun.js` + `celular.js`): el contrato de
 `LS.sendCommand` (`applied` / `pendiente` / falla) y el «Canal de comandos» del Resumen.
