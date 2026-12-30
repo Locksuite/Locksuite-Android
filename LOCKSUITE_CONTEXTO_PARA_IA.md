@@ -38,9 +38,11 @@ CAPA 1 — SISTEMA OPERATIVO (mdm/PolicyManager.kt)
   Bluetooth, Wi-Fi, cámara, capturas de pantalla, volumen, FRP, etc.
 
 CAPA 2 — RED (service/KosherVpnService.kt)
-  VPN local, túnel dividido (split-tunnel): SOLO captura DNS (puerto 53).
-  Nunca agrega ruta 0.0.0.0/0. Todo lo que no sea UDP/53 se descarta a
-  propósito (evita el costo de batería/CPU de un túnel completo). Reglas
+  VPN local, túnel dividido (split-tunnel): SOLO captura lo que va a
+  servidores DNS (el virtual y los públicos conocidos). Nunca agrega ruta
+  0.0.0.0/0 (evita el costo de batería/CPU de un túnel completo). UDP/53 y
+  TCP/53 pasan por el mismo filtro; el resto de TCP a esas direcciones
+  (DoH/DoT) se rechaza al instante y el ping se contesta (B.173). Reglas
   resueltas en un Trie (DomainRuleManager/DomainRuleTrie) con 4 tipos:
   BLOCK/ALLOW (normales, no pisan otras políticas) y FORCE_BLOCK/FORCE_ALLOW
   (le ganan a cualquier otra configuración).
@@ -61,9 +63,14 @@ CAPA 3 — VISUAL (service/LockSuiteAccessibilityService.kt)
 | `mdm/PolicyReconciler.kt` | **(27/9, NUEVO)** Las decisiones de "comparar antes de escribir" de `reapplyAllRestrictions()`: cuándo se saltea una escritura porque el sistema ya la tiene. Funciones puras, con banco de pruebas (`PolicyReconcilerTest`). **Ante la duda, se escribe.** Leer su cabecera antes de sumarle una política a la re-aplicación. Ver B.89. |
 | `mdm/WebViewBlockManager.kt` / `WebViewPolicy.kt` | WebView bloqueado por app; whitelist estricta (`CORE_DOMAINS`) para Waze/DiDi, whitelist dinámica para el resto. |
 | `dns/DomainRuleManager.kt`, `dns/DomainRuleTrie.kt` | Reglas DNS personalizadas, 4 tipos (ver Capa 2). Arranca la VPN sola al fijar una regla. |
-| `service/KosherVpnService.kt` | Capa 2. `onRevoke()` + monitor de cambios de red (`registerDefaultNetworkCallback`, debounce 3s) para reconectar el túnel ante handoff Wi-Fi↔datos. |
+| `service/KosherVpnService.kt` | Capa 2. `onRevoke()` + monitor de la red física (`registerDefaultNetworkCallback`). **(30/12, B.173)** Un cambio de red YA NO rehace el túnel: solo se recalcula el DNS de salida; `checkCaptureAfterNetworkChange` lo rehace a los 45 s únicamente si dejó de recibir tráfico. |
 | `util/NetworkForwarder.kt`, `util/DnsPacketParser.kt`, `util/IpPacketParser.kt` | Parseo/reenvío de paquetes IP/UDP/DNS de bajo nivel. |
-| `util/AdBlocker.kt` | Blacklist de anuncios, HashSet O(1). |
+| `util/DnsUpstreamExchange.kt`, `util/DnsWire.kt`, `util/SlowServerMemory.kt`, `util/TunnelPacketResponder.kt`, `util/IpPacketBuilder.kt` | **(30/12, NUEVOS, B.173)** Piezas puras de la Capa 2, todas con pruebas en la JVM: consulta escalonada a varios DNS, validación/recorte de respuestas, memoria de los que no contestan, TCP/53 + RST + ping dentro del túnel, y armado de paquetes. |
+| `util/NetworkProxyGuard.kt` | **(30/12, NUEVO, B.173)** Android 7–9: anula un proxy puesto a mano en el Wi-Fi con un proxy general neutro (`127.0.0.1:9998`, lista de exclusión `*`). No confundir con el proxy a puerto muerto de `BootGate`, que CORTA. |
+| `mdm/InternetCutPolicy.kt` | **(30/12, NUEVO, B.173)** Qué nombres siguen resolviendo con «Bloquear Todo el Internet» encendido (vía de rescate FCM, hora, llamadas por Wi-Fi). |
+| `mdm/MissedInstallSweep.kt` | **(30/12, NUEVO, B.173)** Al arrancar, atiende las apps que se instalaron con el proceso caído. |
+| `util/SafFiles.kt`, `util/FirebaseKeys.kt`, `util/CoalescedDelay.kt`, `dns/DomainRuleInput.kt`, `shopping/RasterSniffer.kt` | **(30/12, NUEVOS, B.173)** Exportar/importar archivos con tope; claves válidas para la base; re-escaneos con espera máxima; limpieza de lo que se escribe como dominio; tipo real de una imagen por su contenido. |
+| `util/AdBlocker.kt` + `util/DomainBlockList.kt` | Listas de bloqueo grandes (anuncios y HaGeZi). **(30/12, B.173)** Se guardan como números de 64 bits ordenados (2,5 MB para 320.000 dominios), no como `HashSet<String>` (~30 MB). `awaitFirstLoad` frena hasta 2,5 s las primeras consultas del arranque. |
 | `service/WatchdogForegroundService.kt` | Foreground, sondea cada **20s** (subido de 3s en v0.4.9.1 por batería — no bajar sin revisar ese historial). Reimpone DNS privado desactivado, `BootReceiver.ensureVpnRunning()`, chequea Accesibilidad, sincroniza a Firebase. |
 | `worker/WatchdogWorker.kt` | WorkManager, cada **15 min**, sobrevive a que muera el proceso. **Por eso mismo es la red de seguridad de último recurso**: desde el 21/8 también libera el proxy del arranque protegido si quedó clavado (ver B.20). Es el único mecanismo del proyecto que sigue funcionando con el servicio de primer plano caído — pensarlo así antes de agregarle o sacarle cosas. **(22/9)** También drena el buzón de comandos (B.74), relee la lista blanca/negra una vez por hora (B.77) y cierra instalaciones que quedaron colgadas por un reinicio (B.81). |
 | `receiver/BootReceiver.kt` | Al bootear: reaplica restricciones, arranca Watchdog y VPN. Acá viven `shouldVpnBeRunning()` y `ensureVpnRunning()`. |
@@ -85,10 +92,10 @@ CAPA 3 — VISUAL (service/LockSuiteAccessibilityService.kt)
 | `util/FirebaseDeviceSync.kt` | Sincroniza estado al panel (Firebase Auth anónima — ver Pendientes B.3, esto no es una identidad segura). **(1/11, B.104)** También publica el verificador del PIN en `deviceSecrets/<id>` en tres pasos confirmados, lo reintenta solo (`ensurePinPublished`) y abre la sesión anónima a través de `SignInGate`. |
 | `diag/*` (13 archivos) | **(6/11, B.110, NUEVO)** Registro de errores remoto que se ve en el panel: `DiagLog` (puerta de entrada: `i/w/e/fatal`), `DiagStore` (archivo local `diag_ring.log` en el almacenamiento protegido del dispositivo: anda en Arranque Directo), `DiagSanitizer` (saca datos personales), `DiagErrTee` (captura `System.err`), `DiagCollector` (diagnóstico a pedido: logcat propio, sistema, cierres del proceso, apps), `DiagUploader` + `DiagUploadPolicy` (la subida a `deviceDiag/<id>` se engancha en el latido: sin temporizadores, alarmas, wakelocks, permisos ni interfaz). Comandos `COLLECT_DIAGNOSTICS` (sin PIN) y `SET_DIAGNOSTICS_UPLOAD` (con PIN). Ver B.110. |
 | `util/AccessibilityZombieHealer.kt`, `util/ZombieHealPolicy.kt`, `util/Safe.kt`, `util/CrashNetPolicy.kt` | **(7/11, B.112, NUEVOS — sin compilar con Gradle ni probar en equipo)** Blindaje contra la accesibilidad «zombi». `AccessibilityZombieHealer`: si la accesibilidad queda habilitada en Ajustes pero sin enlazar ≥ 3 min, se repara sola (reinstala el propio APK como Device Owner, o apaga y prende el servicio por ajuste si hay `WRITE_SECURE_SETTINGS`); lo llama el ciclo de accesibilidad del Watchdog. `ZombieHealPolicy`: cuándo y cómo, con límites anti-bucle (lógica pura, con pruebas). `Safe.guard`: red de seguridad para callbacks del hilo principal. `CrashNetPolicy`: qué excepciones de hilos de trabajo se anotan sin matar el proceso (pura, con pruebas). Ver B.112. |
-| `security/PinManager.kt`, `security/SessionManager.kt` | PIN de admin (comparación en tiempo constante), sesión activa. **(1/11, B.104)** `PinManager` además dice qué hay que tener publicado en la nube (`credentialsForSync`) y qué confirmó el servidor (`cloudAckedKey`). |
+| `security/PinManager.kt`, `security/SessionManager.kt` | PIN de admin (comparación en tiempo constante), sesión activa. **(1/11, B.104)** `PinManager` además dice qué hay que tener publicado en la nube (`credentialsForSync`) y qué confirmó el servidor (`cloudAckedKey`). **(30/12, B.173)** Toda pantalla que pide una clave pasa por `tryPin` / `tryMasterPassword`: miran el bloqueo guardado, cuentan el intento antes de verificar y el bloqueo crece (5, 10, 20, 40, 60 min). |
 | `mdm/PinCloudSyncPolicy.kt` | **(1/11, NUEVO, B.104)** Cuándo hay que (re)publicar el PIN en la nube: qué credenciales confirmó el servidor, espera creciente entre fallos, cuándo mirar la bandera pública. Puro, con `PinCloudSyncPolicyTest`. |
 | `util/SignInGate.kt` | **(1/11, NUEVO, B.104)** La sesión anónima de Firebase se abre UNA sola vez aunque la pidan varios a la vez (si no, el `ownerUid` del nodo del equipo y el de las escrituras siguientes no coinciden y las reglas las rechazan). Puro, con `SignInGateTest`. |
-| `security/KnoxHardening.kt` | Solo Samsung + licencia KPE Standard: bloquea Odin/Download Mode y reset de fábrica por hardware. No interrumpe nada en otros equipos. |
+| `mdm/KnoxHardening.kt` | **INERTE a propósito:** falta el SDK de Knox y la licencia KPE Standard (gratis); los pasos están en su cabecera. Con eso, en Samsung bloquearía Odin/Download Mode y el restablecimiento desde el recovery. Hoy no bloquea nada. |
 | `util/SelfUpdater.kt`, `util/ApkInstaller.kt` | Auto-actualización OTA silenciosa vía `PackageInstaller`, lee `version.json`. |
 | `mdm/GoogleVerificationPolicy.kt` | **(20/10, revisado 22/10 y 6/12)** Reglas puras del microvisor de verificaciones de Google: entrada estricta (`isEntryUrlAllowed`), navegación confinada (`accounts.google.com` en rutas mínimas de login/desafío/código de dispositivo y saltos post-2SV, shortlinks `selfie.app.google/<id>`, `g.co/verifyaccount` y `g.co/verify`, `myaccount.google.com` solo en `/video-verification`, `/webapproval`, `/interstitials` y `/accounts/SetOSID`, `gds.google.com/web/...`, `www.google.com` solo en `/accounts/SetOSID` y `/device`, y `/accounts/SetSID` en `accounts.youtube.com` / 186 ccTLDs oficiales de Google), submarcos reCAPTCHA (`isSubframeNavigationAllowed`), filtrado estricto de subrecursos/workers `blob:` (`play.google.com` solo `/log`), cámara acotada (`isVideoCaptureAllowed`), normalización manual, detección de cookies de sesión (`hasGoogleAuthSessionCookie`) y pedido de SMS QR (`parseSmsHandoff`, solo desde `/devicephoneverification`). Con banco de pruebas (`38/38`). Ver B.92 y B.147. |
 | `ui/verification/GoogleVerificationActivity.kt` + `GoogleQrScanner.kt` | **(20/10, revisado 22/10 y 6/12)** App confinada «Verificación Google» (ícono propio en launcher vía `.GoogleVerifyLauncherAlias` con `taskAffinity` independiente + baldosa `ui/launcher/GoogleVerifyTile.kt` en el lanzador kosher y modo teclas, además de Ajustes Kosher, widget `GoogleVerifyWidgetProvider.kt` e `intent-filter`): WebView confinado con sesión de Google persistida (`CookieManager.flush()` + botón explícito «Cerrar sesión»), cookies de terceros acotadas al filtro estricto, aviso diagnóstico con `host/ruta` ante bloqueos, accesos directos a QR, aprobación en otro equipo (`myaccount.google.com/webapproval`) y código `google.com/device`, `androidx.webkit` y concesión acotada de `RESOURCE_VIDEO_CAPTURE` solo en `myaccount.google.com/video-verification` respetando bloqueo MDM de cámara. **No pasa por la Capa 2 ni por la 3**: sus filtros son la única barrera. Ver B.92 y B.147. |
@@ -154,7 +161,8 @@ El APK publicado se copia a `admin-backend/public/LockSuite_Admin.apk`.
   - **Espejo GitLab privado:** `git@gitlab.com:locksuite-group/Locksuite-android.git` (remoto `gitlab`, autenticado con clave SSH `~/.ssh/id_ed25519_gitlab`; ramas y tags sincronizados).
   - **Google Drive alternativo (`isrameir@agudatdodim.org`, Google Workspace):** carpeta `Locksuite backup copia de seguridad ...` (`LockSuite_Backups_Local`) subida por el dueño como respaldo adicional fuera de `imc112818@gmail.com`. *(También existe carpeta vacía `LockSuite_Backups` en `israel.chueke@gmail.com`.)*
 - Despliegue sin login interactivo: variable `$env:GOOGLE_APPLICATION_CREDENTIALS` apuntando al JSON de service account en `admin-backend/`. Hay tres pasos manuales en Firebase Console que ningún script reemplaza (plan Blaze, habilitar Email/Password + Anonymous en Authentication, crear el usuario admin del panel) — detalle completo en `admin-backend/DEPLOY_GUIDE_FOR_AI_AGENT.md`, que sigue vigente.
-- **Estado de versión al 1/11 — medido y publicado.** Lo último commiteado y desplegado es **versionCode 133 / versionName 0.6.70** (commits de B.101 y despliegue `deploy_all.ps1`, 1/11). Tienda Play oficial con instalación silenciosa / tapado de pantalla (B.101), tres niveles acumulativos, widget de una celda, baldosa kosher, ficha completa con sección Tienda Play y Cloud Function `checkPlayApps` en Node.js 22.
+- **Estado de versión al 30/12.** BETA: `0.7.36` / versionCode 199 publicada, y la de esta sesión (B.173) sale como `0.7.37` / 200. Estable: `0.7.27` / versionCode 190, **sin** los arreglos de B.173. Lo que manda siempre es `admin-backend/public/version-beta.json` y `version.json`; el número lo sube solo el despliegue, no se toca a mano.
+- *(histórico, 1/11 — medido y publicado)* Lo último commiteado y desplegado es **versionCode 133 / versionName 0.6.70** (commits de B.101 y despliegue `deploy_all.ps1`, 1/11). Tienda Play oficial con instalación silenciosa / tapado de pantalla (B.101), tres niveles acumulativos, widget de una celda, baldosa kosher, ficha completa con sección Tienda Play y Cloud Function `checkPlayApps` en Node.js 22.
 - *(histórico, 28/10)* Lo publicado era versionCode 132 / versionName 0.6.69 (B.99/B.100).
 - *(histórico, 27/10)* Lo publicado era versionCode 131 / versionName 0.6.68 (B.97/B.98).
 - *(histórico, 26/10)* Lo publicado era versionCode 130 / versionName 0.6.67 (B.95/B.96).
@@ -177,6 +185,7 @@ El APK publicado se copia a `admin-backend/public/LockSuite_Admin.apk`.
 
 ### Documentación que sigue viva (no se fusiona acá, se indexa)
 
+- `INFORME_AUDITORIA_COMPLETA_2026-12-30.md` (30/12) — **la auditoría general más nueva**: cada error encontrado y cómo se corrigió, en palabras simples; tabla de maneras de evadir el filtro; qué queda abierto; y las 12 pruebas en celular, en orden. El detalle técnico está en B.173.
 - `README.md` — instalación, arquitectura, bilingüe EN/ES.
 - `walkthrough.md` — changelog real versión por versión (generado por Antigravity). Última entrada: v0.6.1.
 - `DOCUMENTACION_FUNCIONES.md` — manual técnico funcional. **Incompleto**: el índice promete 15 secciones, solo están escritas la 1 a la 4 (visión general, arquitectura, restricciones DPM, bloqueos de hardware). Para VPN/control de apps/FRP/presets/panel web/OTA/troubleshooting hay que leer el código fuente directamente.
@@ -424,7 +433,7 @@ Sigue faltando probar: (d) con la VPN deshabilitada a propósito, que a los 2 mi
 - **Riesgo a mirar en pantalla:** si los recuadros aparecen corridos (típicamente por la barra de estado), el par `FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS` de la ventana única es lo que hay que revisar — ahora es una sola ventana, así que el corrimiento sería igual para todos los recuadros y fácil de ver.
 - **Riesgo nuevo que trae ser pantalla completa, y cómo está cubierto.** La capa ocupa toda la pantalla; si apareciera en el árbol de accesibilidad, `rootInActiveWindow` podría devolverla A ELLA en vez de la app de abajo, el escaneo no encontraría ninguna imagen, se borrarían las regiones, la capa se quitaría, el escaneo siguiente volvería a encontrar las imágenes… un ciclo de parpadeo alimentado por el propio filtro. Está cubierto por dos lados: `importantForAccessibility = NO_HIDE_DESCENDANTS` en la vista (existe para el compositor, invisible para accesibilidad) y el corte que ya tenía `runLayer1NodeBlocking()` cuando la ventana raíz es de nuestro paquete. **Si en la prueba aparece parpadeo permanente, este es el primer lugar donde mirar.**
 
-**B.18 — VPN: encontradas dos causas concretas del "se cae internet entero". ARREGLADAS EN CÓDIGO el 17/8; ya compiladas y en producción (0.6.25), sin probar a fondo.**
+**B.18 — VPN: encontradas dos causas concretas del "se cae internet entero". ARREGLADAS EN CÓDIGO el 17/8; ya compiladas y en producción (0.6.25), sin probar a fondo.** *(30/12, B.173: tres cosas de acá abajo cambiaron. El pool pasó a 16 hilos, cola de 512 y `DiscardOldestPolicy`, y se descarta lo que esperó más de 6 s; el lector sigue sin bloquearse nunca. Un cambio de red ya no llama a `restartVpn()`. El reintento del túnel suma dos planes sin IPv6.)*
 
 **⚠️ Corrección importante del 21/8:** el síntoma que motivó todo esto (*"se cae internet y vuelve apagando y prendiendo la VPN"*) **volvió a aparecer con estos dos arreglos ya instalados**, y el diagnóstico forense sobre el equipo real encontró que **la causa era otra: el proxy global del arranque protegido quedaba clavado (ver B.20)**. Los dos bugs de abajo eran reales y los arreglos siguen siendo correctos — pero *no* eran lo que producía el corte reportado. La pista que lo delata, en retrospectiva: con el bug de `fd00::1` el síntoma sería "todo tarda 3,5 s y falla", mientras que con el proxy clavado el ping y los sockets crudos andan perfecto y **solo** falla el tráfico HTTP/HTTPS de las apps — que es exactamente lo que midió el 21/8 (`ping` a WhatsApp con 0 % de pérdida y `nc … 443` con éxito, mientras Chrome y Play Store daban "sin conexión"). **Lección: la próxima vez, medir la capa antes de elegir la causa.** Un `ping` que anda descarta media lista de hipótesis en diez segundos.
 
@@ -1041,7 +1050,7 @@ El dueño solicitó que el switch "Bloquear apps populares no kosher":
 
 ---
 
-**B.49 — "SE CAE EL INTERNET": CAUSA RAÍZ ENCONTRADA Y MEDIDA. Es la sexta, y es la que explica por qué el síntoma volvía después de las otras cinco. [ESCRITO Y TYPE-CHECKEADO EL 6/9; SIN COMPILAR NI PROBAR]**
+**B.49 — "SE CAE EL INTERNET": CAUSA RAÍZ ENCONTRADA Y MEDIDA. Es la sexta, y es la que explica por qué el síntoma volvía después de las otras cinco. [ESCRITO Y TYPE-CHECKEADO EL 6/9; SIN COMPILAR NI PROBAR]** *(30/12, B.173: de los disparadores que se enumeran acá, el cambio de red ya no existe: el túnel no se baja al pasar de Wi-Fi a datos. `RESTART_SETTLE_MS` sigue valiendo para los que quedan —`onRevoke()` y la auto-reparación— y NO se baja a 0.)*
 
 Detalle completo, volcados crudos, script de verificación y orden de prueba: **`INSTRUCCIONES_ANTIGRAVITY_2026-09-06_VPN_TABLA_RUTAS.md`**.
 
@@ -1128,7 +1137,7 @@ Detalle completo, transcripción del reporte, orden de prueba y mensaje de commi
 
 ---
 
-**B.51 — `tunnelHealth()` mide "¿alguna vez funcionó?", no "¿está funcionando?". [ENCONTRADO LEYENDO EL CÓDIGO EL 8/9; SIN TOCAR]** *(22/9: la auto-reparación ya mira una ventana de 2 min además de los acumulados — ver B.79; sin probar en equipo.)*
+**B.51 — `tunnelHealth()` mide "¿alguna vez funcionó?", no "¿está funcionando?". [ENCONTRADO LEYENDO EL CÓDIGO EL 8/9; SIN TOCAR]** *(22/9: la auto-reparación ya mira una ventana de 2 min además de los acumulados — ver B.79; sin probar en equipo.)* *(30/12, B.173: se cerró en código la otra mitad, el túnel al que dejan de llegarle paquetes: `evaluateSilence`, 6 min sin recibir nada con el equipo en uso.)*
 
 B.49 agregó la medición de salud del túnel y la describió como *"ahora se mide si está SIRVIENDO"*. Releyendo el archivo, no es lo que hace. `tunnelPacketsIn` y `tunnelResponsesOut` son **contadores acumulados desde que se estableció el túnel actual**, y la decisión es:
 
@@ -3925,7 +3934,7 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 - **Pendiente para confirmar en equipo físico antes de tachar `B.169`:**
   1. Probar `spotifyImagesBlocked`, `whatsappGroupLinksBlocked`, `whatsappMediaBalancedBlocked` (+ permiso Todos los archivos para `WhatsAppMediaCleaner`) y `whatsappExternalVideoBlocked`.
   2. Probar Marca de agua configurable (3 estilos, 4 esquinas, opacidad y aviso rojo al suspender) y restricciones Android 14/15 (`Clone Profile`, `Private Space`).
-  3. Confirmar login con PIN previo (migración transparente a PBKDF2 local), `CHANGE_PIN` remoto desde panel web y verificación SOS offline (`LSOS1C:` -> `admin-backend/support/sos-signer.html` -> escaneo QR `LSOS1R:`).
+  3. Confirmar login con PIN previo (migración transparente a PBKDF2 local), `CHANGE_PIN` remoto desde panel web y verificación SOS offline (`LSOS1C:` -> `admin-backend/support/sos-signer.html` -> escaneo QR `LSOS1R:`). *(30/12, B.173: el código DICTADO —en grupos separados por guiones— se rechazaba siempre; corregido en el firmador. Las copias viejas de `sos-signer.html` hay que reemplazarlas. Lo prueba `tools/test_sos_signer.js`.)*
 
 ---
 
@@ -4030,19 +4039,81 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 
 ---
 
+### B.173 — Auditoría general de LockSuite: estabilidad, internet, evasión y seguridad (`30/12/2026`) — implementado, compilado y probado en PC/GitHub; pendiente verificación en equipo físico
+
+**Pedido del dueño:** revisar a fondo toda la app para que no falle, no crashee y no se caiga ni el filtro ni internet; pensar todas las maneras de evadirlo y cerrarlas; revisar la seguridad; corregir, compilar, desplegar y dejar un archivo con el detalle. **El informe en palabras simples es `INFORME_AUDITORIA_COMPLETA_2026-12-30.md`** (la numeración `3.1`, `4.1`… de abajo es la suya). Acá va lo que tiene que saber una sesión de IA. Base: `24bfa7d` (`0.7.36` / `199`).
+
+**Capa 2 — red (3.1 a 3.16)**
+- **Cambio de red:** `onAvailable` ya no llama a `restartVpn()`. Eran 2 s sin filtro y dos cortes de todas las conexiones por cada cambio Wi-Fi ↔ datos. Queda `NetworkForwarder.onNetworkChanged()` + `checkCaptureAfterNetworkChange` (45 s).
+- **`TUNNEL_PLANS`:** cuatro intentos de `establish()` (MTU 4000/1500 × con/sin IPv6). Un equipo con IPv6 deshabilitado quedaba sin túnel para siempre.
+- **`setMetered(false)`** (API 29+): la VPN figuraba «medida» también en Wi-Fi y frenaba a Google Play y a las copias de WhatsApp y Fotos.
+- **`DnsUpstreamExchange`:** consulta escalonada (se suma el segundo servidor sin dejar de escuchar al primero), respuestas validadas contra la pregunta, `SERVFAIL` inmediato sin red, `SlowServerMemory`. Respuestas truncadas: se repiten por TCP o se recortan con `DnsWire`.
+- **`TunnelPacketResponder`:** TCP/53 pasa por `handleDnsQuery()` igual que UDP; TCP a otro puerto de un DNS capturado → RST; ping contestado. Dice «hay conexión» solo si la red física está validada.
+- **Pool:** 16 hilos, cola de 512, `DiscardOldestPolicy`, y se descarta lo que esperó más de `QUEUE_MAX_AGE_MS`.
+- **`DomainBlockList`:** 64 bits por dominio. **`AdBlocker.awaitFirstLoad`** frena hasta 2,5 s las primeras consultas del arranque.
+- **`evaluateSilence`:** 6 min sin recibir un paquete, con pantalla prendida y red validada → auto-reparación (cierra la mitad que faltaba de B.51).
+- **«Bloquear Todo el Internet»:** además del proxy, la VPN no contesta nombres (`InternetCutPolicy`); cuenta como motivo para que la VPN esté prendida (`BootReceiver.shouldVpnBeRunning`). `FORCE_ALLOW` le sigue ganando.
+- **`NetworkProxyGuard`** (solo Android 7–9): comprobado en el bytecode de `ConnectivityService` de 7.1/8.1/9/10 y con Chromium real, no en un celular. En datos móviles solo anula proxies con IPv4 pública, porque hay telefónicas con uno propio en su red interna. **Efecto buscado:** un Wi-Fi que EXIJA proxy queda sin internet en esos Android; deja un renglón `vpn` en el registro.
+- **Reglas DNS:** `DomainRuleInput.clean` se aplica en `DomainRuleManager.setRule` para TODOS los que llaman (pantalla, perfil, panel) y contesta `Saved`/`Rejected`. Leer-cambiar-guardar va bajo `writeLock`. `repairStoredRules` arregla lo ya guardado.
+- **Ofertas de Mercado Pago:** el listener de preferencias escuchaba una clave que no existía.
+
+**Capa 3 — accesibilidad (4.1 a 4.7)**
+- 🔴 **Nunca `mainHandler.removeCallbacksAndMessages(null)`:** ese Handler es el de TODO el servicio. Entró en B.158 dentro de la escalera de reintentos del WebView y, si caía en los ~700 ms de un rebote, dejaba en `true` para siempre la bandera «en progreso» de cualquier otra protección.
+- **`CoalescedDelay`:** los re-escaneos por `CONTENT_CHANGED` tienen espera máxima (1,2 s). Con un video en pantalla no corrían nunca.
+- **`trailingCheckRunnable`:** revisión de cierre de una ráfaga en Ajustes, marcador y apps con WebView bloqueado. Mira solo la ventana propia de la app.
+- La guardia de ficha de Google Play y el reloj del portal cautivo se re-encolan antes de mirar, o atrapan la falla. `homePackage()` recuerda 60 s.
+- **Watchdog:** lectura de accesibilidad sin confirmar → próxima vuelta a 1,5 s (`ENFORCER_CONFIRM_MS`), salvo con el veredicto `NOT_APPLICABLE`.
+
+**Capa 1, órdenes e instalaciones (5.1 a 5.8, 7.13, 7.14)**
+- **`MissedInstallSweep`:** `stateBefore()` se lee ANTES que todo en `initializeUnlocked()`, mientras las marcas están como las dejó el proceso anterior. La primera vez solo guarda la lista. Ante la duda no toca nada.
+- **`CommandProcessor.failedPackages`** en lugar de `packagesList.all { … }`, que cortaba en la primera falla.
+- **`StoreInstallCore`:** `started` evita que cancelar antes de que corra la corrutina deje el turno tomado.
+- **`AuroraStoreCatalog.isSameFailedCopy`:** misma dirección con otra huella es la copia ya corregida. **`FdfeSession.localExpiry`:** se cuenta el tiempo que queda según `serverNow`, no se comparan relojes.
+- **`AppRequestManager.normalizarPaquete`** conserva las mayúsculas (`com.amazon.mShop…`).
+
+**PIN, gracia y rescate (6.1 a 6.5)**
+- `PinManager.tryPin` / `tryMasterPassword` son el ÚNICO camino desde una pantalla. Las rondas de bloqueo no vencen por tiempo, para que adelantar el reloj no las borre. El formato que comparte con `pin_security.js` no cambió.
+- `GracePeriodManager`: las claves del período se borran DESPUÉS de aplicar el perfil de cierre (`closingNow`). Destino desconocido o la gracia misma → perfil estricto.
+- `sos-signer.html`: el guion es separador del código dictado y también letra de base64url. Se distinguen por la cantidad de letras.
+
+**Panel del celular, tiendas y Verificación Google (7.x, 8.x)**
+- Exportar/importar pasa por `SafFiles` (topes, modo de truncado, el texto a exportar no viaja en el estado de la pantalla). Lo mismo vale para el estado del WebView de `GoogleVerificationActivity`: pasarse de ~1 MB cierra el proceso, que es el de la VPN.
+- `FirebaseKeys`: un solo carácter inválido en una clave hacía rechazar la escritura ENTERA de `FirebaseDeviceSync`.
+- `RasterSniffer` + `BodyCensorEngine`: el tipo se decide por el contenido, y las animadas se entregan aplanadas. `CACHE_VERSION` pasó a `v2_`.
+- Crear un WebView mientras Android actualiza el proveedor lanza un `Error`: se comprueba antes con `CookieManager.getInstance()` y se atrapa `Throwable`.
+- Brillo: `dpm.setSystemSetting` desde Android 9; `WRITE_SETTINGS` con `maxSdkVersion="27"`.
+
+**Panel web y servidor (9.x, 10.x)**
+- **Todo lo que publica un celular es texto hostil:** en `app.js`/`celular.js` va por `escapeHtml`/`esc` o contra una lista cerrada (`iabAppModes`).
+- PIN rechazado o bloqueado → se olvida. `CHANGE_PIN` aceptado → se recuerda el nuevo. `SIN_REMEDIO` corta el carrito. Los pintores de la ficha van uno por uno en `dibujar()`.
+- **`force` (saltea firma y versión) queda SOLO para el administrador.** Lo que puede pedir un celular es `brokenUrl`, y tiene que ser la dirección de una copia que exista.
+- Dispensador: el aviso de un celular no frena la cuenta; hacen falta `TROUBLE_MIN_DEVICES` (2) en 30 min, y solo se le cree sobre la cuenta que se le entregó (`serverSecrets/dispenserGrants`).
+- `auroraStore/meta` se escribe con `update`, nunca con `set`: ahí viven los interruptores.
+- **Reglas:** en `auroraStore` es público solo `packages`; `meta`, solo administradores. Compatible con las apps ya instaladas, que solo leen `packages`.
+
+**Revisado y NO es un error (no volver a «arreglarlo»):** `RESTART_SETTLE_MS`; los `/32` del túnel; no usar `allowBypass()` ni lockdown (Android Auto, B.87); `UpdateFlowManager.finish()`; `syncIfDue` de HaGeZi; la ventana de depuración de 5 min no renovable; `signersCompatible` con firma desconocida; los setters de Mercado Pago, Mercado Libre y WhatsApp sin `deferIfSuspended`; excluir los lectores de PDF del lanzador normal; el agregado global al aprobar un pedido (B.59); el apagado de Chrome y Samsung Internet.
+
+**Abierto (decisión del dueño o límite conocido):** B.2 (repo público: además tiene correos y registros de un celular real; antes de hacerlo privado, revisar qué descargas dependen de GitHub), B.3 (identidad anónima; el cierre de fondo es App Check, con cuidado por los equipos sin servicios de Google), B.5, B.7, B.66 y Knox. **Mejora opcional:** sumar al workflow las pruebas `tools/test_*.js`, `tools/panel_render` y `tools/rules_tests`; hoy `deploy_all.py` no las corre.
+
+**Verificación:**
+- Kotlin: `:app:testDebugUnitTest` y `assembleRelease` firmado de `:app` y `:admin-app` con R8 en GitHub Actions (`dry_run`), en verde. **908 pruebas** (la base tenía 816, y dos fallaban en el contenedor por errores verdaderos: 5.2 y 7.9).
+- 10/10 checks Python; `node --check`; `tools/test_*.js`; las 5 de `tools/panel_render`; reglas **137** con el evaluador `offline/`, no con el emulador real.
+- Las pruebas nuevas de seguridad, panel y servidor se comprobaron contra el código anterior: fallan.
+
+**Pendiente en equipo físico:** las 12 pruebas de la sección 14 del informe, en ese orden. Las que más importan: internet normal, cinco cambios Wi-Fi ↔ datos con algo descargando, reinicio, y que los rebotes de WhatsApp y Mercado Pago actúen siempre.
+
+---
+
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**30/12 — Endurecimiento del instalador WebADB LockSuite (`v=2.2.2`, `B.166`) integrado sobre `B.172` (`0.7.35`), y paridad completa en Mikud (`v=1.4.0`, `B.13`).**
+**30/12 — Auditoría general de toda la app, el panel y el servidor (`B.173`), sobre `0.7.36` / `199`.**
 
-- **LockSuite `/installer/` `v=2.2.2` + `panel_worker.js` (rebasado limpiamente sobre `B.172` `d3a71e0` y BETA `0.7.35` `cc3defd` / `versionCode 198`, sin tocar `app/` ni `instalar-sin-pc.html`):**
-  - Dry-Run no mutante (`DRY_PUT` con `"$ORIG"` + `DRY_H` con `SetupHelper 0`) previo a `PUT0` en `bypass-logic.js`; aborta limpiamente ante `dry_put_fail` (Xiaomi) o `dry_helper_fail` (OEM/parche futuro) sin mutar `user_setup_complete`.
-  - Kill-switch estático offline-safe `admin-backend/public/installer/setup-compat.json` + `evaluateSetupStateCompatibility()` + `no-cache, must-revalidate` para `.json` bajo `installer/` en `tools/sync_panel_r2.py`, `tools/cloudflare/panel_worker.js` y `admin-backend/firebase.json`.
-  - Backport de 4 fixes WebUSB desde Mikud en `webadb.js` (`_sendQueue`, `return this.device.close()`, slice de `ArrayBufferView` y `seq = seq.then`).
-  - Detección de `user_setup_complete=0` al conectar, bandera `mdm_setup_state_touched`, botón 1-clic **תיקון חירום** en `#modal-console-drawer .console-actions`, auto-push de `SetupHelper` DEX (`chmod 0444`) en `emergencyRestoreAccounts()`, `appops set ... MANAGE_EXTERNAL_STORAGE allow` en `grantAllAppPermissions()`, notas UX (WhatsApp/fotos locales vs usuarios secundarios) y `GUIA_INSTALACION_MDM_CON_CUENTAS_ANDROID.md` actualizada (`v=2.2.2`).
-  - **Verificación en contenedor (sobre árbol rebasado):** 10/10 checks Python (`build_setup_helper.py --check` `3 artifacts in sync`), `tools/test_installer_bypass.js` **`29/29 PASS`**, `node --check`, `py_compile` y Playwright Chromium headless (`pageerrors: []`, `console errors (local): []`, `bad local HTTP: []`).
-- **Integración con `B.172` (sesión concurrente ya desplegada en BETA `0.7.35`):** se conservó intacto todo `B.172` (migración TLS 1.3 a `BcTlsCrypto`, cola global mDNS, notificación robusta, `ShellSession` multi-comando y bypass `Setup-State` on-device) sin modificar ninguno de sus archivos.
-- **Mikud `docs/installer/` `v=1.4.0` (`B.13`):** pusheado en `Locksuite/Mikud` commit `1cde76a` y desplegado en GitHub Pages (`pages-build-deployment` `52756875067` `success`; sin cambios en app Android `v1.3.0`).
-- **Estado de despliegue:** pusheado a `main` **sin `[skip ci]`** para disparar `.github/workflows/deploy-beta.yml` (publicando BETA `0.7.36` / `versionCode 199`). Promoción a **estable** (`promote-stable.yml`) **no ejecutada** sin orden explícita indicando la versión exacta (`AGENTS.md`). No se tachó ningún punto previo de la sección B.
-- **Pendiente en equipo físico:** `B.166`, `B.172`, `B.171`, `B.159`, `B.170` y `B.165`–`B.169`.
+- **Pedido:** que nada falle ni se caiga (internet, filtro, apps), cerrar las maneras de evadir el filtro, revisar la seguridad, corregir, compilar, desplegar y dejar un archivo con el detalle.
+- **Resultado:** 71 puntos corregidos (algunos juntan varios errores) en ~110 archivos. Detalle para el dueño en `INFORME_AUDITORIA_COMPLETA_2026-12-30.md`; detalle técnico y «qué no tocar» en `B.173`.
+- **Los que más daño hacían:** el filtro se bajaba 2 s y cortaba todo en cada cambio de red; celulares sin IPv6 sin filtro; una protección de accesibilidad podía quedar muda hasta reiniciar; apps instaladas con el proceso caído que se quedaban; PIN adivinable probando; gracia que quedaba abierta si se apagaba el celular; rescate SOS dictado que no andaba nunca; código ejecutable en el panel desde un celular; y un celular que podía colar una app con otra firma o dejar a todos sin Tienda.
+- **Verificación:** 908 pruebas de Kotlin, checks, pruebas del servidor, del panel y de las reglas en verde; compilación firmada con R8 en GitHub con `dry_run` antes de publicar. **Nada se probó en un celular real**, así que no se tachó ningún punto de la sección B.
+- **Despliegue:** autorizado por el dueño («compila la app nueva y desplega») → solo **BETA**, con un push a `main`. **Estable no se tocó:** requiere una orden explícita con la versión exacta (`AGENTS.md`).
+- **Avisos para el dueño:** reemplazar las copias viejas de `sos-signer.html`; un Wi-Fi que exija proxy queda sin internet en Android 7–9; el bloqueo por PIN equivocado ahora crece hasta una hora.
+- **Pendiente en equipo físico:** `B.173` (las 12 pruebas del informe, en orden), y siguen `B.172`, `B.171`, `B.170`, `B.159` y `B.165`–`B.169`.
