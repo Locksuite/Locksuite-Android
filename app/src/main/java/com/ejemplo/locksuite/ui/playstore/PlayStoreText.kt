@@ -34,6 +34,8 @@ object PlayStoreText {
         REFRESH,
         REFRESHING,
         SYNC_DONE,
+        SYNC_FAILED,
+        LOADING,
         SEARCH_HINT,
         VIA_GOOGLE_PLAY,
         PLAY_FALLBACK_TITLE,
@@ -139,6 +141,8 @@ object PlayStoreText {
         Key.REFRESH -> "Recargar"
         Key.REFRESHING -> "Actualizando catálogo…"
         Key.SYNC_DONE -> "Lista actualizada"
+        Key.SYNC_FAILED -> "No se pudo actualizar la lista. Revisá la conexión a internet."
+        Key.LOADING -> "Cargando…"
         Key.SEARCH_HINT -> "Buscar aplicación…"
         Key.VIA_GOOGLE_PLAY -> "Por Google Play"
         Key.PLAY_FALLBACK_TITLE -> "Descargar desde Google Play"
@@ -223,6 +227,8 @@ object PlayStoreText {
         Key.REFRESH -> "Reload"
         Key.REFRESHING -> "Refreshing catalog…"
         Key.SYNC_DONE -> "Store updated"
+        Key.SYNC_FAILED -> "Could not refresh the store. Check your internet connection."
+        Key.LOADING -> "Loading…"
         Key.SEARCH_HINT -> "Search app…"
         Key.VIA_GOOGLE_PLAY -> "Via Google Play"
         Key.PLAY_FALLBACK_TITLE -> "Download from Google Play"
@@ -307,6 +313,8 @@ object PlayStoreText {
         Key.REFRESH -> "רענון"
         Key.REFRESHING -> "מרענן קטלוג…"
         Key.SYNC_DONE -> "הרשימה עודכנה"
+        Key.SYNC_FAILED -> "לא ניתן לעדכן את הרשימה. בדוק את החיבור לאינטרנט."
+        Key.LOADING -> "טוען…"
         Key.SEARCH_HINT -> "חיפוש אפליקציה…"
         Key.VIA_GOOGLE_PLAY -> "דרך Google Play"
         Key.PLAY_FALLBACK_TITLE -> "הורדה מ-Google Play"

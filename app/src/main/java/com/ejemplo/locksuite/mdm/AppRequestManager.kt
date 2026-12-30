@@ -144,12 +144,17 @@ object AppRequestManager {
      * [claveFirebase] no pueda contener `#`, `$`, `[`, `]` ni `/` — la validación y
      * la seguridad de la clave son la misma cosa. Ver modo de falla 1.
      *
+     * ⚠️ Las MAYÚSCULAS se conservan (30/12/2026, B.173): en Android `com.amazon.mShop.android.shopping`
+     * y `com.amazon.mshop.android.shopping` son dos paquetes distintos, y el segundo no existe. Antes se
+     * pasaba todo a minúsculas, así que pedir Amazon mandaba un pedido por una app inexistente: el
+     * administrador lo aprobaba y al usuario no se le habilitaba nunca nada.
+     *
      * ⚠️ NO se valida "que la app exista": el usuario está pidiendo justamente algo
      * que no tiene instalado, y el equipo no puede consultar Play Store. Que el
      * paquete sea real lo decide el administrador al aprobar, mirando el nombre.
      */
     fun normalizarPaquete(crudo: String?): String? {
-        val limpio = crudo?.trim()?.lowercase() ?: return null
+        val limpio = crudo?.trim() ?: return null
         if (limpio.isEmpty() || limpio.length > 255) return null
         val segmentos = limpio.split(".")
         if (segmentos.size < 2) return null
