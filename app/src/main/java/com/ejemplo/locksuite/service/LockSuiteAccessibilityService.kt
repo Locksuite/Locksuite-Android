@@ -142,6 +142,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         private const val SETTINGS_PKG = "com.android.settings"
         private const val LOCKSUITE_PKG = "com.ejemplo.locksuite"
         private const val DEBOUNCE_MS = 300L
+        /** Tope de espera de los re-escaneos diferidos cuando la pantalla no se queda quieta. */
+        private const val SCAN_MAX_WAIT_MS = 1_200L
         /**
          * Debounce del RE-ESCANEO del árbol durante el scroll en portales cautivos.
          * Con `translateRegions()` los recuadros se corren con el delta del propio evento;
@@ -346,12 +348,34 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastCheckedAt = 0L
+
+    // ── Re-escaneos diferidos por CONTENT_CHANGED (30/12/2026, B.173) ──
+    // La espera es la de siempre cuando la pantalla se queda quieta. Lo nuevo es el tope: con un
+    // video o una cuenta regresiva en pantalla los avisos no paran, y sin tope la revisión se
+    // postergaba para siempre. Ver CoalescedDelay.
+    private val whatsappScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(350L, SCAN_MAX_WAIT_MS)
+    private val mercadoPagoScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(350L, SCAN_MAX_WAIT_MS)
+    private val mlClipsScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(300L, SCAN_MAX_WAIT_MS)
+    private val geminiMessagesScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(300L, SCAN_MAX_WAIT_MS)
+    private val santanderScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(300L, SCAN_MAX_WAIT_MS)
+
+    private fun postCoalesced(r: Runnable, delay: com.ejemplo.locksuite.util.CoalescedDelay) {
+        mainHandler.removeCallbacks(r)
+        mainHandler.postDelayed(r, delay.onEvent(SystemClock.elapsedRealtime()))
+    }
+
+    private fun cancelCoalesced(r: Runnable, delay: com.ejemplo.locksuite.util.CoalescedDelay) {
+        mainHandler.removeCallbacks(r)
+        delay.reset()
+    }
+
     /** Último reposicionamiento de recuadros de imágenes por scroll (elapsedRealtime). */
     private var lastImageScrollAt = 0L
 
     private val whatsappScanRunnable = Runnable {
         // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
         com.ejemplo.locksuite.util.Safe.guard("a11y.whatsappScan") {
+            whatsappScanDelay.reset()
             val f = flags()
             if (f.waStatus || f.waChannels || f.waMediaBalanced) {
                 scanWhatsAppTree(f.waStatus, f.waChannels, lastWaPkgName, lastWaWindowClassName, f.waMediaBalanced)
@@ -667,7 +691,13 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     stopSurgicalMonitoring()
                     return@guard
                 }
-                evaluateSurgicalPlayStoreScreen(fromTicker = true, fromScroll = false)
+                // Una pantalla rara que haga fallar UNA evaluación no puede matar el ciclo: sin
+                // este try, la guardia quedaba "encendida" pero sin nadie mirando la ficha.
+                try {
+                    evaluateSurgicalPlayStoreScreen(fromTicker = true, fromScroll = false)
+                } catch (t: Throwable) {
+                    com.ejemplo.locksuite.util.Safe.report("a11y.surgicalTick.eval", t)
+                }
                 if (PlayStoreSurgicalManager.shouldMonitorOverlay(ctx)) {
                     mainHandler.postDelayed(this, 400L)
                 }
@@ -1363,7 +1393,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             val evCls = ev.className?.toString()
             if (packageName != PKG_WHATSAPP && packageName != PKG_WHATSAPP_BUSINESS) {
                 lastWaWindowClassName = null
-                mainHandler.removeCallbacks(whatsappScanRunnable)
+                cancelCoalesced(whatsappScanRunnable, whatsappScanDelay)
             }
             lastPhotoEventPkg = packageName
             lastPhotoEventCls = evCls
@@ -1473,8 +1503,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         // Debounce para CONTENT_CHANGED (se dispara muy seguido)
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             val now = SystemClock.elapsedRealtime()
-            if (now - lastCheckedAt < DEBOUNCE_MS) return
+            if (now - lastCheckedAt < DEBOUNCE_MS) {
+                if (needsTrailingCheck(packageName, f)) {
+                    scheduleTrailingCheck(packageName, DEBOUNCE_MS - (now - lastCheckedAt))
+                }
+                return
+            }
             lastCheckedAt = now
+            clearTrailingCheck(packageName)
         }
 
         if (VERBOSE) {
@@ -1547,7 +1583,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 lastSettingsWindowTitleFolded = ""
             }
         } else if (f.accSettingsBounce) {
-            if (handleAccessibilitySettingsBounce(ev, eventType)) return
+            if (handleAccessibilitySettingsBounce(packageName, ev, eventType)) return
         }
 
         // ── Anti-evasión en Ajustes ──
@@ -1556,14 +1592,101 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         // ── Códigos secretos en el marcador ──
-        if (packageName.contains("dialer", ignoreCase = true) ||
-            packageName.contains("phone", ignoreCase = true) ||
-            packageName.contains("contact", ignoreCase = true)) {
+        if (isDialerLikePackage(packageName)) {
             handleDialerIntercept(eventType)
         }
 
         // ── Tapado de imágenes en portales cautivos Wi-Fi (Opción B, B.126) ──
         handleCaptivePortalImageCover(packageName)
+    }
+
+    // ──────────────────────────────────────────────
+    // Revisión de CIERRE de una ráfaga de CONTENT_CHANGED (30/12/2026, B.173)
+    //
+    // El antirrebote global atiende el PRIMER aviso de cada ráfaga y descarta los que llegan en
+    // los 300 ms siguientes. Pero las pantallas de Ajustes se arman en tandas: el primer aviso
+    // llega con la pantalla a medio dibujar y el último —cuando aparecen "Forzar detención", el
+    // interruptor de LockSuite o el WebView— era justo uno de los descartados. Si después la
+    // pantalla se quedaba quieta, nadie la volvía a mirar: el "a veces no rebota".
+    //
+    // Ahora un aviso descartado de una pantalla PROTEGIDA deja agendada una revisión para cuando
+    // vence el antirrebote. No sube el ritmo máximo (sigue siendo una cada 300 ms): agrega como
+    // mucho una revisión por ráfaga, y solo en Ajustes, el marcador y las apps con el navegador
+    // interno bloqueado. En el resto de las apps el costo es una comparación.
+    // ──────────────────────────────────────────────
+    private val trailingPkgs = LinkedHashSet<String>(4)
+    private var trailingDueAt = 0L
+    private val dialerLikeCache = HashMap<String, Boolean>(16)
+
+    private val trailingCheckRunnable = Runnable {
+        com.ejemplo.locksuite.util.Safe.guard("a11y.trailingCheck") {
+            val pkgs = trailingPkgs.toList()
+            trailingPkgs.clear()
+            trailingDueAt = 0L
+            if (pkgs.isEmpty() || !cachedScreenInteractive) return@guard
+            val f = flags()
+            if (f.suspended || f.playUpdateActive) return@guard
+            lastCheckedAt = SystemClock.elapsedRealtime()
+            for (pkg in pkgs) runTrailingCheck(pkg, f)
+        }
+    }
+
+    private fun runTrailingCheck(pkg: String, f: Flags) {
+        val type = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        // Solo la ventana PROPIA de la app: entre el aviso y esta revisión el usuario pudo haberse
+        // ido a otra (por ejemplo a un navegador permitido), y esa no se toca.
+        if (wantsWebViewTrailing(pkg)) checkAndBlockWebViewInTree(pkg, type, onlyOwnWindow = true)
+        if (isSettingsPackage(pkg)) {
+            if (f.accSettingsBounce && handleAccessibilitySettingsBounce(pkg, null, type)) return
+            if (f.settingsEvasion) handleSettingsAntiEvasion(pkg)
+        }
+        if (isDialerLikePackage(pkg)) {
+            // El escaneo diferido del marcador vuelve a mirar qué app está al frente antes de leerla.
+            val left = DIALER_SCAN_MIN_MS - (SystemClock.elapsedRealtime() - lastDialerScanAt)
+            mainHandler.removeCallbacks(dialerTrailingScanRunnable)
+            mainHandler.postDelayed(dialerTrailingScanRunnable, left.coerceIn(0L, DIALER_SCAN_MIN_MS))
+        }
+    }
+
+    /** App con el navegador interno bloqueado (los proveedores de WebView tienen su propio camino). */
+    private fun wantsWebViewTrailing(pkg: String): Boolean =
+        !WEBVIEW_PROVIDER_PACKAGES.contains(pkg) &&
+            !(captiveCustomTabActive && pkg == captivePortalPkg) &&
+            WebViewBlockManager.isBlocked(this, pkg)
+
+    private fun needsTrailingCheck(pkg: String, f: Flags): Boolean =
+        ((f.accSettingsBounce || f.settingsEvasion) && isSettingsPackage(pkg)) ||
+            isDialerLikePackage(pkg) ||
+            wantsWebViewTrailing(pkg)
+
+    /** Un aviso de [pkg] se atendió ahora mismo: su revisión de cierre ya no hace falta. */
+    private fun clearTrailingCheck(pkg: String) {
+        if (trailingPkgs.isEmpty() || !trailingPkgs.remove(pkg)) return
+        if (trailingPkgs.isEmpty()) {
+            mainHandler.removeCallbacks(trailingCheckRunnable)
+            trailingDueAt = 0L
+        }
+    }
+
+    private fun scheduleTrailingCheck(pkg: String, delayMs: Long) {
+        val dueAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1L)
+        val alreadyPending = trailingPkgs.isNotEmpty()
+        if (trailingPkgs.size < 6) trailingPkgs.add(pkg)
+        // Si ya hay una agendada que vence antes (o al mismo tiempo), esa atiende a todas.
+        if (alreadyPending && trailingDueAt <= dueAt) return
+        trailingDueAt = dueAt
+        mainHandler.removeCallbacks(trailingCheckRunnable)
+        mainHandler.postDelayed(trailingCheckRunnable, delayMs.coerceAtLeast(1L))
+    }
+
+    /** ¿Es un marcador / teléfono / contactos? Memorizado: la respuesta para un paquete no cambia. */
+    private fun isDialerLikePackage(pkg: String): Boolean {
+        dialerLikeCache[pkg]?.let { return it }
+        val result = pkg.contains("dialer", ignoreCase = true) ||
+            pkg.contains("phone", ignoreCase = true) ||
+            pkg.contains("contact", ignoreCase = true)
+        if (dialerLikeCache.size < 256) dialerLikeCache[pkg] = result
+        return result
     }
 
     // ──────────────────────────────────────────────
@@ -2501,17 +2624,28 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private var lastWvScanPkg: String? = null
     private var lastWvScanAt = 0L
 
-    private fun checkAndBlockWebViewInTree(packageName: String, eventType: Int) {
+    /**
+     * @param onlyOwnWindow la llama la revisión de cierre de una ráfaga (ver `trailingCheckRunnable`):
+     * mira únicamente la ventana de [packageName] y no arma la escalera de reintentos.
+     */
+    private fun checkAndBlockWebViewInTree(
+        packageName: String,
+        eventType: Int,
+        onlyOwnWindow: Boolean = false
+    ) {
         val now = SystemClock.elapsedRealtime()
         val windowChanged = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         val pkgChanged = lastWvScanPkg != packageName
         if (!windowChanged && !pkgChanged && now - lastWvScanAt < WEBVIEW_CONTENT_SCAN_MIN_MS) {
+            if (wantsWebViewTrailing(packageName)) {
+                scheduleTrailingCheck(packageName, WEBVIEW_CONTENT_SCAN_MIN_MS - (now - lastWvScanAt))
+            }
             return
         }
         lastWvScanPkg = packageName
         lastWvScanAt = now
 
-        val targetPkgs = setOf(packageName) + WEBVIEW_PROVIDER_PACKAGES
+        val targetPkgs = if (onlyOwnWindow) setOf(packageName) else setOf(packageName) + WEBVIEW_PROVIDER_PACKAGES
         // Verificación inmediata sobre la ventana actual o en pantalla dividida.
         val match = findWindowRootForPackages(targetPkgs)
         if (match != null) {
@@ -2529,6 +2663,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             }
         }
 
+        if (onlyOwnWindow) return
+
         // La escalera de reintentos existe para atrapar WebViews que cargan tarde.
         // Solo se arma en cambio de ventana o cambio de paquete, no en ráfagas de CONTENT_CHANGED.
         val retryPkgChanged = lastRetryArmPkg != packageName
@@ -2537,9 +2673,15 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         lastRetryArmPkg = packageName
 
         // Cancelar reintentos previos acumulados para no sobrecargar la CPU con escaneos redundantes
+        //
+        // 30/12/2026 (B.173): acá había además un `mainHandler.removeCallbacksAndMessages(null)`
+        // (entró en B.158). Ese Handler es el de TODO el servicio: borraba también los avisos
+        // pendientes que vuelven a `false` a `webViewBlockInProgress`, `waBlockInProgress`,
+        // `mpBlockInProgress`, `accBounceInProgress`… y los relojes del portal cautivo, de la
+        // actualización y de la guardia de ficha. Si caía justo en los ~700 ms de un rebote en
+        // curso, esa protección quedaba muda hasta reiniciar el servicio. Se cancela solo lo propio.
         webViewRetryRunnables.forEach { mainHandler.removeCallbacks(it) }
         webViewRetryRunnables.clear()
-        mainHandler.removeCallbacksAndMessages(null)
 
         listOf(250L, 800L, 1800L).forEach { delay ->
             val retryRunnable = object : Runnable {
@@ -2937,16 +3079,19 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      * opciones (TalkBack, lupa, tamaño de fuente, etc.), y rebota ÚNICAMENTE si entra en la
      * ficha propia de LockSuite dentro de Accesibilidad o su diálogo de detención.
      */
-    private fun handleAccessibilitySettingsBounce(ev: AccessibilityEvent, eventType: Int): Boolean {
+    private fun handleAccessibilitySettingsBounce(
+        pkg: String,
+        ev: AccessibilityEvent?,
+        eventType: Int
+    ): Boolean {
         val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         val isContentChange = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         if (!isWindowChange && !isContentChange) return false
 
-        val pkg = ev.packageName?.toString() ?: SETTINGS_PKG
         if (isWindowChange) {
-            val evTitle = ev.text?.firstOrNull()?.toString()
+            val evTitle = ev?.text?.firstOrNull()?.toString()
             lastSettingsWindowTitleFolded = if (!evTitle.isNullOrBlank()) normalizeSpaces(evTitle) else ""
-            lastSettingsClass = ev.className?.toString() ?: ""
+            lastSettingsClass = ev?.className?.toString() ?: ""
         } else {
             // En CONTENT_CHANGED solo inspeccionamos si estamos navegando Accesibilidad o el título
             // reciente nombra a LockSuite: costo cero en el resto de Ajustes.
@@ -2974,7 +3119,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         refreshAccessibilitySignals()
 
-        val cls = if (isWindowChange) lastSettingsClass else lastSettingsClass.ifEmpty { ev.className?.toString() ?: "" }
+        val cls = if (isWindowChange) lastSettingsClass else lastSettingsClass.ifEmpty { ev?.className?.toString() ?: "" }
         // Camino rápido sin tocar el árbol de nodos para pantallas fuera de Accesibilidad.
         if (isWindowChange &&
             AccessibilityBouncePolicy.isExplicitlyNonAccessibilityClass(cls) &&
@@ -3054,7 +3199,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     accBounceInProgress = false
                     return true
                 }
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                performGlobalAction(GLOBAL_ACTION_BACK)
 
                 mainHandler.postDelayed({
                     try {
@@ -4091,10 +4236,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             if (!cachedScreenInteractive) return@guard
             val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return@guard
             val pkg = try { root.packageName?.toString() ?: "" } finally { root.recycle() }
-            if (pkg.contains("dialer", ignoreCase = true) ||
-                pkg.contains("phone", ignoreCase = true) ||
-                pkg.contains("contact", ignoreCase = true)
-            ) {
+            if (isDialerLikePackage(pkg)) {
                 lastDialerScanAt = SystemClock.elapsedRealtime()
                 handleDialerInterceptNow()
             }
@@ -4259,8 +4401,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(whatsappScanRunnable)
-            mainHandler.postDelayed(whatsappScanRunnable, 350)
+            postCoalesced(whatsappScanRunnable, whatsappScanDelay)
         }
     }
 
@@ -4579,7 +4720,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             waFailedBounces = 0
                             waBackoffUntil = SystemClock.elapsedRealtime() + 2_500L
                         } else if (waFailedBounces == 1) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         waFailedBounces = 0
@@ -4644,6 +4785,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private val mlClipsScanRunnable = Runnable {
         com.ejemplo.locksuite.util.Safe.guard("a11y.mlClipsScan") {
+            mlClipsScanDelay.reset()
             if (flags().mlClipsBlocked) {
                 scanForMercadoLibreClips()
             }
@@ -4654,12 +4796,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_VIEW_SELECTED
         ) {
-            mainHandler.removeCallbacks(mlClipsScanRunnable)
+            cancelCoalesced(mlClipsScanRunnable, mlClipsScanDelay)
             scanForMercadoLibreClips()
         }
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(mlClipsScanRunnable)
-            mainHandler.postDelayed(mlClipsScanRunnable, 300)
+            postCoalesced(mlClipsScanRunnable, mlClipsScanDelay)
         }
     }
 
@@ -4750,6 +4891,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private val mercadoPagoScanRunnable = Runnable {
         // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
         com.ejemplo.locksuite.util.Safe.guard("a11y.mercadoPagoScan") {
+            mercadoPagoScanDelay.reset()
             if (flags().mpOffers) {
                 scanForMercadoPagoOffers()
             }
@@ -4766,12 +4908,12 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private fun handleMercadoPagoBlocking(eventType: Int) {
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_VIEW_SELECTED) {
+            cancelCoalesced(mercadoPagoScanRunnable, mercadoPagoScanDelay)
             scanForMercadoPagoOffers()
         }
 
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(mercadoPagoScanRunnable)
-            mainHandler.postDelayed(mercadoPagoScanRunnable, 350)
+            postCoalesced(mercadoPagoScanRunnable, mercadoPagoScanDelay)
         }
     }
 
@@ -5006,7 +5148,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             mpFailedBounces = 0
                             mpBackoffUntil = SystemClock.elapsedRealtime() + MP_BACKOFF_MS
                         } else if (mpFailedBounces == 1) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         mpFailedBounces = 0
@@ -5030,6 +5172,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private val geminiMessagesScanRunnable = Runnable {
         // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
         com.ejemplo.locksuite.util.Safe.guard("a11y.geminiMessagesScan") {
+            geminiMessagesScanDelay.reset()
             scanForGeminiMessages()
         }
     }
@@ -5037,12 +5180,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private fun handleGeminiMessagesBlocking(eventType: Int) {
         if (eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED) {
-            mainHandler.removeCallbacks(geminiMessagesScanRunnable)
+            cancelCoalesced(geminiMessagesScanRunnable, geminiMessagesScanDelay)
             scanForGeminiMessages()
         }
         if (eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(geminiMessagesScanRunnable)
-            mainHandler.postDelayed(geminiMessagesScanRunnable, 300)
+            postCoalesced(geminiMessagesScanRunnable, geminiMessagesScanDelay)
         }
     }
 
@@ -5136,7 +5278,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             geminiFailedBounces = 0
                             geminiBackoffUntil = android.os.SystemClock.elapsedRealtime() + GEMINI_BACKOFF_MS
                         } else if (geminiFailedBounces == 1) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         geminiFailedBounces = 0
@@ -5411,6 +5553,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private val santanderScanRunnable = Runnable {
         com.ejemplo.locksuite.util.Safe.guard("a11y.santanderScan") {
+            santanderScanDelay.reset()
             if (flags().santanderBlock) {
                 scanForSantanderExternal()
             }
@@ -5426,14 +5569,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private fun handleSantanderBlocking(eventType: Int) {
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_VIEW_SELECTED) {
-            mainHandler.removeCallbacks(santanderScanRunnable)
-        mainHandler.removeCallbacks(mlClipsScanRunnable)
+            cancelCoalesced(santanderScanRunnable, santanderScanDelay)
             scanForSantanderExternal()
         }
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(santanderScanRunnable)
-        mainHandler.removeCallbacks(mlClipsScanRunnable)
-            mainHandler.postDelayed(santanderScanRunnable, 300)
+            postCoalesced(santanderScanRunnable, santanderScanDelay)
         }
     }
 
@@ -5532,7 +5672,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             santanderFailedBounces = 0
                             santanderBackoffUntil = SystemClock.elapsedRealtime() + SANTANDER_BACKOFF_MS
                         } else if (santanderFailedBounces == 1) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         santanderFailedBounces = 0
