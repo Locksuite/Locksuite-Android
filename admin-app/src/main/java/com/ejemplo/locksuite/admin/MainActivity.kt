@@ -719,9 +719,8 @@ class MainActivity : AppCompatActivity() {
             if (errorResponse?.statusCode == 403 &&
                 errorResponse.reasonPhrase == "Blocked by LockSuite Admin"
             ) {
-                runOnUiThread {
-                    Toast.makeText(this@MainActivity, "Navegación bloqueada por LockSuite Admin", Toast.LENGTH_SHORT).show()
-                }
+                // Solo si era la página: avisar por cada imagen bloqueada llenaba la pantalla de carteles.
+                if (request?.isForMainFrame == true) toast(getString(R.string.blocked_navigation))
                 return
             }
             // Un 500 del hosting dejaba una pantalla en blanco sin explicación.

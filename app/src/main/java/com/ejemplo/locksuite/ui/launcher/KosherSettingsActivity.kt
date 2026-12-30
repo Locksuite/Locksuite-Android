@@ -80,12 +80,15 @@ fun KosherSettingsScreen(onBack: () -> Unit) {
         )
     }
 
-    var canWriteSystemSettings by remember {
-        mutableStateOf(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.System.canWrite(context) else true)
-    }
-
     val userManager = remember { context.getSystemService(Context.USER_SERVICE) as? android.os.UserManager }
     val policyManager = remember { com.ejemplo.locksuite.mdm.PolicyManager(context) }
+
+    var canChangeBrightness by remember { mutableStateOf(policyManager.canChangeBrightness()) }
+    var autoBrightness by remember { mutableStateOf(policyManager.isAutoBrightness()) }
+    val hasLightSensor = remember {
+        (context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager)
+            ?.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT) != null
+    }
 
     var volumeBlocked by remember {
         mutableStateOf(userManager?.hasUserRestriction(android.os.UserManager.DISALLOW_ADJUST_VOLUME) == true)
@@ -117,8 +120,8 @@ fun KosherSettingsScreen(onBack: () -> Unit) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                canWriteSystemSettings =
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.System.canWrite(context) else true
+                canChangeBrightness = policyManager.canChangeBrightness()
+                autoBrightness = policyManager.isAutoBrightness()
                 volumeBlocked =
                     userManager?.hasUserRestriction(android.os.UserManager.DISALLOW_ADJUST_VOLUME) == true
                 val active = com.ejemplo.locksuite.security.SessionManager.isActive()
@@ -250,17 +253,10 @@ fun KosherSettingsScreen(onBack: () -> Unit) {
                             Slider(
                                 value = brightness,
                                 onValueChange = {
+                                    val changed = it.toInt() != brightness.toInt()
                                     brightness = it
-                                    if (canWriteSystemSettings) {
-                                        try {
-                                            Settings.System.putInt(
-                                                context.contentResolver, 
-                                                Settings.System.SCREEN_BRIGHTNESS, 
-                                                it.toInt()
-                                            )
-                                        } catch (e: Exception) {
-                                            e.printStackTrace()
-                                        }
+                                    if (canChangeBrightness) {
+                                        if (changed && policyManager.setScreenBrightness(it.toInt())) autoBrightness = false
                                     } else {
                                         // Fallback: cambiar brillo local de la ventana si es posible
                                         (context as? Activity)?.window?.attributes?.let { layoutParams ->
@@ -274,7 +270,21 @@ fun KosherSettingsScreen(onBack: () -> Unit) {
                             )
                         }
                         
-                        if (!canWriteSystemSettings && isAdminActive) {
+                        if (canChangeBrightness && hasLightSensor) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Brillo automático", fontSize = 14.sp, color = Color.White)
+                                Switch(
+                                    checked = autoBrightness,
+                                    onCheckedChange = { if (policyManager.setAutoBrightness(it)) autoBrightness = it }
+                                )
+                            }
+                        }
+
+                        if (!canChangeBrightness && isAdminActive) {
                             Button(
                                 onClick = {
                                     if (!com.ejemplo.locksuite.security.SessionManager.isActive()) {

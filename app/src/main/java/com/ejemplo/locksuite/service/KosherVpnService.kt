@@ -2079,6 +2079,7 @@ class KosherVpnService : VpnService() {
                     packetsAtNetworkChange = tunnelPacketsIn.get()
                     restartHandler.removeCallbacks(checkCaptureAfterNetworkChange)
                     restartHandler.postDelayed(checkCaptureAfterNetworkChange, NETWORK_CHANGE_CHECK_MS)
+                    com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(applicationContext)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: android.net.NetworkCapabilities) {
@@ -2093,8 +2094,9 @@ class KosherVpnService : VpnService() {
                 }
 
                 override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
-                    // Los servidores DNS de una red cambian sin que la red cambie.
+                    // Los servidores DNS de una red cambian sin que la red cambie. El proxy también.
                     NetworkForwarder.invalidateUpstreamCache()
+                    com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(applicationContext)
                 }
 
                 override fun onLost(network: Network) {

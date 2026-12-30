@@ -3890,9 +3890,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private val captiveTickRunnable = object : Runnable {
         override fun run() {
+            if (captiveOpenedAt == 0L) return  // sin re-encolar: la ventana ya no está
+            // Se re-encola ANTES de mirar (30/12/2026): si algo fallaba en el medio, la ventana —que no
+            // pasa por el filtro— se quedaba sin límite de tiempo. Al cerrarla, finishCaptivePortalSession()
+            // lo saca de la cola. Un cierre "en curso" a esta altura es uno que falló: se reintenta.
+            mainHandler.postDelayed(this, CaptivePortalPolicy.TICK_MS)
+            captiveBounceInProgress = false
             // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
             com.ejemplo.locksuite.util.Safe.guard("a11y.captiveTick") {
-                if (captiveOpenedAt == 0L) return  // sin re-encolar: la ventana ya no está
                 val ahora = SystemClock.elapsedRealtime()
                 val abierta = ahora - captiveOpenedAt
                 val inactiva = ahora - captiveLastActivityAt
@@ -3933,9 +3938,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 // 3. Techo absoluto, pase lo que pase.
                 if (abierta >= CaptivePortalPolicy.MAX_OPEN_MS) {
                     closeCaptivePortal("se agotó el tiempo de inicio de sesión")
-                    return
                 }
-                mainHandler.postDelayed(this, CaptivePortalPolicy.TICK_MS)
             }
         }
     }
@@ -5808,6 +5811,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private var updateSessionAbsenceWhy: String? = null
     /** Paquete de la pantalla de inicio, para nombrarla en el registro. Se averigua una vez. */
     private var homePackageCache: String? = null
+    private var homePackageCachedAt = 0L
 
     /** Invalida el snapshot de flags. La usa UpdateFlowManager al arrancar/terminar. */
     fun invalidateFlagsCache() {
@@ -5919,13 +5923,23 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     private fun isLauncherPackage(pkg: String): Boolean {
-        val home = homePackageCache ?: try {
+        val home = homePackage()
+        return !home.isNullOrEmpty() && pkg == home
+    }
+
+    /** La pantalla de inicio puede cambiar (modo kiosco, lanzador de LockSuite): se recuerda un minuto. */
+    private fun homePackage(): String? {
+        val now = SystemClock.elapsedRealtime()
+        homePackageCache?.let { if (now - homePackageCachedAt < 60_000L) return it }
+        return try {
             val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
         } catch (_: Exception) {
             null
-        }?.also { homePackageCache = it }
-        return !home.isNullOrEmpty() && pkg == home
+        }?.also {
+            homePackageCache = it
+            homePackageCachedAt = now
+        }
     }
 
     /** "la pantalla de inicio", "un cartel del sistema", "«WhatsApp» (com.whatsapp)"… para el registro. */
@@ -5934,13 +5948,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (pkg == "android" || (esSistema && pkg != PKG_PLAY_STORE)) {
             return "un cartel del sistema (puede ser el de «Google Play se detuvo»)"
         }
-        val home = homePackageCache ?: try {
-            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-        } catch (e: Exception) {
-            null
-        }?.also { homePackageCache = it }
-        if (pkg == home) return "la pantalla de inicio"
+        if (pkg == homePackage()) return "la pantalla de inicio"
         return "«${UpdateFlowManager.appLabel(ctx, pkg)}» ($pkg)"
     }
 

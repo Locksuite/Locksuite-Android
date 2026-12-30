@@ -17,6 +17,13 @@
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- 30/12/2026 (B.173): el brillo de los Ajustes kosher en Android 7 y 8. Sin declararlo, el botón
+         que lleva a dar este permiso abría una pantalla donde no se podía prender. Desde Android 9 no
+         hace falta: lo cambia el Device Owner (PolicyManager.setScreenBrightness). -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        android:maxSdkVersion="27"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

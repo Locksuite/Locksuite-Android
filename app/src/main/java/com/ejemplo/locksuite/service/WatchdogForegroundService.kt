@@ -350,6 +350,9 @@ class WatchdogForegroundService : Service() {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+            // Un proxy puesto a mano en el Wi-Fi no puede saltear el filtro (Android 7 a 9). La VPN
+            // lo mira en cada cambio de red; esto es la red de seguridad.
+            com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(applicationContext)
 
             // Período de gracia: acá se chequea para que el cierre se sienta puntual
             // (hasta 20 s de retraso en vez de hasta 15 min). Quien lo GARANTIZA es el

@@ -238,20 +238,23 @@ object BootGate {
      * Ante cualquier fallo de lectura devuelve `false` a propósito: este valor solo
      * habilita a SACAR el proxy, nunca a ponerlo, así que ante la duda no se toca nada.
      */
-    fun isGateProxyPresent(context: Context): Boolean = try {
+    fun isGateProxyPresent(context: Context): Boolean =
+        isGlobalProxy(context, GATE_PROXY_HOST, GATE_PROXY_PORT)
+
+    /** ¿El proxy general que aplica el sistema es exactamente este? Ver [isGateProxyPresent]. */
+    internal fun isGlobalProxy(context: Context, proxyHost: String, proxyPort: String): Boolean = try {
         val cr = context.contentResolver
         val host = android.provider.Settings.Global
             .getString(cr, "global_http_proxy_host")?.trim()
 
-        if (host == GATE_PROXY_HOST &&
-            android.provider.Settings.Global.getString(cr, "global_http_proxy_port")?.trim() ==
-            GATE_PROXY_PORT
+        if (host == proxyHost &&
+            android.provider.Settings.Global.getString(cr, "global_http_proxy_port")?.trim() == proxyPort
         ) {
             true
         } else {
             android.provider.Settings.Global
                 .getString(cr, android.provider.Settings.Global.HTTP_PROXY)?.trim() ==
-                "$GATE_PROXY_HOST:$GATE_PROXY_PORT"
+                "$proxyHost:$proxyPort"
         }
     } catch (e: Exception) {
         false

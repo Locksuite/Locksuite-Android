@@ -800,6 +800,50 @@ class PolicyManager(private val context: Context) {
     // HARDWARE Y PANTALLA
     // ─────────────────────────────────────────────
 
+    /**
+     * Brillo de la pantalla, el de verdad y no el de una sola ventana (30/12/2026, B.173): la barra de
+     * los Ajustes kosher solo aclaraba esa pantalla porque la app no tiene WRITE_SETTINGS, y el Device
+     * Owner no lo necesita desde Android 9. Antes de eso alcanza con WRITE_SECURE_SETTINGS.
+     */
+    fun canChangeBrightness(): Boolean =
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dpm.isDeviceOwnerApp(context.packageName)) ||
+            android.provider.Settings.System.canWrite(context) ||
+            context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun isAutoBrightness(): Boolean = android.provider.Settings.System.getInt(
+        context.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE, 0
+    ) == android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+
+    fun setAutoBrightness(auto: Boolean): Boolean = putSystemSetting(
+        android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,
+        if (auto) android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        else android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+    )
+
+    /** Con el brillo automático prendido, Android pisa enseguida lo que se elija: por eso lo apaga. */
+    fun setScreenBrightness(level: Int): Boolean {
+        if (isAutoBrightness() && !setAutoBrightness(false)) return false
+        return putSystemSetting(android.provider.Settings.System.SCREEN_BRIGHTNESS, level.coerceIn(1, 255))
+    }
+
+    private fun putSystemSetting(name: String, value: Int): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                dpm.setSystemSetting(adminComponent, name, value.toString())
+                return true
+            } catch (_: Exception) {
+                // Sin Device Owner, o un fabricante que no lo permite: se prueba escribiéndolo directo.
+            }
+        }
+        return try {
+            android.provider.Settings.System.putInt(context.contentResolver, name, value)
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "No se pudo cambiar $name: ${e.message}")
+            false
+        }
+    }
+
     fun setCameraDisabled(disabled: Boolean): Boolean {
         if (deferIfSuspended("camera_disabled", disabled)) return true
         return try {
@@ -2606,7 +2650,9 @@ class PolicyManager(private val context: Context) {
             }
             // Las apps que no miran el proxy las corta la VPN (ver InternetCutPolicy). Los perfiles
             // traen este campo casi siempre en «no»: si ya estaba así, no hay VPN que mover.
-            if (!block && !isInternetBlocked()) true else setDnsTogglePref(InternetCutPolicy.PREF_KEY, block)
+            val ok = if (!block && !isInternetBlocked()) true else setDnsTogglePref(InternetCutPolicy.PREF_KEY, block)
+            if (!block) com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(context)
+            ok
         } catch (e: Exception) {
             e.printStackTrace()
             false
@@ -2637,10 +2683,25 @@ class PolicyManager(private val context: Context) {
                 dpm.setRecommendedGlobalProxy(adminComponent, proxyInfo)
             } else {
                 dpm.setRecommendedGlobalProxy(adminComponent, null)
+                com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(context)
             }
             true
         } catch (e: Exception) {
             android.util.Log.w("PolicyManager", "setNetworkGateBlocked($block) falló: ${e.message}")
+            false
+        }
+    }
+
+    /** Pone o saca el proxy general que anula al de la red. Lo decide `util/NetworkProxyGuard.kt`. */
+    internal fun setNetworkProxyNeutralized(neutralize: Boolean): Boolean {
+        return try {
+            dpm.setRecommendedGlobalProxy(
+                adminComponent,
+                if (neutralize) com.ejemplo.locksuite.util.NetworkProxyGuard.neutralProxy() else null
+            )
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "setNetworkProxyNeutralized($neutralize) falló: ${e.message}")
             false
         }
     }
@@ -5477,6 +5538,9 @@ class PolicyManager(private val context: Context) {
             clearedEditor.putBoolean("locksuite_purged", true)
         }
         clearedEditor.commit()
+        // De nuevo, ahora que ya nadie puede volver a ponerlo: mientras duraba la purga, un cambio de
+        // red pudo reponer el proxy de NetworkProxyGuard, y sin Device Owner no se lo saca más.
+        safely { dpm.setRecommendedGlobalProxy(adminComponent, null) }
         try {
             Layer3Audit.limpiarTodo(context)
         } catch (_: Exception) { }
