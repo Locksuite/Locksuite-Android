@@ -271,24 +271,6 @@ class NetworkForwarderTest {
     }
 
     @Test
-    fun shouldRetryDnsResponse_retriesOperationalErrorsOnly() {
-        fun responseWithRcode(rcode: Int): ByteArray = ByteArray(12).apply {
-            this[2] = 0x81.toByte()
-            this[3] = (0x80 or (rcode and 0x0F)).toByte()
-        }
-
-        assertFalse(NetworkForwarder.shouldRetryDnsResponse(responseWithRcode(0), 12, true))  // NOERROR
-        assertFalse(NetworkForwarder.shouldRetryDnsResponse(responseWithRcode(3), 12, true))  // NXDOMAIN
-
-        for (rcode in listOf(1, 2, 4, 5)) { // FORMERR, SERVFAIL, NOTIMP, REFUSED
-            assertTrue(NetworkForwarder.shouldRetryDnsResponse(responseWithRcode(rcode), 12, true))
-            assertFalse(NetworkForwarder.shouldRetryDnsResponse(responseWithRcode(rcode), 12, false))
-        }
-
-        assertFalse(NetworkForwarder.shouldRetryDnsResponse(ByteArray(11), 11, true))
-    }
-
-    @Test
     fun isUnreachableNetworkError_detectsRouteFailuresAndIgnoresTimeout() {
         assertTrue(NetworkForwarder.isUnreachableNetworkError(java.net.NoRouteToHostException("No route to host")))
         assertTrue(
@@ -329,16 +311,93 @@ class NetworkForwarderTest {
         assertFalse(NetworkForwarder.isIpv6OnlyAddresses(listOf(InetAddress.getByName("fec0::1"))))
     }
 
-    @Test
-    fun shouldKeepBindingAfterFailure_keepsOnlyFirstRetryOnTimeoutAndDropsOnUnreachableOrSecondFailure() {
-        val timeout = java.net.SocketTimeoutException("Receive timed out")
-        val enetunreach = java.net.SocketException("sendto failed: ENETUNREACH")
-        val noRoute = java.net.NoRouteToHostException("No route to host")
+    private fun ip(text: String) = InetAddress.getByName(text)
 
-        assertFalse(NetworkForwarder.shouldKeepBindingAfterFailure(false, 0, timeout))
-        assertTrue(NetworkForwarder.shouldKeepBindingAfterFailure(true, 0, timeout))
-        assertFalse(NetworkForwarder.shouldKeepBindingAfterFailure(true, 1, timeout))
-        assertFalse(NetworkForwarder.shouldKeepBindingAfterFailure(true, 0, enetunreach))
-        assertFalse(NetworkForwarder.shouldKeepBindingAfterFailure(true, 0, noRoute))
+    @Test
+    fun pickNetworkServers_usaHastaDosDeLaRedConIpv4Adelante() {
+        assertEquals(
+            listOf(ip("200.42.0.111"), ip("200.42.0.112")),
+            NetworkForwarder.pickNetworkServers(
+                listOf(ip("2800:810::53"), ip("200.42.0.111"), ip("200.42.0.111"), ip("200.42.0.112"))
+            )
+        )
+        assertEquals(
+            "nunca el DNS del propio túnel ni direcciones locales",
+            listOf(ip("192.168.1.1")),
+            NetworkForwarder.pickNetworkServers(
+                listOf(ip("10.0.0.1"), ip("fd00::1"), ip("127.0.0.1"), ip("fe80::1"), ip("192.168.1.1"))
+            )
+        )
+        assertTrue(NetworkForwarder.pickNetworkServers(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun planAttempts_primeroLaRedDespuesLosPublicosYLosLentosAlFinal() {
+        val router = ip("192.168.1.1")
+        val normal = NetworkForwarder.planAttempts(listOf(router), canBind = true) { false }
+        assertEquals(router, normal.first().server)
+        assertTrue("el DNS de la red sale atado a la red", normal.first().bound)
+        assertEquals(ip("8.8.8.8"), normal[1].server)
+        assertTrue(normal[1].bound)
+        assertFalse("del tercero en adelante, por la ruta del sistema", normal[2].bound)
+        assertEquals("sin repetidos", normal.size, normal.map { it.server }.distinct().size)
+
+        val conRouterLento = NetworkForwarder.planAttempts(listOf(router), canBind = true) { it == router }
+        assertEquals(ip("8.8.8.8"), conRouterLento.first().server)
+        assertEquals("no se lo descarta, va al final", router, conRouterLento.last().server)
+        assertTrue("y sigue atado a su red", conRouterLento.last().bound)
+
+        val soloIpv6 = NetworkForwarder.planAttempts(listOf(ip("2800:810::53")), canBind = true) { false }
+        assertEquals(ip("2001:4860:4860::8888"), soloIpv6[1].server)
+    }
+
+    @Test
+    fun planAttempts_sinAtarNoUsaElDnsCgnat() {
+        val cgnat = ip("100.72.3.101")
+        assertEquals(cgnat, NetworkForwarder.planAttempts(listOf(cgnat), canBind = true) { false }.first().server)
+        val suelto = NetworkForwarder.planAttempts(listOf(cgnat), canBind = false) { false }
+        assertTrue(suelto.none { it.server == cgnat })
+        assertTrue(suelto.none { it.bound })
+    }
+
+    private fun queryTo(dest: String, edns: Boolean) = IpPacketParser.ParsedPacket(
+        protocol = IpPacketParser.PROTO_UDP,
+        sourceIp = ip("10.0.0.2"), sourcePort = 40000,
+        destIp = ip(dest), destPort = 53,
+        payload = buildDnsPayload(1, addEdns = edns)
+    )
+
+    @Test
+    fun udpResponseLimit_segunQuienPregunta() {
+        // El resolutor de Android (le habla al DNS virtual) no anuncia EDNS pero lee hasta 8 KB.
+        assertEquals(3952, NetworkForwarder.udpResponseLimit(queryTo("10.0.0.1", edns = false), 3952))
+        // Una app con su propio resolutor: lo que anuncie, o los 512 bytes clásicos.
+        assertEquals(512, NetworkForwarder.udpResponseLimit(queryTo("8.8.8.8", edns = false), 3952))
+        assertEquals(3952, NetworkForwarder.udpResponseLimit(queryTo("8.8.8.8", edns = true), 3952))
+        assertEquals("nunca más que el MTU", 1452, NetworkForwarder.udpResponseLimit(queryTo("8.8.8.8", edns = true), 1452))
+    }
+
+    @Test
+    fun completeResponse_truncadaSePideEnteraPorTcp() {
+        val query = buildDnsPayload(1)
+        val truncada = query.copyOf().also { it[2] = 0x83.toByte(); it[3] = 0x80.toByte() }
+        val entera = DnsWireTest.addressResponse(query, count = 40)
+
+        assertArrayEquals(entera, NetworkForwarder.completeResponse(query, truncada, 3952) { entera })
+
+        val recortada = NetworkForwarder.completeResponse(query, truncada, 512) { entera }!!
+        assertTrue(recortada.size <= 512)
+        assertFalse("con direcciones adentro ya no hace falta repetir por TCP", DnsWire.isTruncated(recortada))
+        assertTrue(DnsWire.u16(recortada, 6) > 0)
+
+        val sinTcp = NetworkForwarder.completeResponse(query, truncada, 3952) { null }!!
+        assertTrue("si nadie la da entera, se avisa que está truncada", DnsWire.isTruncated(sinTcp))
+    }
+
+    @Test
+    fun completeResponse_normalPasaIntactaSinTocarLaRed() {
+        val query = buildDnsPayload(1)
+        val chica = DnsWireTest.addressResponse(query, count = 2)
+        assertSame(chica, NetworkForwarder.completeResponse(query, chica, 512) { error("no debía ir por TCP") })
     }
 }

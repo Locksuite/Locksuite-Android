@@ -94,8 +94,35 @@ class KosherVpnService : VpnService() {
         /** Igual que la anterior, pero para una auto-reparación: se da más margen. */
         private const val HEAL_SETTLE_MS = 3_500L
 
+        /**
+         * Después de cambiar de red (Wi-Fi ↔ datos), cuánto se espera antes de comprobar que el
+         * túnel siga recibiendo tráfico. Ver `checkCaptureAfterNetworkChange`.
+         */
+        private const val NETWORK_CHANGE_CHECK_MS = 45_000L
+
+        /**
+         * Una consulta que esperó más que esto en la cola ya no le sirve a nadie: Android espera
+         * 5 s y vuelve a preguntar. Contestar las viejas solo demora a las nuevas.
+         */
+        private const val QUEUE_MAX_AGE_MS = 6_000L
+
+        internal data class TunnelPlan(val mtu: Int, val ipv6: Boolean)
+
+        /** Cómo se intenta levantar el túnel, de mejor a peor. */
+        internal val TUNNEL_PLANS = listOf(
+            TunnelPlan(TUNNEL_MTU, ipv6 = true),
+            TunnelPlan(TUNNEL_MTU_FALLBACK, ipv6 = true),
+            TunnelPlan(TUNNEL_MTU, ipv6 = false),
+            TunnelPlan(TUNNEL_MTU_FALLBACK, ipv6 = false)
+        )
+
+        private const val DNS_THREADS = 16
+        private const val DNS_QUEUE = 512
+
+        /** Cuánto puede esperar una consulta a que carguen las listas recién prendido el equipo. */
+        private const val LISTS_FIRST_LOAD_MS = 2_500L
+
         private const val NOTIFICATION_ID = 9002
-        private const val NETWORK_RESTART_DEBOUNCE_MS = 8_000L
 
         @Volatile private var instance: KosherVpnService? = null
 
@@ -115,7 +142,7 @@ class KosherVpnService : VpnService() {
 
         // Resolutores DNS públicos más comunes y endpoints IP conocidos de DoH/DoT.
         // Capturarlos en /32 y /128 envía por el túnel tanto UDP/53 directo como los
-        // intentos DoH/DoT por IP literal (que se descartan al no ser UDP/53).
+        // intentos DoH/DoT por IP literal, que TunnelPacketResponder rechaza al instante.
         internal val KNOWN_PUBLIC_DNS_V4 = listOf(
             "8.8.8.8", "8.8.4.4",                           // Google
             "1.1.1.1", "1.0.0.1",                           // Cloudflare
@@ -136,7 +163,34 @@ class KosherVpnService : VpnService() {
             "76.76.2.0", "76.76.10.0",                      // ControlD Unfiltered
             "76.76.2.1", "76.76.10.1",                      // ControlD Malware
             "76.76.2.2", "76.76.10.2",                      // ControlD Ads/Trackers
-            "223.5.5.5", "223.6.6.6"                        // AliDNS
+            "223.5.5.5", "223.6.6.6",                       // AliDNS
+            // Agregados el 30/12/2026: con cualquiera de estos escrito a mano, una app con su
+            // propio resolutor salteaba el filtro entero.
+            "162.159.61.3", "172.64.41.3",                  // Cloudflare DoH (Chrome)
+            "162.159.61.4", "172.64.41.4",                  // Cloudflare DoH (Firefox)
+            "104.16.248.249", "104.16.249.249",             // cloudflare-dns.com
+            "146.112.41.2", "146.112.41.3",                 // OpenDNS DoH
+            "76.76.2.11", "76.76.10.11",                    // ControlD (freedns)
+            "77.88.8.8", "77.88.8.1",                       // Yandex
+            "77.88.8.88", "77.88.8.2",                      // Yandex Safe
+            "77.88.8.7", "77.88.8.3",                       // Yandex Family
+            "4.2.2.1", "4.2.2.2", "4.2.2.3",                // Level3
+            "4.2.2.4", "4.2.2.5", "4.2.2.6",
+            "209.244.0.3", "209.244.0.4",
+            "64.6.64.6", "64.6.65.6",                       // Verisign / Neustar
+            "156.154.70.1", "156.154.71.1",                 // Neustar UltraDNS
+            "156.154.70.5", "156.154.71.5",
+            "8.26.56.26", "8.20.247.20",                    // Comodo
+            "185.222.222.222", "45.11.45.11",               // DNS.SB
+            "101.101.101.101", "101.102.103.104",           // Quad101
+            "114.114.114.114", "114.114.115.115",           // 114DNS
+            "119.29.29.29", "180.76.76.76",                 // DNSPod, Baidu
+            "84.200.69.80", "84.200.70.40",                 // DNS.WATCH
+            "91.239.100.100", "89.233.43.71",               // UncensoredDNS
+            "195.46.39.39", "195.46.39.40",                 // SafeDNS
+            "74.82.42.42",                                  // Hurricane Electric
+            "149.112.121.10", "149.112.122.10",             // CIRA
+            "86.54.11.100", "86.54.11.200"                  // DNS4EU sin filtro
         )
         internal val KNOWN_PUBLIC_DNS_V6 = listOf(
             "2001:4860:4860::8888", "2001:4860:4860::8844", // Google
@@ -158,7 +212,19 @@ class KosherVpnService : VpnService() {
             "2a0d:2a00:1::2", "2a0d:2a00:2::2",             // CleanBrowsing Family
             "2a07:e340::2", "2a07:e340::3", "2a07:e340::4", // Mullvad
             "2606:1a40::", "2606:1a40:1::",                 // ControlD
-            "2400:3200::1", "2400:3200:baba::1"             // AliDNS
+            "2400:3200::1", "2400:3200:baba::1",            // AliDNS
+            "2803:f800:53::4", "2a06:98c1:52::4",           // Cloudflare DoH (Chrome)
+            "2606:4700::6810:f8f9", "2606:4700::6810:f9f9", // cloudflare-dns.com
+            "2606:4700:4700::64", "2606:4700:4700::6400",   // Cloudflare DNS64
+            "2620:119:fc::2", "2620:119:fc::3",             // OpenDNS DoH
+            "2a02:6b8::feed:0ff", "2a02:6b8:0:1::feed:0ff", // Yandex
+            "2620:74:1b::1:1", "2620:74:1c::2:2",           // Verisign / Neustar
+            "2a09::", "2a11::",                             // DNS.SB
+            "2001:de4::101", "2001:de4::102",               // Quad101
+            "2001:1608:10:25::1c04:b12f",                   // DNS.WATCH
+            "2001:1608:10:25::9249:d69b",
+            "2001:67c:28a4::", "2a01:3a0:53:53::",          // UncensoredDNS
+            "2001:470:20::2"                                // Hurricane Electric
         )
 
         // ──────────────────────────────────────────────────────────────────────────
@@ -446,7 +512,36 @@ class KosherVpnService : VpnService() {
             outNow = tunnelUpstreamResponsesOut.get()
         )
 
+        // ── TÚNEL QUE DEJA DE RECIBIR  (30/12/2026) ─────────────────────────────
+        //
+        // `HEALTH_NO_CAPTURE` compara contra cero paquetes DESDE QUE SE LEVANTÓ el túnel: uno
+        // que anduvo y después dejó de recibir quedaba en OK para siempre. Acá se mira cuánto
+        // hace que no entra nada. El umbral es largo a propósito: con la pantalla prendida y sin
+        // usar internet puede haber minutos enteros sin una sola consulta, y rehacer el túnel de
+        // más corta las conexiones de todas las apps.
+        private const val SILENCE_LIMIT_MS = 360_000L
+        @Volatile private var silenceSinceMs = 0L
+        @Volatile private var silencePackets = 0L
+
+        /**
+         * ¿Hace [SILENCE_LIMIT_MS] seguidos que no entra ningún paquete, con el equipo en uso?
+         * [deviceInUse] (pantalla prendida y red validada) cuesta llamadas al sistema: solo se
+         * consulta cuando no entró nada desde la vuelta anterior.
+         */
+        internal fun evaluateSilence(now: Long, packetsIn: Long, deviceInUse: () -> Boolean): Boolean {
+            if (silenceSinceMs == 0L || packetsIn != silencePackets || !deviceInUse()) {
+                silenceSinceMs = now
+                silencePackets = packetsIn
+                return false
+            }
+            if (now - silenceSinceMs < SILENCE_LIMIT_MS) return false
+            silenceSinceMs = now
+            return true
+        }
+
         internal fun resetTelemetryForTest() {
+            silenceSinceMs = 0L
+            silencePackets = 0L
             tunnelPacketsIn.set(0L)
             tunnelDnsQueriesIn.set(0L)
             tunnelForwardedQueriesIn.set(0L)
@@ -478,14 +573,21 @@ class KosherVpnService : VpnService() {
             // solo comprobamos la ventana deslizante (y si falla, confirmamos pantalla/red con tunnelHealth).
             var health: String
             if (pktIn > 0L && (fwdIn == 0L || upOut > 0L)) {
-                if (!windowedUpstreamBroken()) return
-                health = tunnelHealth(context)
-                if (health != HEALTH_OK) {
-                    windowStartAtMs = 0L
-                    return
+                val silent = evaluateSilence(nowFast, pktIn) {
+                    isScreenOn(context) && hasValidatedPhysicalNetwork(context)
                 }
-                health = HEALTH_NO_UPSTREAM
-                windowStartAtMs = 0L
+                if (silent) {
+                    health = HEALTH_NO_CAPTURE
+                } else {
+                    if (!windowedUpstreamBroken()) return
+                    health = tunnelHealth(context)
+                    if (health != HEALTH_OK) {
+                        windowStartAtMs = 0L
+                        return
+                    }
+                    health = HEALTH_NO_UPSTREAM
+                    windowStartAtMs = 0L
+                }
             } else {
                 health = tunnelHealth(context)
                 if (health != HEALTH_OK) {
@@ -550,31 +652,6 @@ class KosherVpnService : VpnService() {
         } catch (e: Exception) {
             false
         }
-
-        internal fun isEligiblePhysicalNetworkChange(
-            hasCaps: Boolean,
-            isVpnTransport: Boolean,
-            handle: Long,
-            lastHandle: Long
-        ): Boolean {
-            if (!hasCaps || isVpnTransport) return false
-            if (handle == 0L || handle == lastHandle) return false
-            return true
-        }
-
-        internal fun shouldTriggerTrailingRestart(
-            targetHandle: Long,
-            lastHandle: Long,
-            livePhysicalHandle: Long
-        ): Boolean {
-            if (targetHandle == 0L || targetHandle == lastHandle) return false
-            if (livePhysicalHandle != 0L &&
-                (livePhysicalHandle == lastHandle || livePhysicalHandle != targetHandle)
-            ) {
-                return false
-            }
-            return true
-        }
     }
 
     @Volatile private var vpnInterface: ParcelFileDescriptor? = null
@@ -586,8 +663,6 @@ class KosherVpnService : VpnService() {
     private lateinit var connectivityManager: ConnectivityManager
     private var dnsExecutor: java.util.concurrent.ExecutorService? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    @Volatile private var lastNetworkRestartAtMs: Long = 0L
-    @Volatile private var pendingNetworkHandle: Long = 0L
 
     /** Para la espera entre bajar y subir el túnel. Ver `scheduleRestart()`. */
     private val restartHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -614,111 +689,32 @@ class KosherVpnService : VpnService() {
         }
     }
 
-    private val trailingNetworkRestart = Runnable {
-        val targetHandle = pendingNetworkHandle
-        pendingNetworkHandle = 0L
-        if (destroyed) return@Runnable
-        val livePhysHandle = currentPhysicalNetworkHandle()
-        if (!shouldTriggerTrailingRestart(targetHandle, lastNetworkHandle, livePhysHandle)) {
-            return@Runnable
-        }
-        val isCurrentlyRunning = synchronized(lifecycleLock) { running && !destroyed }
-        if (!isCurrentlyRunning) return@Runnable
-        if (!com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(this)) return@Runnable
-        android.util.Log.i("KosherVPN", "Aplicando reestablecimiento diferido tras ráfaga de cambios de red.")
-        lastNetworkRestartAtMs = android.os.SystemClock.elapsedRealtime()
-        lastNetworkHandle = targetHandle
-        val transport = describePhysicalTransport(targetHandle)
-        val reason = if (transport != null) {
-            "cambio de conectividad ($transport, diferido)"
-        } else {
-            "cambio de conectividad (diferido)"
-        }
-        scheduleRestart(RESTART_SETTLE_MS, reason)
-    }
+    /**
+     * Red física por defecto de este momento, y si Android comprobó que llega a internet
+     * (`null` = todavía no lo dijo). Las mantiene [registerNetworkWatcher].
+     */
+    @Volatile private var defaultNetworkHandle: Long = 0L
+    @Volatile private var defaultNetworkValidated: Boolean? = null
 
-    private fun isVpnOrUnknownNetwork(network: Network): Boolean {
-        val caps = try {
-            connectivityManager.getNetworkCapabilities(network)
-        } catch (_: Exception) {
-            null
-        }
-        return caps == null || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
-    }
-
-    private fun currentPhysicalNetworkHandle(): Long {
-        try {
-            connectivityManager.activeNetwork?.let { active ->
-                val caps = connectivityManager.getNetworkCapabilities(active)
-                if (caps != null && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
-                    val h = active.networkHandle
-                    if (h != 0L) return h
-                }
-            }
-            var fallbackInternetHandle = 0L
-            @Suppress("DEPRECATION")
-            for (net in connectivityManager.allNetworks) {
-                val caps = connectivityManager.getNetworkCapabilities(net) ?: continue
-                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                val h = net.networkHandle
-                if (h == 0L) continue
-                if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                    return h
-                }
-                if (fallbackInternetHandle == 0L) {
-                    fallbackInternetHandle = h
-                }
-            }
-            return fallbackInternetHandle
-        } catch (_: Exception) {
-            return 0L
-        }
-    }
-
-    private fun describePhysicalTransport(preferredHandle: Long): String? {
-        return try {
-            val active = connectivityManager.activeNetwork
-            val activeCaps = active?.let { connectivityManager.getNetworkCapabilities(it) }
-                ?.takeUnless { it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) }
-
-            @Suppress("DEPRECATION")
-            val byHandleCaps = if (preferredHandle != 0L) {
-                connectivityManager.allNetworks
-                    .firstOrNull { net ->
-                        try { net.networkHandle == preferredHandle } catch (_: Exception) { false }
-                    }
-                    ?.let { connectivityManager.getNetworkCapabilities(it) }
-                    ?.takeUnless { it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) }
-            } else {
-                null
-            }
-
-            @Suppress("DEPRECATION")
-            val chosenCaps = byHandleCaps ?: activeCaps ?: connectivityManager.allNetworks
-                .asSequence()
-                .mapNotNull { connectivityManager.getNetworkCapabilities(it) }
-                .firstOrNull { caps ->
-                    !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
-                        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                }
-
-            chosenCaps?.let { NetworkForwarder.transportLabelForCaps(it) }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    /** Paquetes que llevaba leídos el túnel cuando cambió la red. */
+    @Volatile private var packetsAtNetworkChange = 0L
 
     /**
-     * Identificador de la última red física vista. Sirve para NO reestablecer el túnel
-     * cuando `onAvailable` se dispara por la misma red de siempre — pasa muy seguido
-     * (revalidaciones, cambios de capacidades) y cada reestablecimiento innecesario es
-     * un par de segundos sin poder resolver dominios.
+     * Red de seguridad para el cambio de red: si un rato después de pasar de Wi-Fi a datos (o al
+     * revés) no entró NI UN paquete, con la pantalla prendida y la red validada, el túnel quedó
+     * sordo y se rehace. Antes se rehacía siempre, por las dudas; ver [registerNetworkWatcher].
      */
-    @Volatile private var lastNetworkHandle: Long = 0L
+    private val checkCaptureAfterNetworkChange = Runnable {
+        val isCurrentlyRunning = synchronized(lifecycleLock) { running && !destroyed }
+        if (!isCurrentlyRunning || tunnelPacketsIn.get() != packetsAtNetworkChange) return@Runnable
+        if (!isScreenOn(this) || !hasValidatedPhysicalNetwork(this)) return@Runnable
+        if (!com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(this)) return@Runnable
+        scheduleRestart(HEAL_SETTLE_MS, "el túnel quedó sin tráfico tras cambiar de red")
+    }
 
-    /** ¿Ya llegó el primer onAvailable desde que se registró el callback? */
-    @Volatile private var firstDefaultNetworkSeen = false
+    /** ¿Se le puede decir a una app "hay internet"? Sin dato todavía, se supone que sí. */
+    private fun isDefaultNetworkUsable(): Boolean =
+        networkCallback == null || (defaultNetworkHandle != 0L && defaultNetworkValidated != false)
 
     /**
      * Instancias caras que antes se construían en CADA consulta DNS. `PolicyManager`
@@ -765,7 +761,6 @@ class KosherVpnService : VpnService() {
     @Volatile private var cachedMyHeritageImagesBlocked = com.ejemplo.locksuite.mdm.MyHeritageMediaPolicy.DEFAULT_ENABLED
     @Volatile private var cachedWaGroupLinksBlocked = com.ejemplo.locksuite.mdm.WhatsAppGroupLinkPolicy.DEFAULT_ENABLED
     @Volatile private var cachedSurgicalPlayActive = false
-    private val validatedByNetworkHandle = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
     private var hotPrefsListenerRegistered = false
     private val hotPrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         val isHageziKey = key == "global_ad_blocking" ||
@@ -777,7 +772,8 @@ class KosherVpnService : VpnService() {
             key == "block_gifs" ||
             key == "block_google_account_web" ||
             key == com.ejemplo.locksuite.mdm.GoogleAccountWebPolicy.KEY_MODE ||
-            key == "mercadopago_block_offers_vpn" ||
+            key == "mp_offers_vpn" ||
+            key == "mercadopago_block_offers" ||
             key == com.ejemplo.locksuite.mdm.PlayStoreOpenModePolicy.PREF_KEY ||
             key == com.ejemplo.locksuite.mdm.MapsNoImagesPolicy.PREF_KEY ||
             key == com.ejemplo.locksuite.mdm.WhatsAppMediaPolicy.PREF_STRICT ||
@@ -887,8 +883,8 @@ class KosherVpnService : VpnService() {
         }
         // Cargar la lista de bloqueo de anuncios de forma asíncrona al iniciar
         AdBlocker.loadAsync(applicationContext)
-        // Detectar cambios de red (Wi-Fi <-> datos moviles) para reestablecer
-        // el tunel proactivamente; ver registerNetworkWatcher() mas abajo.
+        // Seguir los cambios de red (Wi-Fi <-> datos moviles) para elegir bien el DNS de
+        // salida; ver registerNetworkWatcher() mas abajo.
         registerNetworkWatcher()
     }
 
@@ -1090,30 +1086,25 @@ class KosherVpnService : VpnService() {
                 if (destroyed || running) return
             }
 
-            // Se intenta primero con el MTU grande y, SI Y SOLO SI el sistema lo
-            // rechaza, se rehace el túnel con 1500. Sin este reintento, un equipo que no
-            // aceptara el MTU grande devolvería null en establish() y se quedaría
-            // directamente SIN FILTRO — mucho peor que perder alguna respuesta DNS
-            // grande. Vale la pena el par de líneas.
+            // Se intenta primero con el MTU grande y, SI Y SOLO SI el sistema lo rechaza, con
+            // 1500. Y si tampoco, lo mismo sin IPv6: hay equipos con IPv6 deshabilitado en el
+            // kernel donde agregarle una dirección IPv6 al túnel falla SIEMPRE, y sin estos
+            // intentos quedaban directamente SIN FILTRO. Sin direcciones IPv6 en el túnel,
+            // Android les bloquea esa familia a las apps, así que tampoco queda un hueco.
             var establishedMtu = TUNNEL_MTU
-            var establishedInterface = try {
-                buildTunnel(TUNNEL_MTU).establish()
-            } catch (e: Exception) {
-                android.util.Log.w("KosherVPN", "establish() con MTU $TUNNEL_MTU lanzó: ${e.message}")
-                null
-            }
-            if (establishedInterface == null) {
-                android.util.Log.w(
-                    "KosherVPN",
-                    "El sistema no aceptó el túnel con MTU $TUNNEL_MTU; reintentando con $TUNNEL_MTU_FALLBACK."
-                )
-                establishedMtu = TUNNEL_MTU_FALLBACK
+            var establishedInterface: ParcelFileDescriptor? = null
+            for (plan in TUNNEL_PLANS) {
                 establishedInterface = try {
-                    buildTunnel(TUNNEL_MTU_FALLBACK).establish()
+                    buildTunnel(plan.mtu, plan.ipv6).establish()
                 } catch (e: Exception) {
-                    android.util.Log.w("KosherVPN", "establish() con MTU $TUNNEL_MTU_FALLBACK lanzó: ${e.message}")
+                    android.util.Log.w("KosherVPN", "establish() con $plan lanzó: ${e.message}")
                     null
                 }
+                if (establishedInterface != null) {
+                    establishedMtu = plan.mtu
+                    break
+                }
+                android.util.Log.w("KosherVPN", "El sistema no aceptó el túnel con $plan.")
             }
             if (establishedInterface == null) {
                 android.util.Log.e("KosherVPN", "Android did not authorize the VPN interface; filter not started.")
@@ -1143,15 +1134,14 @@ class KosherVpnService : VpnService() {
             // al filtro. Se realimenta solo: la cola sigue llena, el lector vuelve a
             // frenarse, y el equipo queda "sin internet" hasta que algo lo destraba.
             //
-            // Ahora el lector NUNCA se bloquea. Pool fijo de 8 hilos con expiración por
-            // inactividad (`allowCoreThreadTimeOut(true)`) y cola acotada con
-            // `DiscardPolicy`: el cliente DNS reintenta por protocolo en ~1 s sin
-            // congelar el lector ni mantener 8 hilos fijos en reposo.
+            // Ahora el lector NUNCA se bloquea. Pool con expiración por inactividad
+            // (`allowCoreThreadTimeOut(true)`) y cola acotada: si se llena se descarta la
+            // consulta MÁS VIEJA, que es la que su app está por dar por perdida.
             // ──────────────────────────────────────────────────────────────────
             val newExecutor = java.util.concurrent.ThreadPoolExecutor(
-                8, 8, 30L, java.util.concurrent.TimeUnit.SECONDS,
-                java.util.concurrent.ArrayBlockingQueue(256),
-                java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()
+                DNS_THREADS, DNS_THREADS, 30L, java.util.concurrent.TimeUnit.SECONDS,
+                java.util.concurrent.ArrayBlockingQueue(DNS_QUEUE),
+                java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()
             ).apply {
                 allowCoreThreadTimeOut(true)
             }
@@ -1174,14 +1164,7 @@ class KosherVpnService : VpnService() {
                 return
             }
 
-            val establishedPhysHandle = currentPhysicalNetworkHandle()
-            if (establishedPhysHandle != 0L) {
-                lastNetworkHandle = establishedPhysHandle
-                firstDefaultNetworkSeen = true
-            }
-            restartHandler.removeCallbacks(trailingNetworkRestart)
-            pendingNetworkHandle = 0L
-            lastNetworkRestartAtMs = android.os.SystemClock.elapsedRealtime()
+            restartHandler.removeCallbacks(checkCaptureAfterNetworkChange)
             Thread({ runFilterLoop(establishedInterface, newExecutor, establishedMtu) }, "LockSuiteDnsFilter").start()
             android.util.Log.i("KosherVPN", "Servicio VPN iniciado exitosamente (MTU=$establishedMtu).")
             com.ejemplo.locksuite.diag.DiagLog.i("vpn", "Túnel DNS establecido (MTU=$establishedMtu)")
@@ -1201,17 +1184,27 @@ class KosherVpnService : VpnService() {
      * poder construirlo dos veces (ver el reintento de MTU en startVpn()): un
      * `VpnService.Builder` no se puede reutilizar después de un `establish()` fallido.
      */
-    private fun buildTunnel(mtu: Int): Builder {
+    private fun buildTunnel(mtu: Int, includeIpv6: Boolean): Builder {
         val builder = Builder()
             .setSession("Filtro Kosher DNS")
             .addAddress(TUNNEL_ADDR_V4, 32)
             .addDnsServer(TUNNEL_DNS_V4)
             .addRoute(TUNNEL_DNS_V4, 32) // Captura todas las consultas dirigidas al DNS virtual IPv4
-            .addAddress(TUNNEL_ADDR_V6, 128)
-            .addDnsServer(TUNNEL_DNS_V6)
-            .addRoute(TUNNEL_DNS_V6, 128) // Captura todas las consultas dirigidas al DNS virtual IPv6
             .setBlocking(true)
             .setMtu(mtu)
+        if (includeIpv6) {
+            builder
+                .addAddress(TUNNEL_ADDR_V6, 128)
+                .addDnsServer(TUNNEL_DNS_V6)
+                .addRoute(TUNNEL_DNS_V6, 128) // Captura todas las consultas dirigidas al DNS virtual IPv6
+        }
+        // 30/12/2026: desde Android 10 una VPN figura como conexión "medida" (de uso limitado) si
+        // no se aclara lo contrario, y las apps la ven así AUNQUE el equipo esté en Wi-Fi: Play
+        // Store "espera Wi-Fi", WhatsApp y Fotos no hacen copias, no se bajan actualizaciones.
+        // Con `false` manda la red real: Wi-Fi libre, datos móviles medidos.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
 
         // Capturar también consultas dirigidas directo a resolutores públicos conocidos
         // (ver comentario en la declaración de KNOWN_PUBLIC_DNS_V4/V6 más arriba).
@@ -1222,7 +1215,7 @@ class KosherVpnService : VpnService() {
                 android.util.Log.w("KosherVPN", "No se pudo agregar ruta DNS pública $dns: ${e.message}")
             }
         }
-        KNOWN_PUBLIC_DNS_V6.forEach { dns ->
+        if (includeIpv6) KNOWN_PUBLIC_DNS_V6.forEach { dns ->
             try {
                 builder.addRoute(dns, 128)
             } catch (e: Exception) {
@@ -1301,6 +1294,39 @@ class KosherVpnService : VpnService() {
             windowStartAtMs = 0L
             tunnelReadyAtMs = android.os.SystemClock.elapsedRealtime()
 
+            fun enqueue(packet: IpPacketParser.ParsedPacket) {
+                val queuedAt = android.os.SystemClock.elapsedRealtime()
+                try {
+                    executor.execute {
+                        if (android.os.SystemClock.elapsedRealtime() - queuedAt > QUEUE_MAX_AGE_MS) return@execute
+                        try {
+                            handleDnsQuery(packet, tunnelOutput, maxResponseBytes)
+                        } catch (t: Throwable) {
+                            android.util.Log.e("KosherVPN", "Error en consulta DNS asíncrona: ${t.message}")
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    // El túnel se está cerrando: el bucle de abajo lo nota solo.
+                }
+            }
+
+            val responder = com.ejemplo.locksuite.util.TunnelPacketResponder(
+                mtu = tunnelMtu,
+                write = { bytes ->
+                    try {
+                        synchronized(tunnelOutput) { tunnelOutput.write(bytes) }
+                    } catch (e: java.io.IOException) {
+                        if (VERBOSE) android.util.Log.w("KosherVPN", "No se pudo escribir en el túnel: ${e.message}")
+                    }
+                },
+                isNetworkUsable = ::isDefaultNetworkUsable,
+                onDnsQuery = { query ->
+                    tunnelDnsQueriesIn.incrementAndGet()
+                    enqueue(query)
+                },
+                clockMs = android.os.SystemClock::elapsedRealtime
+            )
+
             while (running && !destroyed && vpnInterface === iface) {
                 val length = tunnelInput.read(buffer)
                 if (length < 0) {
@@ -1326,36 +1352,21 @@ class KosherVpnService : VpnService() {
                     android.util.Log.i("KosherVPN", "TUN_READ: len=$length version=${(buffer[0].toInt() and 0xFF) shr 4}")
                 }
 
-                // Solo decodificar paquetes UDP dirigidos al puerto 53 (DNS)
-                val packet = IpPacketParser.parse(buffer, length)
-                if (packet == null) {
-                    if (VERBOSE) android.util.Log.i("KosherVPN", "TUN_READ: IpPacketParser.parse devolvio null")
-                    continue
-                }
-                if (packet.protocol != IpPacketParser.PROTO_UDP || packet.destPort != 53) {
-                    if (VERBOSE) {
-                        android.util.Log.i("KosherVPN", "TUN_READ: No es UDP port 53 (proto=${packet.protocol} port=${packet.destPort})")
-                    }
-                    continue
-                }
-                tunnelDnsQueriesIn.incrementAndGet()
-
-                if (!running || destroyed || executor.isShutdown) {
-                    break
-                }
-                // Si el pool está saturado, DiscardPolicy tira la consulta sin bloquear este hilo;
-                // si se cerró concurrentemente durante teardown, descartar sin caer al hilo lector.
+                // Un paquete raro no puede terminar el bucle: eso apagaba el filtro hasta que el
+                // Watchdog lo notara.
                 try {
-                    executor.execute {
-                        try {
-                            handleDnsQuery(packet, tunnelOutput, maxResponseBytes)
-                        } catch (e: Exception) {
-                            android.util.Log.e("KosherVPN", "Error en consulta DNS asíncrona: ${e.message}")
-                        }
+                    val packet = IpPacketParser.parse(buffer, length)
+                    if (packet == null) {
+                        // TCP y ping hacia los DNS capturados. Ver TunnelPacketResponder.
+                        responder.handle(buffer, length)
+                    } else if (packet.destPort == 53) {
+                        tunnelDnsQueriesIn.incrementAndGet()
+                        enqueue(packet)
                     }
-                } catch (_: RejectedExecutionException) {
-                    if (!running || destroyed || executor.isShutdown) break
+                } catch (e: Exception) {
+                    android.util.Log.w("KosherVPN", "Paquete descartado: ${e.message}")
                 }
+                if (executor.isShutdown) break
             }
         } catch (e: Exception) {
             if (running && !destroyed) {
@@ -1683,7 +1694,9 @@ class KosherVpnService : VpnService() {
         if (cachedAdBlocking || cachedHageziDohBypass || cachedHageziNsfw || cachedHageziGamblingFake) {
             if (!AdBlocker.isReady) {
                 AdBlocker.loadAsync(applicationContext)
-            } else if (AdBlocker.isBlocked(queriedDomain)) {
+                AdBlocker.awaitFirstLoad(LISTS_FIRST_LOAD_MS)
+            }
+            if (AdBlocker.isBlocked(queriedDomain)) {
                 android.util.Log.i("KosherVPN", "BLOQUEADO HAGEZI DNS: $queriedDomain")
                 com.ejemplo.locksuite.LockSuiteApplication.dnsActivityBuffer.record(queriedDomain, logPackage, com.ejemplo.locksuite.dns.DnsAction.BLOCKED)
                 NetworkForwarder.sendBlockedDnsResponse(packet, output)
@@ -1872,7 +1885,7 @@ class KosherVpnService : VpnService() {
     }
 
     /**
-     * Resuelve el UID del socket UDP asociando el puerto de origen.
+     * Resuelve el UID del socket (UDP, o TCP si la consulta llegó por ahí) por su puerto de origen.
      * Usa la dirección comodín de la familia correspondiente ("0.0.0.0" en IPv4 o "::" en IPv6)
      * ya que los sockets UDP de DNS locales no suelen estar conectados a una IP específica.
      */
@@ -1899,11 +1912,12 @@ class KosherVpnService : VpnService() {
         // lector (ver el comentario del pool en startVpn()). Las cuatro llamadas al
         // sistema que hace el propio bucle ya toman más que esos 15 ms de espera, así
         // que el segundo intento sigue llegando "tarde" igual, pero sin frenar a nadie.
+        val protocol = if (packet.protocol == OsConstants.IPPROTO_TCP) OsConstants.IPPROTO_TCP else OsConstants.IPPROTO_UDP
         repeat(2) {
             for (local in localCandidates) {
                 try {
                     val uid = connectivityManager.getConnectionOwnerUid(
-                        OsConstants.IPPROTO_UDP,
+                        protocol,
                         local,
                         destAddr
                     )
@@ -1954,7 +1968,8 @@ class KosherVpnService : VpnService() {
      *
      * QUÉ SE HACE AHORA. Se baja el túnel, se deja que el sistema termine de soltar la
      * interfaz, y RECIÉN AHÍ se levanta el nuevo. La espera es de segundos y ocurre
-     * solo en un cambio de red, una revocación o una reparación: no cuesta batería.
+     * solo en una revocación o una reparación: no cuesta batería. (Hasta el 30/12/2026
+     * también se hacía en cada cambio de red; ver `registerNetworkWatcher`.)
      *
      * `keepForeground` existe para no soltar la notificación de primer plano durante
      * la espera. Sin eso el proceso queda unos segundos como servicio común y el
@@ -1969,8 +1984,7 @@ class KosherVpnService : VpnService() {
                 "libere la interfaz anterior antes de crear la nueva."
         )
         com.ejemplo.locksuite.diag.DiagLog.i("vpn", "Reestableciendo túnel ($reason)")
-        restartHandler.removeCallbacks(trailingNetworkRestart)
-        pendingNetworkHandle = 0L
+        restartHandler.removeCallbacks(checkCaptureAfterNetworkChange)
         restartPendingUntilMs = android.os.SystemClock.elapsedRealtime() + settleMs
         restartHandler.removeCallbacks(pendingStart)
         stopVpn(keepForeground = true)
@@ -2011,129 +2025,69 @@ class KosherVpnService : VpnService() {
     }
 
     /**
-     * Registra un monitor de la red fisica por defecto para reestablecer el
-     * tunel VPN ante cambios de conectividad (Wi-Fi <-> datos moviles,
-     * reconexion tras un corte, etc.). Se apoya en que esta misma app ya se
-     * excluye de su propio tunel (ver addDisallowedApplication mas arriba en
-     * startVpn()), asi que su "red por defecto" refleja la red fisica real y
-     * no la VPN propia.
+     * Sigue la red física por defecto (Wi-Fi ↔ datos móviles). Como esta app está excluida de su
+     * propio túnel (ver [buildTunnel]), su "red por defecto" es la física y no la VPN.
      *
-     * Motivo: un cambio de red puede dejar la interfaz TUN "viva" pero
-     * efectivamente muerta (deja de enrutar trafico) sin lanzar ninguna
-     * excepcion dentro de runFilterLoop(), asi que el Watchdog externo (que
-     * solo verifica si el servicio sigue en pie) no lo detecta. Reestablecer
-     * la VPN proactivamente en cada cambio de red cierra ese hueco.
+     * ⚠️ UN CAMBIO DE RED YA NO REHACE EL TÚNEL (30/12/2026). Se hacía "por las dudas", y el
+     * remedio era peor que la enfermedad:
+     *
+     *  - **Agujero en el filtro.** Entre bajar el túnel y volver a subirlo pasan 2 segundos (la
+     *    espera es obligatoria, ver [scheduleRestart]) en los que TODO el equipo resolvía por el
+     *    DNS del router. Alternar Wi-Fi y datos, o el modo avión, abría ese hueco a voluntad.
+     *  - **Internet cortado.** Cada vez que una VPN se levanta o se baja, Android cierra las
+     *    conexiones abiertas de todas las apps: descargas, llamadas y música se cortaban dos
+     *    veces en cada cambio, además de los 2 segundos.
+     *
+     * Y no hacía falta: la interfaz del túnel no depende de la red física. Sus rutas son propias,
+     * y lo único que sí cambia —a qué DNS de afuera se le pregunta— se recalcula acá sin tocarla.
+     * Por si algún equipo igual queda sordo después de cambiar de red, [checkCaptureAfterNetworkChange]
+     * lo comprueba y rehace el túnel solo si de verdad no le llega tráfico.
      */
     private fun registerNetworkWatcher() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         try {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    val caps = try {
-                        connectivityManager.getNetworkCapabilities(network)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (caps == null || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                    val handle = network.networkHandle
+                    val previous = defaultNetworkHandle
+                    // El sistema repite `onAvailable` para la misma red (revalidaciones, cambios
+                    // de celda): alcanza con volver a elegir el DNS.
+                    if (handle == previous) {
+                        NetworkForwarder.invalidateUpstreamCache()
                         return
                     }
-
-                    // El resolutor de salida SIEMPRE se recalcula: es barato y es lo que
-                    // evita quedarse hablando con el DNS de una red que ya no existe.
-                    NetworkForwarder.invalidateUpstreamCache()
-
-                    // Reestablecer el túnel, en cambio, solo si la red es OTRA.
-                    //
-                    // `onAvailable` no significa "cambiaste de red": el sistema lo llama
-                    // también al revalidar la misma red, al recuperar señal, al cambiar
-                    // de celda. Antes cada una de esas llamadas tiraba abajo el túnel y
-                    // lo levantaba de nuevo, y durante ese hueco ninguna app podía
-                    // resolver un dominio: para el usuario, "se cortó internet un rato".
-                    val handle = try {
-                        network.networkHandle
-                    } catch (e: Exception) {
-                        0L
+                    defaultNetworkHandle = handle
+                    defaultNetworkValidated = null
+                    NetworkForwarder.onNetworkChanged()
+                    if (previous != 0L) {
+                        android.util.Log.i("KosherVPN", "Cambió la red física por defecto; el túnel sigue en pie.")
                     }
-                    if (handle == 0L) return
-                    if (handle == lastNetworkHandle) {
-                        if (pendingNetworkHandle != 0L) {
-                            restartHandler.removeCallbacks(trailingNetworkRestart)
-                            pendingNetworkHandle = 0L
-                        }
-                        if (VERBOSE) android.util.Log.i("KosherVPN", "onAvailable de la misma red; no se reestablece el tunel.")
-                        return
-                    }
-                    // 22/9/2026 — el PRIMER aviso después de registrar el callback no es un
-                    // cambio de red: Android lo manda siempre, con la red por defecto de ese
-                    // momento, que es la misma sobre la que el túnel se está levantando (o
-                    // ya se levantó). Antes, si llegaba con el túnel ya arriba —pasa en
-                    // equipos lentos—, disparaba un reestablecimiento en CADA arranque del
-                    // servicio: 2-3 s con el túnel abajo, o sea DNS sin filtrar, más el
-                    // riesgo de la carrera de tablas de rutas de B.49. Se anota y listo.
-                    if (!firstDefaultNetworkSeen) {
-                        firstDefaultNetworkSeen = true
-                        lastNetworkHandle = handle
-                        return
-                    }
-                    if (!isEligiblePhysicalNetworkChange(
-                            hasCaps = true,
-                            isVpnTransport = false,
-                            handle = handle,
-                            lastHandle = lastNetworkHandle
-                        )
-                    ) {
-                        return
-                    }
-                    android.util.Log.i("KosherVPN", "Cambio la red fisica por defecto; reestableciendo tunel VPN.")
-                    // ARREGLO 1/9/2026 (V-3): el handle se anota SOLO si el
-                    // reestablecimiento efectivamente ocurrió o quedó agendado.
-                    // 7/11/2026 (B.112): este callback corre en el ConnectivityThread (un hilo CON
-                    // Looper): una excepción acá mataba el proceso. Ver util/CrashNetPolicy.kt.
-                    val reestablecido = try {
-                        restartVpn(handle)
-                    } catch (t: Throwable) {
-                        com.ejemplo.locksuite.util.Safe.report("vpn.onAvailable", t)
-                        false
-                    }
-                    if (reestablecido) {
-                        lastNetworkHandle = handle
-                    }
+                    packetsAtNetworkChange = tunnelPacketsIn.get()
+                    restartHandler.removeCallbacks(checkCaptureAfterNetworkChange)
+                    restartHandler.postDelayed(checkCaptureAfterNetworkChange, NETWORK_CHANGE_CHECK_MS)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: android.net.NetworkCapabilities) {
-                    if (networkCapabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return
-                    val handle = try { network.networkHandle } catch (_: Exception) { 0L }
-                    val isValidated = networkCapabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    if (handle != 0L) {
-                        val prev = validatedByNetworkHandle.put(handle, isValidated)
-                        if (prev != isValidated) {
-                            NetworkForwarder.invalidateUpstreamCache()
-                        }
-                    } else if (isValidated) {
+                    if (network.networkHandle != defaultNetworkHandle) return
+                    val validated = networkCapabilities.hasCapability(
+                        android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                    )
+                    if (validated != defaultNetworkValidated) {
+                        defaultNetworkValidated = validated
                         NetworkForwarder.invalidateUpstreamCache()
                     }
                 }
 
                 override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
-                    if (isVpnOrUnknownNetwork(network)) return
-                    // Los servidores DNS de una red cambian sin que la red cambie. No hace
-                    // falta rehacer el túnel: alcanza con volver a elegir el resolutor.
+                    // Los servidores DNS de una red cambian sin que la red cambie.
                     NetworkForwarder.invalidateUpstreamCache()
                 }
 
                 override fun onLost(network: Network) {
-                    // Al perder la red, el resolutor cacheado deja de servir.
-                    // No borramos lastNetworkHandle para que un onLost/onAvailable espúreo de la misma
-                    // red (mismo handle) durante establish() no simule un cambio de red en bucle.
-                    val lostHandle = try { network.networkHandle } catch (e: Exception) { 0L }
-                    if (lostHandle != 0L) validatedByNetworkHandle.remove(lostHandle)
-                    if (lostHandle == 0L || lostHandle == lastNetworkHandle) {
-                        NetworkForwarder.invalidateUpstreamCache()
+                    if (network.networkHandle == defaultNetworkHandle) {
+                        defaultNetworkHandle = 0L
+                        defaultNetworkValidated = null
                     }
-                    if (lostHandle != 0L && lostHandle == pendingNetworkHandle) {
-                        restartHandler.removeCallbacks(trailingNetworkRestart)
-                        pendingNetworkHandle = 0L
-                    }
+                    NetworkForwarder.invalidateUpstreamCache()
                 }
             }
             connectivityManager.registerDefaultNetworkCallback(callback)
@@ -2150,44 +2104,6 @@ class KosherVpnService : VpnService() {
             // Ignorar: puede fallar si nunca llego a registrarse correctamente.
         }
         networkCallback = null
-    }
-
-    /**
-     * Reestablece el tunel sin depender de que el Watchdog externo lo note.
-     * Tiene un debounce de 8s con trailing-edge restart para no perder el último
-     * cambio de red en una ráfaga rápida (Wi-Fi <-> datos móviles).
-     */
-    private fun restartVpn(newNetworkHandle: Long): Boolean {
-        if (newNetworkHandle == 0L || newNetworkHandle == lastNetworkHandle) return false
-        val isCurrentlyRunning = synchronized(lifecycleLock) { running && !destroyed }
-        if (!isCurrentlyRunning) {
-            if (restartPendingUntilMs > android.os.SystemClock.elapsedRealtime() && newNetworkHandle != 0L) {
-                lastNetworkHandle = newNetworkHandle
-            }
-            return false // La VPN no esta activa; no reiniciar por cuenta propia.
-        }
-
-        val now = android.os.SystemClock.elapsedRealtime()
-        val elapsed = now - lastNetworkRestartAtMs
-        if (elapsed < NETWORK_RESTART_DEBOUNCE_MS) {
-            val remainingMs = (NETWORK_RESTART_DEBOUNCE_MS - elapsed).coerceAtLeast(250L)
-            pendingNetworkHandle = newNetworkHandle
-            restartHandler.removeCallbacks(trailingNetworkRestart)
-            if (!destroyed) {
-                restartHandler.postDelayed(trailingNetworkRestart, remainingMs)
-            }
-            return false
-        }
-        restartHandler.removeCallbacks(trailingNetworkRestart)
-        pendingNetworkHandle = 0L
-        lastNetworkRestartAtMs = now
-
-        // 6/9/2026: antes acá había un `stopVpn(); startVpn()` pegados. Ese par era la
-        // causa raíz de "se cae el internet": ver el comentario largo de scheduleRestart().
-        val transport = describePhysicalTransport(newNetworkHandle)
-        val reason = if (transport != null) "cambio de conectividad ($transport)" else "cambio de conectividad"
-        scheduleRestart(RESTART_SETTLE_MS, reason)
-        return true
     }
 
     /**
@@ -2218,9 +2134,7 @@ class KosherVpnService : VpnService() {
         if (instance === this) instance = null
         com.ejemplo.locksuite.diag.DiagLog.i("vpn", "Servicio VPN destruido (onDestroy)")
         restartHandler.removeCallbacksAndMessages(null)
-        pendingNetworkHandle = 0L
         restartPendingUntilMs = 0L
-        validatedByNetworkHandle.clear()
         if (hotPrefsListenerRegistered) {
             try { mdmPrefs.unregisterOnSharedPreferenceChangeListener(hotPrefsListener) } catch (_: Exception) { }
             hotPrefsListenerRegistered = false

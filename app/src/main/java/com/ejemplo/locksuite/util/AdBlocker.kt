@@ -2,18 +2,18 @@ package com.ejemplo.locksuite.util
 
 import android.content.Context
 import com.ejemplo.locksuite.mdm.HageziListsPolicy
-import java.io.BufferedReader
 import java.io.File
-import java.io.FileReader
-import java.io.InputStreamReader
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 object AdBlocker {
 
-    @Volatile private var blockedSet: Set<String> = emptySet()
+    @Volatile private var blocked: DomainBlockList = DomainBlockList.EMPTY
     @Volatile var isReady: Boolean = false
         private set
-    @Volatile var loadedDomainCount: Int = 0
-        private set
+    val loadedDomainCount: Int get() = blocked.size
+    @Volatile private var loadDone = CountDownLatch(0)
     @Volatile private var isLoading: Boolean = false
     @Volatile private var reloadRequested: Boolean = false
     @Volatile private var lastFailedLoadAtMs: Long = 0L
@@ -30,6 +30,9 @@ object AdBlocker {
      * Parsea una línea de archivo hosts / blocklist.
      * Elimina comentarios en línea `#`, prefijos de sintaxis adblock y valida el dominio
      * incluyendo TLDs con guiones/punycode (`xn--...`).
+     *
+     * Es la referencia legible de las reglas: la carga usa [DomainBlockList], que hace lo mismo
+     * sin crear objetos. `DomainBlockListTest` comprueba que coincidan línea por línea.
      */
     internal fun parseHostLine(rawLine: String): String? {
         val line = rawLine.substringBefore('#').trim()
@@ -88,8 +91,7 @@ object AdBlocker {
                 gamblingFake = prefs.getBoolean(HageziListsPolicy.PREF_GAMBLING_FAKE, HageziListsPolicy.DEFAULT_GAMBLING_FAKE)
             )
             if (activeIds.isEmpty()) {
-                blockedSet = emptySet()
-                loadedDomainCount = 0
+                blocked = DomainBlockList.EMPTY
                 isReady = true
                 lastFailedLoadAtMs = 0L
                 return
@@ -102,6 +104,8 @@ object AdBlocker {
 
             isLoading = true
             reloadRequested = false
+            val done = CountDownLatch(1)
+            loadDone = done
             Thread({
                 var keepGoing = true
                 while (keepGoing) {
@@ -115,6 +119,7 @@ object AdBlocker {
                             keepGoing = false
                         }
                     }
+                    done.countDown()
                 }
             }, "LockSuiteAdBlockerLoad").start()
         }
@@ -130,55 +135,60 @@ object AdBlocker {
                 gamblingFake = prefs.getBoolean(HageziListsPolicy.PREF_GAMBLING_FAKE, HageziListsPolicy.DEFAULT_GAMBLING_FAKE)
             )
             if (activeIds.isEmpty()) {
-                blockedSet = emptySet()
-                loadedDomainCount = 0
+                blocked = DomainBlockList.EMPTY
                 isReady = true
                 lastFailedLoadAtMs = 0L
                 return
             }
 
-            val parsed = HashSet<String>(65_000)
+            val builder = DomainBlockList.Builder(HageziListsPolicy.MAX_TOTAL_DOMAINS)
             val loadedSources = ArrayList<String>(activeIds.size)
 
             for (id in activeIds) {
-                if (parsed.size >= HageziListsPolicy.MAX_TOTAL_DOMAINS) break
-                val reader: BufferedReader? = when (id) {
-                    HageziListsPolicy.LIST_LIGHT -> {
-                        val r2Light = HageziUpdater.localListFile(appContext, id)
-                        val legacyLocal = File(appContext.filesDir, LOCAL_FILENAME)
-                        when {
-                            r2Light.exists() && r2Light.length() > 0L -> BufferedReader(FileReader(r2Light))
-                            legacyLocal.exists() && legacyLocal.length() > 0L -> BufferedReader(FileReader(legacyLocal))
-                            else -> BufferedReader(InputStreamReader(appContext.assets.open(ASSET_FILENAME)))
-                        }
-                    }
-                    else -> {
-                        val f = HageziUpdater.localListFile(appContext, id)
-                        if (f.exists() && f.length() > 0L) BufferedReader(FileReader(f)) else null
-                    }
-                }
-                if (reader == null) continue
-                reader.useLines { lines ->
-                    for (rawLine in lines) {
-                        if (parsed.size >= HageziListsPolicy.MAX_TOTAL_DOMAINS) break
-                        parseHostLine(rawLine)?.let { parsed.add(it) }
-                    }
-                }
+                if (builder.isFull) break
+                val input: InputStream = openList(appContext, id) ?: continue
+                input.use { builder.readFrom(it) }
                 loadedSources.add(id)
             }
 
-            blockedSet = parsed
-            loadedDomainCount = parsed.size
+            val loaded = builder.build()
+            blocked = loaded
             isReady = true
             lastFailedLoadAtMs = 0L
             android.util.Log.i(
                 "AdBlocker",
-                "Listas HaGeZi cargadas ($loadedSources): ${parsed.size} dominios únicos."
+                "Listas HaGeZi cargadas ($loadedSources): ${loaded.size} dominios únicos."
             )
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
+            // Throwable y no Exception: quedarse sin memoria acá no puede tirar abajo la app.
             lastFailedLoadAtMs = monotonicNowMs()
-            android.util.Log.e("AdBlocker", "Error cargando listas HaGeZi: ${e.message}")
+            android.util.Log.e("AdBlocker", "Error cargando listas HaGeZi: ${t.message}")
         }
+    }
+
+    private fun openList(appContext: Context, id: String): InputStream? {
+        val downloaded = HageziUpdater.localListFile(appContext, id)
+        if (downloaded.length() > 0L) return downloaded.inputStream()
+        if (id != HageziListsPolicy.LIST_LIGHT) return null
+        val legacyLocal = File(appContext.filesDir, LOCAL_FILENAME)
+        if (legacyLocal.length() > 0L) return legacyLocal.inputStream()
+        return appContext.assets.open(ASSET_FILENAME)
+    }
+
+    /**
+     * Espera hasta [maxMs] a que termine la PRIMERA carga. Sin esto, las consultas de los
+     * segundos siguientes a prender el equipo salían sin pasar por las listas, y lo que Android
+     * guarda en su memoria de DNS en ese rato queda permitido por horas.
+     */
+    fun awaitFirstLoad(maxMs: Long): Boolean {
+        if (!isReady) {
+            try {
+                loadDone.await(maxMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        return isReady
     }
 
     private fun monotonicNowMs(): Long = try {
@@ -187,32 +197,6 @@ object AdBlocker {
         System.currentTimeMillis()
     }
 
-    /**
-     * Comprueba en tiempo de ejecución si un dominio de consulta DNS debe ser bloqueado.
-     * Implementa la búsqueda eficiente de sufijos en HashSet (O(1)) para no ralentizar el celular.
-     */
-    fun isBlocked(domain: String): Boolean {
-        if (!isReady) return false
-
-        val clean = domain.lowercase(java.util.Locale.ROOT).removeSuffix(".")
-        if (clean.length < 3 || !clean.contains('.')) return false
-
-        // 1. Comprobación directa del dominio completo
-        if (blockedSet.contains(clean)) return true
-
-        // 2. Comprobar sufijos progresivamente sin instanciar colecciones ni joinToString
-        var dotIndex = clean.indexOf('.')
-        while (dotIndex != -1) {
-            val suffix = clean.substring(dotIndex + 1)
-            // Excluimos si solo queda el TLD (sin ningún otro punto, ej: "com")
-            if (!suffix.contains('.')) {
-                break
-            }
-            if (blockedSet.contains(suffix)) {
-                return true
-            }
-            dotIndex = clean.indexOf('.', dotIndex + 1)
-        }
-        return false
-    }
+    /** ¿Está el dominio, o alguno de los que lo contienen, en las listas activas? */
+    fun isBlocked(domain: String): Boolean = isReady && blocked.matches(domain)
 }

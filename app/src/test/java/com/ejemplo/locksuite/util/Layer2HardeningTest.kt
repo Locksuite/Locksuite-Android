@@ -139,21 +139,30 @@ class Layer2HardeningTest {
     }
 
     @Test
-    fun kosherVpn_networkChangeRejectsVpnAndSameHandle() {
-        assertFalse(KosherVpnService.isEligiblePhysicalNetworkChange(hasCaps = false, isVpnTransport = false, handle = 200L, lastHandle = 100L))
-        assertFalse(KosherVpnService.isEligiblePhysicalNetworkChange(hasCaps = true, isVpnTransport = true, handle = 200L, lastHandle = 100L))
-        assertFalse(KosherVpnService.isEligiblePhysicalNetworkChange(hasCaps = true, isVpnTransport = false, handle = 0L, lastHandle = 100L))
-        assertFalse(KosherVpnService.isEligiblePhysicalNetworkChange(hasCaps = true, isVpnTransport = false, handle = 100L, lastHandle = 100L))
-        assertTrue(KosherVpnService.isEligiblePhysicalNetworkChange(hasCaps = true, isVpnTransport = false, handle = 200L, lastHandle = 100L))
+    fun kosherVpn_silenceOnlyCountsWhileTheDeviceIsInUse() {
+        KosherVpnService.resetTelemetryForTest()
+        val enUso = { true }
+        val pantallaApagada = { false }
+
+        assertFalse(KosherVpnService.evaluateSilence(1_000L, 50L, enUso))
+        assertFalse(KosherVpnService.evaluateSilence(200_000L, 50L, enUso))
+        // Entró un paquete: el reloj vuelve a cero.
+        assertFalse(KosherVpnService.evaluateSilence(300_000L, 51L, enUso))
+        assertFalse(KosherVpnService.evaluateSilence(600_000L, 51L, enUso))
+        // Se apagó la pantalla: tampoco cuenta el rato anterior.
+        assertFalse(KosherVpnService.evaluateSilence(650_000L, 51L, pantallaApagada))
+        assertFalse(KosherVpnService.evaluateSilence(1_000_000L, 51L, enUso))
+        // Seis minutos seguidos, en uso y sin un solo paquete: el túnel quedó sordo.
+        assertTrue(KosherVpnService.evaluateSilence(1_010_001L, 51L, enUso))
+        // Avisa una vez y vuelve a medir desde cero.
+        assertFalse(KosherVpnService.evaluateSilence(1_030_000L, 51L, enUso))
     }
 
     @Test
-    fun kosherVpn_trailingRestartPreventsFeedbackLoop() {
-        assertFalse(KosherVpnService.shouldTriggerTrailingRestart(targetHandle = 0L, lastHandle = 100L, livePhysicalHandle = 200L))
-        assertFalse(KosherVpnService.shouldTriggerTrailingRestart(targetHandle = 100L, lastHandle = 100L, livePhysicalHandle = 100L))
-        assertFalse(KosherVpnService.shouldTriggerTrailingRestart(targetHandle = 200L, lastHandle = 100L, livePhysicalHandle = 100L))
-        assertFalse(KosherVpnService.shouldTriggerTrailingRestart(targetHandle = 200L, lastHandle = 100L, livePhysicalHandle = 300L))
-        assertTrue(KosherVpnService.shouldTriggerTrailingRestart(targetHandle = 200L, lastHandle = 100L, livePhysicalHandle = 200L))
-        assertTrue(KosherVpnService.shouldTriggerTrailingRestart(targetHandle = 200L, lastHandle = 100L, livePhysicalHandle = 0L))
+    fun kosherVpn_tunnelIsTriedWithoutIpv6BeforeGivingUp() {
+        val plans = KosherVpnService.TUNNEL_PLANS
+        assertTrue("primero siempre con IPv6", plans.first().ipv6)
+        assertTrue("un kernel sin IPv6 no puede quedar sin filtro", plans.any { !it.ipv6 && it.mtu == 1500 })
+        assertEquals("los que llevan IPv6 van antes", plans.sortedByDescending { it.ipv6 }, plans)
     }
 }
