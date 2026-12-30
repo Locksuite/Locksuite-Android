@@ -17,8 +17,8 @@ import {
     initTheme,
     toggleTheme,
     setTheme
-} from './ui.js?v=2.2.1';
-import { connectAdb, executeAdbShellRaw, initUsbConnectionDaemon, connectManuallyForReboot } from './adb-client.js?v=2.2.1';
+} from './ui.js?v=2.2.2';
+import { connectAdb, executeAdbShellRaw, initUsbConnectionDaemon, connectManuallyForReboot } from './adb-client.js?v=2.2.2';
 import {
     checkAccounts,
     runAccountBypass,
@@ -29,11 +29,12 @@ import {
     startAccountPolling,
     stopAccountPolling,
     toggleAccountPolling
-} from './accounts.js?v=2.2.1';
-import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.2.1';
-import { appState, restoreSessionState, loadPostRebootState } from './state.js?v=2.2.1';
-import { CONFIG } from './config.js?v=2.2.1';
-import { escapeHtml, isCve202548633Patched, canUseSetupStateBypass } from './bypass-logic.js?v=2.2.1';
+} from './accounts.js?v=2.2.2';
+import { checkForUpdates, startDownload, runInstallation, setManualApkFile, resetApkBlob, cancelRebootFlow } from './installer.js?v=2.2.2';
+import { appState, restoreSessionState, loadPostRebootState, markSetupStateTouched } from './state.js?v=2.2.2';
+import { CONFIG } from './config.js?v=2.2.2';
+import { escapeHtml, isCve202548633Patched, evaluateSetupStateCompatibility } from './bypass-logic.js?v=2.2.2';
+import { getSetupHelperDexBytes } from './setup-helper-dex.js?v=2.2.2';
 
 // --- Rescue Banner Management ---
 export function updateRescueBanner() {
@@ -52,8 +53,9 @@ export function updateRescueBanner() {
     const postReboot = loadPostRebootState();
     const hasPostReboot = Boolean(postReboot && postReboot.pending);
     const count = appState.disabledPackages ? appState.disabledPackages.length : 0;
+    const setupTouched = Boolean(appState.setupStateTouched);
 
-    if ((count > 0 || hasPostReboot) && banner && isApplicablePage) {
+    if ((count > 0 || hasPostReboot || setupTouched) && banner && isApplicablePage) {
         banner.style.display = 'flex';
         if (resumeBtn) resumeBtn.style.display = hasPostReboot ? 'inline-flex' : 'none';
         if (hasPostReboot && count > 0) {
@@ -62,6 +64,12 @@ export function updateRescueBanner() {
         } else if (hasPostReboot) {
             if (titleEl) titleEl.textContent = `זוהתה התקנה שנקטעה לפני אתחול`;
             if (descEl) descEl.textContent = `חברו את המכשיר ולחצו "המשך לאחר אתחול" כדי לסיים את הגדרת LockSuite.`;
+        } else if (setupTouched && count > 0) {
+            if (titleEl) titleEl.textContent = `נדרש שחזור רכיבים והגדרה ראשונית (${count} רכיבים)`;
+            if (descEl) descEl.textContent = `ייתכן ש-user_setup_complete נשאר ב-0 ושירותים הושבתו. לחצו "שחזר רכיבים כעת" לתיקון מיידי בלחיצה אחת.`;
+        } else if (setupTouched) {
+            if (titleEl) titleEl.textContent = `זוהה מצב הגדרה ראשונית פתוח (user_setup_complete = 0)`;
+            if (descEl) descEl.textContent = `אם כפתור הבית או ההתראות לא מגיבים, לחצו "שחזר רכיבים כעת" כדי להחזיר את user_setup_complete ל-1 מיד.`;
         } else {
             if (titleEl) titleEl.textContent = `זוהו ${count} רכיבי מערכת מושבתים במכשיר`;
             if (descEl) descEl.textContent = `נמצאו חבילות שהושבתו זמנית (${appState.disabledPackages.join(', ')}). ניתן לשחזרן בלחיצת כפתור.`;
@@ -85,7 +93,12 @@ window.openBypassModal = async () => {
     if (!modal) return;
 
     const sdk = appState.sdkVersion || 0;
-    const canSetup = canUseSetupStateBypass(sdk);
+    const canSetup = evaluateSetupStateCompatibility({
+        sdkVersion: sdk,
+        securityPatch: appState.securityPatch,
+        manufacturer: appState.deviceManufacturer,
+        compatConfig: appState.setupCompatConfig
+    }).allowed;
     const isCvePatched = isCve202548633Patched(sdk, appState.securityPatch);
     const showFallbackRebootNotice = sdk >= 34 && !isCvePatched;
 
@@ -245,16 +258,35 @@ window.emergencyRestoreAccounts = async () => {
     try {
         const dexPath = CONFIG.SETUP_HELPER_DEVICE_PATH || '/data/local/tmp/.locksuite_setup_helper.dex';
         const cur = await executeAdbShellRaw("settings --user 0 get secure user_setup_complete 2>/dev/null || true", "בדיקת user_setup_complete", true, 8000);
-        if ((cur.trimmed || '') === '0') {
+        if ((cur.trimmed || '') === '0' || appState.setupStateTouched) {
+            if ((appState.sdkVersion || 0) >= 31 && appState.adbInstance) {
+                try {
+                    const chkDex = await executeAdbShellRaw(`test -f '${dexPath}' && echo OK || echo MISS`, "בדיקת קובץ עזר", true, 6000);
+                    if (!chkDex.output.includes('OK')) {
+                        const dexBytes = getSetupHelperDexBytes();
+                        const file = new File([dexBytes], 'setup-helper.dex', { type: 'application/octet-stream' });
+                        const sync = await appState.adbInstance.sync();
+                        try {
+                            await sync.push(file, dexPath, 0o644);
+                        } finally {
+                            await sync.quit();
+                        }
+                    }
+                } catch (pushErr) {
+                    console.warn("Emergency SetupHelper push warning:", pushErr);
+                }
+            }
             await executeAdbShellRaw(
-                `settings --user 0 put secure user_setup_complete 1; if [ -f '${dexPath}' ]; then CLASSPATH='${dexPath}' app_process /system/bin com.locksuite.SetupHelper 0; fi; rm -f '${dexPath}' 2>/dev/null || true`,
+                `chmod 0444 '${dexPath}' 2>/dev/null || true; settings --user 0 put secure user_setup_complete 1; if [ -f '${dexPath}' ]; then CLASSPATH='${dexPath}' app_process /system/bin com.locksuite.SetupHelper 0; fi; rm -f '${dexPath}' 2>/dev/null || true`,
                 "שחזור user_setup_complete",
                 true,
-                12000
+                15000
             );
+            markSetupStateTouched(false);
             log("שוחזר מצב הגדרה ראשונית (user_setup_complete = 1).", 'success');
         } else {
             await executeAdbShellRaw(`rm -f '${dexPath}' 2>/dev/null || true`, "ניקוי קובץ עזר", true, 6000);
+            markSetupStateTouched(false);
         }
     } catch (e) {
         console.warn("SetupHelper emergency cleanup warning:", e);
@@ -316,11 +348,16 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('compatibility-notice').style.display = 'block';
     }
 
-    // Check if previous session was interrupted with disabled packages
+    // Check if previous session was interrupted with disabled packages or setup-state
     const restoredCount = restoreSessionState();
-    if (restoredCount > 0) {
+    if (restoredCount > 0 || appState.setupStateTouched) {
         updateRescueBanner();
-        log(`נמצאה הפעלה קודמת שנקטעה: ${restoredCount} רכיבים מושבתים במכשיר.`, 'warn');
+        if (restoredCount > 0) {
+            log(`נמצאה הפעלה קודמת שנקטעה: ${restoredCount} רכיבים מושבתים במכשיר.`, 'warn');
+        }
+        if (appState.setupStateTouched) {
+            log("נמצאה הפעלה קודמת שנגעה ב-user_setup_complete. חברו את המכשיר ולחצו 'שחזר רכיבים כעת' לווידוא/תיקון.", 'warn');
+        }
     }
 
     // Close modals on ESC

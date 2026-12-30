@@ -1,7 +1,7 @@
-import { appState, saveSessionState, clearSessionState, restoreSessionState } from './state.js?v=2.2.1';
-import { executeAdbCommand, executeAdbShellRaw, wait, checkDeviceMdmAndPackageStatus } from './adb-client.js?v=2.2.1';
-import { log, showToast, updateStatusBadge, navigateTo } from './ui.js?v=2.2.1';
-import { CONFIG, PROTECTED_PACKAGES, KNOWN_OFFENDERS, ACCOUNT_PKG_MAP } from './config.js?v=2.2.1';
+import { appState, saveSessionState, clearSessionState, restoreSessionState } from './state.js?v=2.2.2';
+import { executeAdbCommand, executeAdbShellRaw, wait, checkDeviceMdmAndPackageStatus } from './adb-client.js?v=2.2.2';
+import { log, showToast, updateStatusBadge, navigateTo } from './ui.js?v=2.2.2';
+import { CONFIG, PROTECTED_PACKAGES, KNOWN_OFFENDERS, ACCOUNT_PKG_MAP } from './config.js?v=2.2.2';
 import {
     VALID_PKG_RE,
     escapeHtml,
@@ -11,8 +11,9 @@ import {
     resolvePackageForAccountType,
     buildBypassPlan,
     isCve202548633Patched,
-    canUseSetupStateBypass
-} from './bypass-logic.js?v=2.2.1';
+    canUseSetupStateBypass,
+    evaluateSetupStateCompatibility
+} from './bypass-logic.js?v=2.2.2';
 
 // --- Modern Standard CDN-Delivered Brand Logos & Material 3 System ---
 function brandLogo(cdnUrl, fallbackM3Icon, altText, fallbackClass = '') {
@@ -678,7 +679,12 @@ export async function getBypassPreview() {
     const activeAccounts = parseActiveAccounts(rawDump);
     const isSdk14 = (appState.sdkVersion || 0) >= 34;
     const isSdk16 = (appState.sdkVersion || 0) >= 36;
-    const canSetupBypass = canUseSetupStateBypass(appState.sdkVersion);
+    const canSetupBypass = evaluateSetupStateCompatibility({
+        sdkVersion: appState.sdkVersion,
+        securityPatch: appState.securityPatch,
+        manufacturer: appState.deviceManufacturer,
+        compatConfig: appState.setupCompatConfig
+    }).allowed;
     const isCvePatched = isCve202548633Patched(appState.sdkVersion, appState.securityPatch);
     const isXiaomiDevice = /xiaomi|redmi|poco/i.test(appState.deviceManufacturer || '');
 
@@ -780,7 +786,7 @@ function renderSecondaryUsersBox(secondaryUsers) {
                 <span class="material-symbols-rounded">warning</span>
                 <div>
                     <strong>זוהו ${secondaryUsers.length === 1 ? 'משתמש משני 1' : `${secondaryUsers.length} משתמשים משניים`} במכשיר</strong>
-                    <div class="secondary-users-sub">Android חוסמת הגדרת Device Owner כשקיימים משתמשים נוספים (Dual Messenger, תיקייה מאובטחת, פרופיל עבודה או מרחב פרטי).</div>
+                    <div class="secondary-users-sub">Android חוסמת הגדרת Device Owner כשקיימים משתמשים נוספים (Dual Messenger, תיקייה מאובטחת, פרופיל עבודה או מרחב פרטי). <strong>שימו לב: מחיקת משתמש משני מוחקת את הנתונים והצ'אטים שבתוך אותו פרופיל משני (המשתמש הראשי אינו נפגע).</strong></div>
                 </div>
             </div>
             <div class="secondary-users-list">${rows}</div>
@@ -830,7 +836,12 @@ export async function checkAccounts({ silentRefresh = false } = {}) {
         ]);
         const accounts = parseActiveAccounts(rawDump);
         const sdk = appState.sdkVersion || 0;
-        const canSetupBypass = canUseSetupStateBypass(sdk);
+        const canSetupBypass = evaluateSetupStateCompatibility({
+            sdkVersion: sdk,
+            securityPatch: appState.securityPatch,
+            manufacturer: appState.deviceManufacturer,
+            compatConfig: appState.setupCompatConfig
+        }).allowed;
         const isCvePatched = isCve202548633Patched(sdk, appState.securityPatch);
         const isSdk14To15Unpatched = sdk >= 34 && !isCvePatched;
         const releaseLabel = appState.androidRelease || (sdk >= 37 ? '17' : (sdk >= 36 ? '16' : (sdk >= 34 ? '14/15' : '')));

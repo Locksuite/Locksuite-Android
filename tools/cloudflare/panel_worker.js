@@ -65,7 +65,7 @@ function defaultCacheControl(key) {
     lower === "firebase-config.js" ||
     lower === "version.txt" ||
     lower === "instalar_locksuite.bat" ||
-    (lower.startsWith("installer/") && (lower.endsWith(".html") || lower.endsWith(".js") || lower.endsWith(".css")))
+    (lower.startsWith("installer/") && (lower.endsWith(".html") || lower.endsWith(".js") || lower.endsWith(".css") || lower.endsWith(".json")))
   ) {
     return "no-cache, must-revalidate";
   }

@@ -1,6 +1,6 @@
 // js/ui.js
-import { appState, clearSessionState } from './state.js?v=2.2.1';
-import { CONFIG } from './config.js?v=2.2.1';
+import { appState, clearSessionState } from './state.js?v=2.2.2';
+import { CONFIG } from './config.js?v=2.2.2';
 
 let logLineCount = 0;
 

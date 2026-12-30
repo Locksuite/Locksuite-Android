@@ -368,8 +368,74 @@ export function isCve202548633Patched(sdkVersion = 0, securityPatch = '') {
     return false;
 }
 
+export const DEFAULT_SETUP_COMPAT_CONFIG = Object.freeze({
+    version: 1,
+    setupStateEnabled: true,
+    minSdk: 31,
+    blockedRules: []
+});
+
 export function canUseSetupStateBypass(sdkVersion = 0) {
     return (Number(sdkVersion) || 0) >= 31;
+}
+
+export function evaluateSetupStateCompatibility({
+    sdkVersion = 0,
+    securityPatch = '',
+    manufacturer = '',
+    compatConfig = null
+} = {}) {
+    const sdk = Number(sdkVersion) || 0;
+    const patchMatch = String(securityPatch || '').trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    const patch = patchMatch ? patchMatch[1] : '';
+    const mfr = String(manufacturer || '').trim().toLowerCase();
+
+    const cfg = (compatConfig && typeof compatConfig === 'object' && !Array.isArray(compatConfig))
+        ? compatConfig
+        : DEFAULT_SETUP_COMPAT_CONFIG;
+
+    const minSdk = Number.isInteger(cfg.minSdk) && cfg.minSdk >= 31 ? cfg.minSdk : 31;
+    if (sdk < minSdk) {
+        return { allowed: false, reason: 'sdk_too_low', ruleId: '' };
+    }
+    if (cfg.setupStateEnabled === false) {
+        return { allowed: false, reason: 'disabled_by_kill_switch', ruleId: 'global' };
+    }
+
+    const rules = Array.isArray(cfg.blockedRules) ? cfg.blockedRules : [];
+    for (const rule of rules) {
+        if (!rule || typeof rule !== 'object' || Array.isArray(rule)) continue;
+
+        const hasMfr = rule.manufacturer !== undefined && rule.manufacturer !== null && rule.manufacturer !== '';
+        const hasMinSdk = Number.isInteger(rule.minSdk);
+        const hasMaxSdk = Number.isInteger(rule.maxSdk);
+        const hasMinPatch = typeof rule.minSecurityPatch === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rule.minSecurityPatch.trim());
+        const hasMaxPatch = typeof rule.maxSecurityPatch === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rule.maxSecurityPatch.trim());
+        if (!hasMfr && !hasMinSdk && !hasMaxSdk && !hasMinPatch && !hasMaxPatch) continue;
+
+        if (hasMfr) {
+            const list = Array.isArray(rule.manufacturer) ? rule.manufacturer : [rule.manufacturer];
+            const mfrMatched = list.some(item => {
+                const token = String(item || '').trim().toLowerCase();
+                if (!token) return false;
+                if (token === '*') return true;
+                return mfr.includes(token);
+            });
+            if (!mfrMatched) continue;
+        }
+        if (hasMinSdk && sdk < rule.minSdk) continue;
+        if (hasMaxSdk && sdk > rule.maxSdk) continue;
+        if (hasMinPatch && (!patch || patch < rule.minSecurityPatch.trim())) continue;
+        if (hasMaxPatch && (!patch || patch > rule.maxSecurityPatch.trim())) continue;
+
+        return {
+            allowed: false,
+            reason: String(rule.reason || 'blocked_by_compat_rule'),
+            ruleId: String(rule.id || '')
+        };
+    }
+
+    return { allowed: true, reason: 'allowed', ruleId: '' };
 }
 
 export function shouldAttemptLevel3Reboot({
@@ -469,6 +535,18 @@ export function buildAtomicSetupBypassCommand({
         `ORIG=$(settings --user "$UID_VAL" get secure user_setup_complete 2>/dev/null | tr -d '\\r\\n')`,
         `[ "$ORIG" = "0" ] || ORIG="1"`,
         `printf 'LS_ORIG=%s\\n' "$ORIG"`,
+        // Non-mutating Dry-Run Step 1: verify `settings put secure` permission without changing state.
+        `DRY_PUT=$(settings --user "$UID_VAL" put secure user_setup_complete "$ORIG" 2>&1); DRY_PUT_RC=$?`,
+        `DRY_PUT_FLAT=$(printf '%s' "$DRY_PUT" | tr '\\r\\n' '  ')`,
+        `printf 'LS_DRY_PUT_RC=%s\\nLS_DRY_PUT=%s\\n' "$DRY_PUT_RC" "$DRY_PUT_FLAT"`,
+        `case "$DRY_PUT" in *[Ee]xception*|*[Ee]rror*|*[Dd]enied*|*SECURITY*) DRY_PUT_BAD=1 ;; *) DRY_PUT_BAD=0 ;; esac`,
+        `if [ "$DRY_PUT_RC" -ne 0 ] || [ "$DRY_PUT_BAD" -eq 1 ]; then printf 'LS_STAGE=DRY_PUT_FAIL\\n'; rm -f "$DEX" 2>/dev/null || true; exit 0; fi`,
+        // Non-mutating Dry-Run Step 2: verify SetupHelper DEX + Binder call while state is still ORIG.
+        `DRY_H=$(CLASSPATH="$DEX" app_process /system/bin com.locksuite.SetupHelper "$UID_VAL" 2>&1); DRY_H_RC=$?`,
+        `DRY_H_FLAT=$(printf '%s' "$DRY_H" | tr '\\r\\n' '  ')`,
+        `case "$DRY_H" in *"LOCKSUITE_SETUP_OK:$UID_VAL"*) DRY_H_OK=1 ;; *) DRY_H_OK=0 ;; esac`,
+        `printf 'LS_DRY_H_RC=%s\\nLS_DRY_H_OK=%s\\nLS_DRY_H=%s\\n' "$DRY_H_RC" "$DRY_H_OK" "$DRY_H_FLAT"`,
+        `if [ "$DRY_H_RC" -ne 0 ] || [ "$DRY_H_OK" -ne 1 ]; then printf 'LS_STAGE=DRY_HELPER_FAIL\\n'; rm -f "$DEX" 2>/dev/null || true; exit 0; fi`,
         `PUT0=$(settings --user "$UID_VAL" put secure user_setup_complete 0 2>&1); PUT0_RC=$?`,
         `PUT0_FLAT=$(printf '%s' "$PUT0" | tr '\\r\\n' '  ')`,
         `printf 'LS_PUT0_RC=%s\\nLS_PUT0=%s\\n' "$PUT0_RC" "$PUT0_FLAT"`,
@@ -502,6 +580,9 @@ export function parseAtomicSetupBypassOutput(rawOutput) {
 
     const orig = getField('LS_ORIG') || '1';
     const stageRaw = getField('LS_STAGE').toUpperCase();
+    const dryPut = getField('LS_DRY_PUT');
+    const dryHelper = getField('LS_DRY_H');
+    const dryHelperOkField = getField('LS_DRY_H_OK');
     const put0 = getField('LS_PUT0');
     const f1 = getField('LS_F1');
     const f1OkField = getField('LS_F1_OK');
@@ -513,7 +594,9 @@ export function parseAtomicSetupBypassOutput(rawOutput) {
     const dpmRc = dpmRcStr !== '' ? parseInt(dpmRcStr, 10) : -1;
 
     let stage = 'unknown';
-    if (stageRaw === 'PUT0_FAIL') stage = 'put0_fail';
+    if (stageRaw === 'DRY_PUT_FAIL') stage = 'dry_put_fail';
+    else if (stageRaw === 'DRY_HELPER_FAIL') stage = 'dry_helper_fail';
+    else if (stageRaw === 'PUT0_FAIL') stage = 'put0_fail';
     else if (stageRaw === 'HELPER_FAIL') stage = 'helper_fail';
     else if (stageRaw === 'DPM_ATTEMPTED') stage = 'dpm_attempted';
 
@@ -527,14 +610,16 @@ export function parseAtomicSetupBypassOutput(rawOutput) {
 
     const restorePutHasError = /exception|error|denied|security/i.test(restorePut) ||
         (restorePutRcStr !== '' && parseInt(restorePutRcStr, 10) !== 0);
+    const dryHelperOk = dryHelperOkField === '1' || dryHelper.includes('LOCKSUITE_SETUP_OK:');
     const f1Ok = f1OkField === '1' || f1.includes('LOCKSUITE_SETUP_OK:');
     const f2Ok = f2OkField === '1' || f2.includes('LOCKSUITE_SETUP_OK:');
 
-    const restoredOk = stage === 'put0_fail'
+    const touchedSetupState = !(stage === 'dry_put_fail' || stage === 'dry_helper_fail' || stage === 'put0_fail');
+    const restoredOk = !touchedSetupState
         ? true
         : (f2Ok && !restorePutHasError);
 
-    const isXiaomiSecurityBlock = stage === 'put0_fail' &&
+    const isXiaomiSecurityBlock = (stage === 'dry_put_fail' || stage === 'put0_fail') &&
         /securityexception|permission|write_secure_settings|denied/i.test(raw);
 
     const ok = stage === 'dpm_attempted' &&
@@ -544,6 +629,10 @@ export function parseAtomicSetupBypassOutput(rawOutput) {
         ok,
         orig,
         stage,
+        dryPut,
+        dryHelper,
+        dryHelperOk,
+        touchedSetupState,
         put0,
         f1,
         f1Ok,

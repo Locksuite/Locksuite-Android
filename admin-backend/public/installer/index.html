@@ -16,7 +16,7 @@
         rel="stylesheet" />
 
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="css/styles.css?v=2.2.1">
+    <link rel="stylesheet" href="css/styles.css?v=2.2.2">
 
     <!-- Anti-flash Theme Init -->
     <script>
@@ -274,6 +274,10 @@
                             <div class="list-item">
                                 <div class="icon"><span class="material-symbols-rounded">person_remove</span></div> בחרו
                                 כל חשבון פעיל (Google, Samsung וכו') והקישו "הסר חשבון"
+                            </div>
+                            <div class="list-item" style="font-size: 0.85rem; opacity: 0.92;">
+                                <div class="icon"><span class="material-symbols-rounded">info</span></div>
+                                <span>הסרת חשבון מההגדרות <strong>אינה מוחקת</strong> צ'אטים ב-WhatsApp או תמונות מקומיות (ניתן להתחבר מחדש מיד בסיום ההתקנה). לעומת זאת, מחיקת <strong>משתמש משני</strong> (כגון Dual Messenger או תיקייה מאובטחת) כן מוחקת את המידע שבתוך אותו פרופיל משני.</span>
                             </div>
                             <div class="manual-action-row">
                                 <button class="btn btn-tonal" type="button" onclick="openDeviceAccountSettings()">
@@ -690,7 +694,7 @@
                         <strong>מצב מהיר (Android 12–17) — ללא השבתת אפליקציות וללא אתחול</strong>
                     </div>
                     <p>
-                        LockSuite מבצעת רענון אטומי וקצר (~שנייה אחת) של דגל ההגדרה הראשונית במכשיר דרך Binder (<code>forceUpdateUserSetupComplete</code>), מגדירה Device Owner, ומשחזרת את הדגל מיד באותה פקודה. אף חשבון או אפליקציה לא נמחקים ולא מושבתים.
+                        לפני כל שינוי, LockSuite מבצעת <strong>בדיקה יבשה בטוחה (Dry-Run)</strong> כדי לוודא שההרשאות ו-Binder תקינים מבלי לגעת במצב המכשיר. רק אם הבדיקה עוברת, היא מרעננת זמנית (~שנייה אחת) את <code>user_setup_complete</code> דרך <code>forceUpdateUserSetupComplete</code>, מגדירה Device Owner, ומשחזרת מיד באותה פקודה. אף חשבון או אפליקציה לא נמחקים ולא מושבתים.
                     </p>
                 </div>
 
@@ -823,6 +827,10 @@
                     </div>
                 </div>
                 <div class="console-actions">
+                    <button class="btn-console-tool" type="button" onclick="emergencyRestoreAccounts()" title="שחזור רכיבים ו-user_setup_complete=1">
+                        <span class="material-symbols-rounded">settings_backup_restore</span>
+                        <span>תיקון חירום</span>
+                    </button>
                     <button class="btn-console-tool" type="button" onclick="clearConsoleLog()" title="נקה יומן">
                         <span class="material-symbols-rounded">delete_sweep</span>
                         <span>נקה</span>
@@ -865,8 +873,8 @@
     <!-- Snackbar for Notifications -->
     <div id="snackbar"></div>
 
-    <script src="js/webadb.js?v=2.2.1"></script>
-    <script type="module" src="js/main.js?v=2.2.1"></script>
+    <script src="js/webadb.js?v=2.2.2"></script>
+    <script type="module" src="js/main.js?v=2.2.2"></script>
 
 </body>
 

@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-30",
+  "setupStateEnabled": true,
+  "minSdk": 31,
+  "blockedRules": []
+}

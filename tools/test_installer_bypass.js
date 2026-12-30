@@ -577,12 +577,13 @@ async function main() {
         return logic.parseAtomicSetupBypassOutput(`${res.stdout || ''}\n${res.stderr || ''}`);
     }
 
-    test('atomic Setup-State command succeeds end-to-end in POSIX sh (happy path + stubs)', () => {
+    test('atomic Setup-State command runs Dry-Run (put ORIG + helper) before put 0 on happy path', () => {
         const parsed = runAtomicWithStubs(`
             chmod() { return 0; }
             rm() { return 0; }
             settings() {
                 if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                printf 'LS_TRACE_SETTINGS=%s\\n' "$5"
                 return 0;
             }
             app_process() {
@@ -597,12 +598,63 @@ async function main() {
         assert.strictEqual(parsed.ok, true);
         assert.strictEqual(parsed.stage, 'dpm_attempted');
         assert.strictEqual(parsed.dpmCode, 'success');
+        assert.strictEqual(parsed.dryHelperOk, true);
+        assert.strictEqual(parsed.touchedSetupState, true);
         assert.strictEqual(parsed.f1Ok, true);
         assert.strictEqual(parsed.f2Ok, true);
         assert.strictEqual(parsed.restoredOk, true);
+        assert.ok(parsed.rawOutput.indexOf('LS_DRY_PUT_RC=0') < parsed.rawOutput.indexOf('LS_PUT0_RC=0'));
+        assert.ok(parsed.rawOutput.indexOf('LS_DRY_H_OK=1') < parsed.rawOutput.indexOf('LS_PUT0_RC=0'));
     });
 
-    test('atomic Setup-State command handles multiline ART warnings on F1 and F2', () => {
+    test('atomic Setup-State command aborts in Dry-Run DRY_PUT_FAIL (Xiaomi) without touching put 0 or app_process', () => {
+        const parsed = runAtomicWithStubs(`
+            chmod() { return 0; }
+            rm() { return 0; }
+            settings() {
+                if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                if [ "$5" = "0" ]; then echo "FORBIDDEN_PUT0" >&2; return 99; fi
+                echo "java.lang.SecurityException: Permission denial: writing to settings requires:android.permission.WRITE_SECURE_SETTINGS" >&2
+                return 255;
+            }
+            app_process() { echo "FORBIDDEN_HELPER" >&2; return 99; }
+            dpm() { echo "FORBIDDEN_DPM" >&2; return 99; }
+        `);
+        assert.strictEqual(parsed.ok, false);
+        assert.strictEqual(parsed.stage, 'dry_put_fail');
+        assert.strictEqual(parsed.isXiaomiSecurityBlock, true);
+        assert.strictEqual(parsed.touchedSetupState, false);
+        assert.strictEqual(parsed.restoredOk, true);
+        assert.ok(!parsed.rawOutput.includes('FORBIDDEN_PUT0'));
+        assert.ok(!parsed.rawOutput.includes('FORBIDDEN_HELPER'));
+        assert.ok(!parsed.rawOutput.includes('FORBIDDEN_DPM'));
+    });
+
+    test('atomic Setup-State command aborts in Dry-Run DRY_HELPER_FAIL (Knox/future patch) without touching put 0 or dpm', () => {
+        const parsed = runAtomicWithStubs(`
+            chmod() { return 0; }
+            rm() { return 0; }
+            settings() {
+                if [ "$3" = "get" ]; then echo "1"; return 0; fi
+                if [ "$5" = "0" ]; then echo "FORBIDDEN_PUT0" >&2; return 99; fi
+                return 0;
+            }
+            app_process() {
+                echo "LOCKSUITE_SETUP_ERR:java.lang.SecurityException:blocked by OEM" >&2
+                return 1
+            }
+            dpm() { echo "FORBIDDEN_DPM" >&2; return 99; }
+        `);
+        assert.strictEqual(parsed.ok, false);
+        assert.strictEqual(parsed.stage, 'dry_helper_fail');
+        assert.strictEqual(parsed.dryHelperOk, false);
+        assert.strictEqual(parsed.touchedSetupState, false);
+        assert.strictEqual(parsed.restoredOk, true);
+        assert.ok(!parsed.rawOutput.includes('FORBIDDEN_PUT0'));
+        assert.ok(!parsed.rawOutput.includes('FORBIDDEN_DPM'));
+    });
+
+    test('atomic Setup-State command handles multiline ART warnings on Dry-Run, F1 and F2', () => {
         const parsed = runAtomicWithStubs(`
             chmod() { return 0; }
             rm() { return 0; }
@@ -622,29 +674,17 @@ async function main() {
             }
         `);
         assert.strictEqual(parsed.ok, true);
+        assert.strictEqual(parsed.dryHelperOk, true);
         assert.strictEqual(parsed.f1Ok, true);
         assert.strictEqual(parsed.f2Ok, true);
         assert.strictEqual(parsed.restoredOk, true);
     });
 
-    test('atomic Setup-State command handles Xiaomi PUT0 SecurityException', () => {
+    test('atomic Setup-State command restores user_setup_complete on transient live F1 failure after Dry-Run passes', () => {
         const parsed = runAtomicWithStubs(`
-            chmod() { return 0; }
-            rm() { return 0; }
-            settings() {
-                if [ "$3" = "get" ]; then echo "1"; return 0; fi
-                echo "java.lang.SecurityException: Permission denial: writing to settings requires:android.permission.WRITE_SECURE_SETTINGS" >&2
-                return 255;
-            }
-        `);
-        assert.strictEqual(parsed.ok, false);
-        assert.strictEqual(parsed.stage, 'put0_fail');
-        assert.strictEqual(parsed.isXiaomiSecurityBlock, true);
-        assert.strictEqual(parsed.restoredOk, true);
-    });
-
-    test('atomic Setup-State command restores user_setup_complete on helper failure', () => {
-        const parsed = runAtomicWithStubs(`
+            COUNT_FILE="/tmp/ls_helper_cnt_$$"
+            echo 0 > "$COUNT_FILE"
+            trap 'command rm -f "$COUNT_FILE"' EXIT
             chmod() { return 0; }
             rm() { return 0; }
             settings() {
@@ -652,8 +692,15 @@ async function main() {
                 return 0;
             }
             app_process() {
-                echo "LOCKSUITE_SETUP_ERR:java.lang.SecurityException:denied" >&2
-                return 1
+                C=$(cat "$COUNT_FILE")
+                C=$((C + 1))
+                echo "$C" > "$COUNT_FILE"
+                if [ "$C" -eq 2 ]; then
+                    echo "LOCKSUITE_SETUP_ERR:java.lang.SecurityException:denied" >&2
+                    return 1
+                fi
+                echo "LOCKSUITE_SETUP_OK:$3"
+                return 0
             }
             dpm() {
                 echo "SHOULD_NOT_RUN"
@@ -662,8 +709,11 @@ async function main() {
         `);
         assert.strictEqual(parsed.ok, false);
         assert.strictEqual(parsed.stage, 'helper_fail');
+        assert.strictEqual(parsed.dryHelperOk, true);
         assert.strictEqual(parsed.f1Ok, false);
-        assert.strictEqual(parsed.restoredOk, false);
+        assert.strictEqual(parsed.f2Ok, true);
+        assert.strictEqual(parsed.touchedSetupState, true);
+        assert.strictEqual(parsed.restoredOk, true);
         assert.ok(!parsed.dpmOutput.includes('SHOULD_NOT_RUN'));
     });
 
@@ -719,14 +769,82 @@ async function main() {
         assert.strictEqual(p.rawOutput, 'unexpected shell failure');
     });
 
+    // 14b. Kill-switch compatibility evaluator
+    test('evaluateSetupStateCompatibility enforces SDK, global kill-switch, manufacturer, patch range, and ignores empty rules', () => {
+        assert.deepStrictEqual(
+            logic.evaluateSetupStateCompatibility({ sdkVersion: 30, securityPatch: '2025-10-01', manufacturer: 'Google' }),
+            { allowed: false, reason: 'sdk_too_low', ruleId: '' }
+        );
+        assert.deepStrictEqual(
+            logic.evaluateSetupStateCompatibility({ sdkVersion: 36, securityPatch: '2026-01-01', manufacturer: 'Google', compatConfig: null }),
+            { allowed: true, reason: 'allowed', ruleId: '' }
+        );
+        assert.deepStrictEqual(
+            logic.evaluateSetupStateCompatibility({
+                sdkVersion: 36,
+                securityPatch: '2026-01-01',
+                manufacturer: 'Google',
+                compatConfig: { setupStateEnabled: false, minSdk: 31, blockedRules: [] }
+            }),
+            { allowed: false, reason: 'disabled_by_kill_switch', ruleId: 'global' }
+        );
+        const cfg = {
+            setupStateEnabled: true,
+            minSdk: 31,
+            blockedRules: [
+                { id: 'empty-ignored' },
+                {
+                    id: 'samsung-mar-2027',
+                    manufacturer: ['Samsung'],
+                    minSdk: 36,
+                    minSecurityPatch: '2027-03-01',
+                    reason: 'knox_patch_blocked'
+                }
+            ]
+        };
+        assert.strictEqual(
+            logic.evaluateSetupStateCompatibility({ sdkVersion: 36, securityPatch: '2027-03-05', manufacturer: 'samsung', compatConfig: cfg }).allowed,
+            false
+        );
+        assert.strictEqual(
+            logic.evaluateSetupStateCompatibility({ sdkVersion: 36, securityPatch: '2027-03-05', manufacturer: 'samsung', compatConfig: cfg }).ruleId,
+            'samsung-mar-2027'
+        );
+        assert.strictEqual(
+            logic.evaluateSetupStateCompatibility({ sdkVersion: 36, securityPatch: '2026-12-01', manufacturer: 'samsung', compatConfig: cfg }).allowed,
+            true
+        );
+        assert.strictEqual(
+            logic.evaluateSetupStateCompatibility({ sdkVersion: 36, securityPatch: '2027-03-05', manufacturer: 'Google', compatConfig: cfg }).allowed,
+            true
+        );
+    });
+
+    // 14c. setup-compat.json schema and webadb.js fixes
+    test('setup-compat.json has valid schema and webadb.js contains sendQueue + seq chaining fixes', () => {
+        const compatPath = path.resolve(__dirname, '../admin-backend/public/installer/setup-compat.json');
+        const compat = JSON.parse(fs.readFileSync(compatPath, 'utf8'));
+        assert.strictEqual(typeof compat.setupStateEnabled, 'boolean');
+        assert.strictEqual(compat.setupStateEnabled, true);
+        assert.strictEqual(Number.isInteger(compat.minSdk) && compat.minSdk >= 31, true);
+        assert.strictEqual(Array.isArray(compat.blockedRules), true);
+
+        const webadbPath = path.resolve(__dirname, '../admin-backend/public/installer/js/webadb.js');
+        const webadbSrc = fs.readFileSync(webadbPath, 'utf8');
+        assert.ok(webadbSrc.includes('this._sendQueue = Promise.resolve();'), 'webadb.js missing _sendQueue');
+        assert.ok(webadbSrc.includes('return this.device.close();'), 'webadb.js close() should return promise');
+        assert.ok(webadbSrc.includes('seq = seq.then(() => device.send(data));'), 'webadb.js missing seq chaining');
+        assert.ok(webadbSrc.includes('message.data.byteOffset !== 0'), 'webadb.js missing ArrayBufferView slicing');
+    });
+
     // 15. ES module cache-busting consistency across installer
-    test('installer index.html and JS imports all share uniform ?v=2.2.1 cache tag', () => {
+    test('installer index.html and JS imports all share uniform ?v=2.2.2 cache tag', () => {
         const installerDir = path.resolve(__dirname, '../admin-backend/public/installer');
-        const expectedVer = 'v=2.2.1';
+        const expectedVer = 'v=2.2.2';
         const indexHtml = fs.readFileSync(path.join(installerDir, 'index.html'), 'utf8');
-        assert.ok(indexHtml.includes(`css/styles.css?${expectedVer}`), 'index.html missing styles.css?v=2.2.1');
-        assert.ok(indexHtml.includes(`js/webadb.js?${expectedVer}`), 'index.html missing webadb.js?v=2.2.1');
-        assert.ok(indexHtml.includes(`js/main.js?${expectedVer}`), 'index.html missing main.js?v=2.2.1');
+        assert.ok(indexHtml.includes(`css/styles.css?${expectedVer}`), 'index.html missing styles.css?v=2.2.2');
+        assert.ok(indexHtml.includes(`js/webadb.js?${expectedVer}`), 'index.html missing webadb.js?v=2.2.2');
+        assert.ok(indexHtml.includes(`js/main.js?${expectedVer}`), 'index.html missing main.js?v=2.2.2');
 
         const jsDir = path.join(installerDir, 'js');
         const importRe = /from\s+['"](\.\/[^'"]+\.js(?:\?[^'"]*)?)['"]/g;

@@ -42,6 +42,7 @@
 
 	Adb.WebUSB.Transport = function(device) {
 		this.device = device;
+		this._sendQueue = Promise.resolve();
 
 		if (Adb.Opt.debug)
 			console.log(this);
@@ -65,7 +66,7 @@
 	};
 
 	Adb.WebUSB.Transport.prototype.close = function() {
-		this.device.close();
+		return this.device.close();
 	};
 
 	Adb.WebUSB.Transport.prototype.reset = function() {
@@ -78,7 +79,10 @@
 		if (Adb.Opt.dump)
 			hexdump(new DataView(data), "" + ep + "==> ");
 
-		return this.device.transferOut(ep, data);
+		const run = () => this.device.transferOut(ep, data);
+		const p = this._sendQueue.then(run, run);
+		this._sendQueue = p.catch(() => {});
+		return p;
 	};
 
 	Adb.WebUSB.Transport.prototype.receive = function(ep, len) {
@@ -296,7 +300,11 @@
 				let encoder = new TextEncoder();
 				data = encoder.encode(message.data).buffer;
 			} else if (ArrayBuffer.isView(message.data)) {
-				data = message.data.buffer;
+				if (message.data.byteOffset !== 0 || message.data.byteLength !== message.data.buffer.byteLength) {
+					data = message.data.buffer.slice(message.data.byteOffset, message.data.byteOffset + message.data.byteLength);
+				} else {
+					data = message.data.buffer;
+				}
 			} else {
 				data = message.data;
 			}
@@ -319,7 +327,7 @@
 
 		let seq = device.send(header);
 		if (len > 0)
-			seq.then(() => device.send(data));
+			seq = seq.then(() => device.send(data));
 		return seq;
 	};
 

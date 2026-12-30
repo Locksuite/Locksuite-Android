@@ -14,6 +14,8 @@ export const CONFIG = {
     ADB_HEARTBEAT_INTERVAL_MS: 4000,
     ON_DEVICE_SNAPSHOT_PATH: "/data/local/tmp/.locksuite_authgate",
     SETUP_HELPER_DEVICE_PATH: "/data/local/tmp/.locksuite_setup_helper.dex",
+    SETUP_COMPAT_URL: "./setup-compat.json",
+    SETUP_COMPAT_TIMEOUT_MS: 2500,
     ACCOUNT_POLL_INTERVAL_MS: 3000,
     REBOOT_RECONNECT_TIMEOUT_MS: 120000,
     BOOT_COMPLETE_TIMEOUT_MS: 120000,
@@ -26,6 +28,31 @@ export const CONFIG = {
         "https://locksuite-nueva.web.app/locksuite-latest.apk"
     ]
 };
+
+export async function loadSetupCompatConfig() {
+    if (typeof fetch !== 'function') return null;
+    if (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:') {
+        return null;
+    }
+    const url = `${CONFIG.SETUP_COMPAT_URL || './setup-compat.json'}?t=${Date.now()}`;
+    const timeoutMs = CONFIG.SETUP_COMPAT_TIMEOUT_MS || 2500;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+        const resp = await fetch(url, {
+            cache: 'no-store',
+            ...(controller ? { signal: controller.signal } : {})
+        });
+        if (!resp || !resp.ok) return null;
+        const data = await resp.json();
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+        return data;
+    } catch (_) {
+        return null;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
 
 // Packages that must NEVER be disabled
 export const PROTECTED_PACKAGES = [

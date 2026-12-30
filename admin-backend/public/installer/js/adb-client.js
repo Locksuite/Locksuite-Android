@@ -1,7 +1,7 @@
-import { appState, restoreSessionState, saveSessionState } from './state.js?v=2.2.1';
-import { log, showToast, updateStatusBadge, notifyDeviceDisconnected, notifyDevicePluggedIn, hideDisconnectAlert } from './ui.js?v=2.2.1';
-import { ADB_ERRORS, CONFIG } from './config.js?v=2.2.1';
-import { VALID_PKG_RE, isDeviceUnlockedFromDumps, isCve202548633Patched, canUseSetupStateBypass } from './bypass-logic.js?v=2.2.1';
+import { appState, restoreSessionState, saveSessionState, markSetupStateTouched } from './state.js?v=2.2.2';
+import { log, showToast, updateStatusBadge, notifyDeviceDisconnected, notifyDevicePluggedIn, hideDisconnectAlert } from './ui.js?v=2.2.2';
+import { ADB_ERRORS, CONFIG, loadSetupCompatConfig } from './config.js?v=2.2.2';
+import { VALID_PKG_RE, isDeviceUnlockedFromDumps, isCve202548633Patched, canUseSetupStateBypass, evaluateSetupStateCompatibility } from './bypass-logic.js?v=2.2.2';
 
 // Helper to wait
 export const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -417,17 +417,47 @@ export async function checkDeviceIntegrity() {
             else appState.sdkVersion = 29;
         }
 
+        appState.setupCompatConfig = await loadSetupCompatConfig();
+        const setupCompat = evaluateSetupStateCompatibility({
+            sdkVersion: appState.sdkVersion,
+            securityPatch: appState.securityPatch,
+            manufacturer: appState.deviceManufacturer,
+            compatConfig: appState.setupCompatConfig
+        });
+
         const patchLabel = appState.securityPatch ? `, אבטחה ${appState.securityPatch}` : '';
         const isPatchedCve = isCve202548633Patched(appState.sdkVersion, appState.securityPatch);
         if (appState.sdkVersion >= 36) {
-            log(`זוהה Android ${appState.androidRelease || '16+'} (SDK ${appState.sdkVersion}${patchLabel}). זמין מצב עקיפה מהיר ללא השבתת אפליקציות וללא אתחול (Setup-State). שימו לב: ב-Android 16/17 יש לוודא ש-Advanced Protection Mode כבוי (עלול לחסום USB ושירות נגישות).`, 'info');
+            const compatNote = setupCompat.allowed
+                ? 'זמין מצב עקיפה מהיר עם בדיקה יבשה (Dry-Run) ללא השבתת אפליקציות וללא אתחול (Setup-State).'
+                : `מצב עקיפה מהיר מושבת זמנית לפי כלל תאימות (${setupCompat.reason}) — מומלצת הסרה ידנית עם מעקב אוטומטי או QR.`;
+            log(`זוהה Android ${appState.androidRelease || '16+'} (SDK ${appState.sdkVersion}${patchLabel}). ${compatNote} שימו לב: ב-Android 16/17 יש לוודא ש-Advanced Protection Mode כבוי (עלול לחסום USB ושירות נגישות).`, 'info');
         } else if (canUseSetupStateBypass(appState.sdkVersion)) {
+            const compatNote = setupCompat.allowed
+                ? 'זמין מצב עקיפה מהיר עם בדיקה יבשה (Dry-Run) ללא השבתת אפליקציות וללא אתחול.'
+                : `מצב עקיפה מהיר מושבת זמנית לפי כלל תאימות (${setupCompat.reason}).`;
             const backportNote = isPatchedCve
-                ? ' זוהה עדכון אבטחה CVE-2025-48633 (>= 2025-12-01), לכן אתחול רענון אינו נדרש/זמין — נשתמש במצב המהיר ללא השבתת אפליקציות.'
+                ? ' זוהה עדכון אבטחה CVE-2025-48633 (>= 2025-12-01), לכן אתחול רענון אינו נדרש/זמין.'
                 : '';
-            log(`זוהה Android ${appState.androidRelease || '12–15'} (SDK ${appState.sdkVersion}${patchLabel}). זמין מצב עקיפה מהיר ללא השבתת אפליקציות וללא אתחול.${backportNote}`, 'info');
+            log(`זוהה Android ${appState.androidRelease || '12–15'} (SDK ${appState.sdkVersion}${patchLabel}). ${compatNote}${backportNote}`, 'info');
         } else {
             log(`גרסת מערכת זוהתה: Android ${appState.androidRelease || ''} (SDK ${appState.sdkVersion}${patchLabel})`, 'info');
+        }
+
+        // Check if user_setup_complete was left stuck at 0 from an interrupted session
+        try {
+            const setupValRes = await executeAdbShellRaw(
+                "settings --user 0 get secure user_setup_complete 2>/dev/null || true",
+                "בדיקת user_setup_complete",
+                true,
+                8000
+            );
+            if ((setupValRes.trimmed || '') === '0') {
+                markSetupStateTouched(true);
+                log("אזהרה: זוהה user_setup_complete = 0 במכשיר. לחצו על 'שחזר רכיבים כעת' כדי להחזירו ל-1 מיד.", 'warn');
+            }
+        } catch (setupChkErr) {
+            console.warn("user_setup_complete check warning:", setupChkErr);
         }
 
         // Check on-device authgate recovery snapshot (merges with localStorage)

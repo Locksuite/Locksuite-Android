@@ -10,6 +10,7 @@ export const appState = {
     androidRelease: "", // Track Android release string (e.g. "14", "15")
     securityPatch: "", // Track ro.build.version.security_patch (e.g. "2025-12-01")
     setupStateTouched: false, // Track whether SetupHelper touched user_setup_complete
+    setupCompatConfig: null, // Optional kill-switch compatibility rules loaded from setup-compat.json
     deviceManufacturer: "", // Track device manufacturer
     deviceModel: "", // Track connected device model name
     deviceSerial: "", // Track WebUSB serial for post-reboot reconnect
@@ -32,6 +33,21 @@ export const appState = {
     activeMdmComponent: null
 };
 
+const SETUP_STATE_TOUCHED_KEY = 'mdm_setup_state_touched';
+
+export function markSetupStateTouched(touched) {
+    appState.setupStateTouched = Boolean(touched);
+    try {
+        if (appState.setupStateTouched) {
+            localStorage.setItem(SETUP_STATE_TOUCHED_KEY, '1');
+        } else {
+            localStorage.removeItem(SETUP_STATE_TOUCHED_KEY);
+        }
+    } catch (e) {
+        console.error("Failed to persist setup state flag", e);
+    }
+}
+
 export function saveSessionState() {
     try {
         if (appState.disabledPackages.length > 0) {
@@ -46,6 +62,9 @@ export function saveSessionState() {
 
 export function restoreSessionState() {
     try {
+        if (localStorage.getItem(SETUP_STATE_TOUCHED_KEY) === '1') {
+            appState.setupStateTouched = true;
+        }
         const saved = localStorage.getItem('mdm_disabled_packages');
         if (saved) {
             const parsed = JSON.parse(saved);
@@ -122,6 +141,7 @@ export function clearSessionState() {
     clearPostRebootState();
     try {
         localStorage.removeItem('mdm_disabled_packages');
+        localStorage.removeItem(SETUP_STATE_TOUCHED_KEY);
     } catch (e) {
         console.error("Failed to clear session state", e);
     }

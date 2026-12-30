@@ -1,6 +1,6 @@
 # Guía completa: Instalar un MDM (Device Owner) cuando hay cuentas en Android
 
-> **Última actualización:** 22/12/2026 (`B.166` — instalador web `/installer/` `v=2.2.0`)  
+> **Última actualización:** 30/12/2026 (`B.166` — instalador web `/installer/` `v=2.2.2`: Dry-Run previo, kill-switch `setup-compat.json`, fixes WebUSB y rescate de 1 clic)  
 > **Alcance:** Diferencias reales verificadas en el código fuente oficial de AOSP (`android-11.0.0_r1` → `android-17.0.0_r2`, incluyendo `android-security-13.0.0_r33`, `14.0.0_r32`, `15.0.0_r20`, `16.0.0_r11` y `android16-qpr2-release`), auditoría de `DO Studio`, mecanismo **`forceUpdateUserSetupComplete(int)`** e implementación exacta en **LockSuite MDM**.
 
 ---
@@ -30,14 +30,14 @@ hay dos bloqueos distintos:
 
 ## 2. Tabla comparativa real entre versiones de Android (AOSP 11–17)
 
-| Versión de Android | SDK | Parche `CVE-2025-48633` (`getAllAccountsForSystemProcess`) | ¿`forceUpdateUserSetupComplete` acepta `SHELL_UID` sin `ro.debuggable=1`? | ¿Funciona `pm disable-user` + reinicio? | Método principal en LockSuite (`/installer/` `v=2.2.0`) |
+| Versión de Android | SDK | Parche `CVE-2025-48633` (`getAllAccountsForSystemProcess`) | ¿`forceUpdateUserSetupComplete` acepta `SHELL_UID` sin `ro.debuggable=1`? | ¿Funciona `pm disable-user` + reinicio? | Método principal en LockSuite (`/installer/` `v=2.2.2`) |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **Android ≤ 11** | ≤ 30 | No | **No** (en API 30 exige `isBuildDebuggable()`) | Sí (sin reinicio) | **Nivel 3:** `pm disable-user --user 0` → `dpm set-device-owner` → `pm enable` |
-| **Android 12–13** *(sin parche)* | 31–33 | No (`13.0.0_r33` = `False`) | **Sí** (solo pide `MANAGE_PROFILE_AND_DEVICE_OWNERS`) | Sí (sin reinicio) | **Nivel 2:** *Setup-State* atómico (`~1s`, sin deshabilitar apps) → fallback Nivel 3 |
-| **Android 14–15** *(parche < `2025-12-01`)* | 34–35 | **No** | **Sí** | Sí (con **1 reinicio + desbloqueo**) | **Nivel 2:** *Setup-State* atómico → fallback Nivel 3 → **Nivel 4** (reinicio) |
-| **Android 14–15** *(parche ≥ `2025-12-01`)* | 34–35 | **Sí** (`14.0.0_r32` y `15.0.0_r20` = `True`) | **Sí** | **No** (bloqueado por el backport) | **Nivel 2:** *Setup-State* atómico → fallback manual con **auto-polling en vivo** / QR |
-| **Android 16** *(parcheado `r4`+, `security-r9`+, `QPR2`+)* | 36 | **Sí** (`16.0.0_r11` = `True`) | **Sí** | **No** | **Nivel 2:** *Setup-State* atómico → fallback manual con **auto-polling en vivo** / QR |
-| **Android 17** (`android-17.0.0_r2`) | 37 | **Sí** (de base) | **Sí** (verificado en `android-17.0.0_r2`) | **No** | **Nivel 2:** *Setup-State* atómico → fallback manual con **auto-polling en vivo** / QR |
+| **Android 12–13** *(sin parche)* | 31–33 | No en AOSP (`13.0.0_r33` = `False`); **algunos OEMs backportearon `CVE-2025-48633` en Android 13** (`SDK 33 >= 2025-12-01`) | **Sí** (solo pide `MANAGE_PROFILE_AND_DEVICE_OWNERS`) | Sí (sin reinicio si no tiene parche OEM) | **Nivel 2:** Dry-Run + *Setup-State* atómico (`~1s`) → fallback Nivel 3 (si no parcheado) / auto-polling |
+| **Android 14–15** *(parche < `2025-12-01`)* | 34–35 | **No** | **Sí** | Sí (con **1 reinicio + desbloqueo**) | **Nivel 2:** Dry-Run + *Setup-State* atómico → fallback Nivel 3 → **Nivel 4** (reinicio) |
+| **Android 14–15** *(parche ≥ `2025-12-01`)* | 34–35 | **Sí** (`14.0.0_r32` y `15.0.0_r20` = `True`) | **Sí** | **No** (bloqueado por el backport) | **Nivel 2:** Dry-Run + *Setup-State* atómico → fallback manual con **auto-polling en vivo** / QR |
+| **Android 16** *(parcheado `r4`+, `security-r9`+, `QPR2`+)* | 36 | **Sí** (`16.0.0_r11` = `True`) | **Sí** | **No** | **Nivel 2:** Dry-Run + *Setup-State* atómico → fallback manual con **auto-polling en vivo** / QR |
+| **Android 17** (`android-17.0.0_r2`) | 37 | **Sí** (de base) | **Sí** (verificado en `android-17.0.0_r2`) | **No** | **Nivel 2:** Dry-Run + *Setup-State* atómico → fallback manual con **auto-polling en vivo** / QR |
 
 > **Corrección crítica respecto a la guía `v=2.1.1`:** `CVE-2025-48633` (boletín `2025-12-01`, incluido en el catálogo KEV de CISA) **sí fue backporteado a Android 14 y Android 15** (y algunos OEMs como Samsung también lo listaron en Android 13). Por eso el corte real del truco viejo de `pm disable-user` + reinicio no es solo `SDK >= 36`, sino también **`SDK 33–35` con `ro.build.version.security_patch >= 2025-12-01`**.
 
@@ -134,11 +134,16 @@ Verificado línea por línea en `android-12.0.0_r1` hasta `android-17.0.0_r2`:
 
 ---
 
-## 4. Arquitectura implementada en LockSuite (`/installer/` `v=2.2.0`)
+## 4. Arquitectura implementada en LockSuite (`/installer/` `v=2.2.2`)
+
+- **Pre-chequeo *Dry-Run* antes de tocar `0`:** dentro de la misma transacción shell atómica, antes de escribir `user_setup_complete = 0`, el instalador prueba `settings --user 0 put secure user_setup_complete "$ORIG"` (sin mutar estado) y `SetupHelper 0` mientras el equipo sigue en `1`. Si Xiaomi, Knox o un parche futuro bloquean cualquiera de los dos, aborta en `DRY_PUT_FAIL` / `DRY_HELPER_FAIL` sin haber puesto jamás el equipo en `0`.
+- **Kill-switch liviano (`setup-compat.json`):** permite apagar Nivel 2 globalmente o por fabricante/SDK/parche sin redeployar JS (con fallback local offline si no responde en `2,5 s`).
+- **Fixes WebUSB (`webadb.js`):** cola `_sendQueue`, `return this.device.close()`, slice seguro de `ArrayBufferView` y `seq = seq.then(...)` para evitar errores `transferOut` bajo ráfagas de comandos.
+- **Rescate de 1 clic persistido:** `mdm_setup_state_touched` en `localStorage` + detección automática de `user_setup_complete = 0` al conectar + botón «תיקון חירום» en la consola que repone `user_setup_complete = 1` y re-empuja `SetupHelper` si falta.
 
 ```mermaid
 flowchart TD
-    A["Conectar por WebUSB"] --> B["Leer SDK, release, fabricante, security_patch y snapshot"]
+    A["Conectar por WebUSB"] --> B["Leer SDK, release, fabricante, security_patch, setup-compat.json y snapshot"]
     B --> C{"Otro MDM activo?"}
     C -- "Si" --> X1["Detener: requiere reseteo de fabrica"]
     C -- "No" --> D{"Usuarios secundarios? (pm list users)"}
@@ -148,12 +153,12 @@ flowchart TD
     E -- "Si" --> F["Confirmar modal Bypass (aviso AAPM en Android 16/17)"]
     F --> H["Descargar, subir e instalar APK (cuentas intactas)"]
     H --> L1["Nivel 1: dpm set-device-owner directo"]
-    L1 -- "Success" --> P["Verificar DO + permisos + append accesibilidad + lanzar app"]
-    L1 -- "accounts_present" --> Q2{"SDK >= 31 (Android 12-17)?"}
-    Q2 -- "Si" --> L2["Nivel 2: Subir setup-helper.dex (0444) y correr transaccion atomica Setup-State"]
+    L1 -- "Success" --> P["Verificar DO + permisos (incl. MANAGE_EXTERNAL_STORAGE) + append accesibilidad + lanzar app"]
+    L1 -- "accounts_present" --> Q2{"SDK >= 31 y permitido por setup-compat.json?"}
+    Q2 -- "Si" --> L2["Nivel 2: Subir setup-helper.dex (0444) -> Dry-Run (put ORIG + Helper) -> transaccion atomica Setup-State"]
     L2 -- "Success" --> P
     L2 -- "Falla" --> Q3{"CVE-2025-48633 parcheado? (SDK >= 36 o SDK 33-35 >= 2025-12-01)"}
-    Q2 -- "No (Android <= 11)" --> L3["Nivel 3: pm disable-user --user 0 + snapshot doble"]
+    Q2 -- "No" --> L3["Nivel 3: pm disable-user --user 0 + snapshot doble"]
     Q3 -- "Si" --> X3["NO deshabilitar ni reiniciar: aviso exacto + Abrir Ajustes con auto-polling en vivo / QR"]
     Q3 -- "No" --> L3
     L3 --> L3T["Reintentar dpm set-device-owner"]
@@ -178,17 +183,18 @@ Cuando el técnico toca **פתח הגדרות חשבונות במכשיר** (o c
 | `tools/setup-helper/src/com/locksuite/SetupHelper.java` | Helper Java mínimo que invoca `IDevicePolicyManager.forceUpdateUserSetupComplete(int)` vía Binder/reflexión. |
 | `tools/build_setup_helper.py` | Compila el `.dex` (`javac --release 8` + `d8 --min-api 24`), valida header/tamaño/SHA-256 y genera el módulo JS embebido (`--check`). |
 | `admin-backend/public/installer/assets/setup-helper.dex` | Binario compilado (**2.996 bytes**). |
+| `admin-backend/public/installer/setup-compat.json` | Configuración liviana de compatibilidad / kill-switch (`setupStateEnabled`, `minSdk`, `blockedRules`) servida con `no-cache`. |
 | `admin-backend/public/installer/js/setup-helper-dex.js` | Módulo ES con el DEX en Base64 (evita bloqueos de ISP/NetFree sobre archivos `.dex`). |
-| `admin-backend/public/installer/js/bypass-logic.js` | Lógica pura: `isCve202548633Patched`, `canUseSetupStateBypass`, `shouldAttemptLevel3Reboot` (con `securityPatch`), `buildAtomicSetupBypassCommand`, `parseAtomicSetupBypassOutput`, usuarios secundarios, `query-services`, plan de bypass, merge de accesibilidad y `escapeHtml`. |
-| `admin-backend/public/installer/js/config.js` | `SETUP_HELPER_DEVICE_PATH`, `ACCOUNT_POLL_INTERVAL_MS`, `ON_DEVICE_SNAPSHOT_PATH`, timeouts y `PROTECTED_PACKAGES`. |
-| `admin-backend/public/installer/js/state.js` | `securityPatch`, `setupStateTouched`, estado de bypass/reinicio y persistencia post-reinicio (TTL 30 min). |
-| `admin-backend/public/installer/js/adb-client.js` | Lectura de `ro.build.version.security_patch`, logs diferenciados Android 12–17 + AAPM, detención limpia de polling al desconectar y reconexión WebUSB. |
-| `admin-backend/public/installer/js/accounts.js` | UI unificada Android 12–17, `startAccountPolling`/`stopAccountPolling`/`toggleAccountPolling`, `openDeviceAccountSettings` con auto-continuación, usuarios secundarios y `restoreAccounts` verificado. |
-| `admin-backend/public/installer/js/installer.js` | `runSetupStateBypass` (permisos `0o444` + `finally` de emergencia), **cascada de 4 niveles**, aviso AAPM en accesibilidad si Android 16/17 bloquea el setting y manejo de error Xiaomi *"Ajustes de seguridad"*. |
-| `admin-backend/public/installer/js/main.js` | Handlers de polling, modal unificado Android 12–17 (`#bypass-setup-state-notice` + aviso Xiaomi + fallback reinicio solo 14/15 sin parche) y limpieza de `user_setup_complete` en rescate de emergencia. |
+| `admin-backend/public/installer/js/bypass-logic.js` | Lógica pura: `evaluateSetupStateCompatibility`, `isCve202548633Patched`, `canUseSetupStateBypass`, `shouldAttemptLevel3Reboot`, `buildAtomicSetupBypassCommand` (con Dry-Run), `parseAtomicSetupBypassOutput`, usuarios secundarios, `query-services`, plan de bypass, merge de accesibilidad y `escapeHtml`. |
+| `admin-backend/public/installer/js/config.js` | `SETUP_HELPER_DEVICE_PATH`, `SETUP_COMPAT_URL`, `loadSetupCompatConfig()`, `ACCOUNT_POLL_INTERVAL_MS`, `ON_DEVICE_SNAPSHOT_PATH`, timeouts y `PROTECTED_PACKAGES`. |
+| `admin-backend/public/installer/js/state.js` | `securityPatch`, `setupStateTouched` persistido (`markSetupStateTouched`), `setupCompatConfig`, estado de bypass/reinicio y persistencia post-reinicio (TTL 30 min). |
+| `admin-backend/public/installer/js/adb-client.js` | Lectura de `ro.build.version.security_patch`, carga de `setup-compat.json`, chequeo de `user_setup_complete=0` al conectar, logs diferenciados Android 12–17 + AAPM, detención limpia de polling al desconectar y reconexión WebUSB. |
+| `admin-backend/public/installer/js/accounts.js` | UI unificada Android 12–17, `evaluateSetupStateCompatibility`, `startAccountPolling`/`stopAccountPolling`/`toggleAccountPolling`, `openDeviceAccountSettings` con auto-continuación, advertencia explícita de usuarios secundarios y `restoreAccounts` verificado. |
+| `admin-backend/public/installer/js/installer.js` | `runSetupStateBypass` (permisos `0o444` + Dry-Run + `finally` de emergencia), **cascada de 4 niveles**, `MANAGE_EXTERNAL_STORAGE`, aviso AAPM en accesibilidad y manejo de error Xiaomi *"Ajustes de seguridad"*. |
+| `admin-backend/public/installer/js/main.js` | Handlers de polling, modal unificado Android 12–17 (`#bypass-setup-state-notice` + aviso Xiaomi + fallback reinicio solo 14/15 sin parche) y rescate de emergencia que re-empuja `SetupHelper` si falta. |
 | `admin-backend/public/installer/js/ui.js` | Detiene polling al salir de `#page-accounts` o reiniciar flujo. |
-| `admin-backend/public/installer/index.html` & `css/styles.css` | Versión `v=2.2.0`, avisos AAPM, barra de auto-polling en vivo y caja Setup-State (tema oscuro y claro M3). |
-| `tools/test_installer_bypass.js` | Suite unitaria Node (incluye `security_patch`, comando atómico, parser, Xiaomi block e integridad SHA-256 del `.dex`). |
+| `admin-backend/public/installer/index.html` & `css/styles.css` | Versión `v=2.2.2`, avisos AAPM, aclaración de datos en remoción manual, botón «תיקון חירום» en consola, barra de auto-polling en vivo y caja Setup-State (tema oscuro y claro M3). |
+| `tools/test_installer_bypass.js` | Suite unitaria Node (incluye Dry-Run en POSIX `sh`, kill-switch, `setup-compat.json`, `webadb.js`, `security_patch`, comando atómico, parser, Xiaomi block e integridad SHA-256 del `.dex`). |
 
 ---
 

@@ -1,6 +1,6 @@
 // js/installer.js
-import { appState, savePostRebootState, clearPostRebootState } from './state.js?v=2.2.1';
-import { CONFIG } from './config.js?v=2.2.1';
+import { appState, savePostRebootState, clearPostRebootState, markSetupStateTouched } from './state.js?v=2.2.2';
+import { CONFIG, loadSetupCompatConfig } from './config.js?v=2.2.2';
 import {
     executeAdbCommand,
     executeAdbShellRaw,
@@ -10,20 +10,21 @@ import {
     waitForUsbReconnectAndConnect,
     waitForBootCompleted,
     waitForScreenUnlock
-} from './adb-client.js?v=2.2.1';
-import { log, showToast, updateProgress, navigateTo, resetMilestones, updateMilestone, setInstallHeroState, clearConsoleLog, setPhonePanelState } from './ui.js?v=2.2.1';
-import { restoreAccounts, disableAuthenticatorsForInstall, getSecondaryUsers } from './accounts.js?v=2.2.1';
+} from './adb-client.js?v=2.2.2';
+import { log, showToast, updateProgress, navigateTo, resetMilestones, updateMilestone, setInstallHeroState, clearConsoleLog, setPhonePanelState } from './ui.js?v=2.2.2';
+import { restoreAccounts, disableAuthenticatorsForInstall, getSecondaryUsers } from './accounts.js?v=2.2.2';
 import {
     escapeHtml,
     classifyDpmError,
     isCve202548633Patched,
     canUseSetupStateBypass,
+    evaluateSetupStateCompatibility,
     shouldAttemptLevel3Reboot,
     buildAtomicSetupBypassCommand,
     parseAtomicSetupBypassOutput,
     mergeAccessibilityServices
-} from './bypass-logic.js?v=2.2.1';
-import { getSetupHelperDexBytes } from './setup-helper-dex.js?v=2.2.1';
+} from './bypass-logic.js?v=2.2.2';
+import { getSetupHelperDexBytes } from './setup-helper-dex.js?v=2.2.2';
 
 let activeRebootAbort = null;
 let isInstalling = false;
@@ -603,9 +604,10 @@ export async function grantAllAppPermissions(pkg = CONFIG.TARGET_PACKAGE) {
         { cmd: `dumpsys deviceidle whitelist +${pkg}`, desc: "החרגה מחסכון בסוללה (deviceidle whitelist)" },
         { cmd: `cmd deviceidle whitelist +${pkg}`, desc: "החרגה מחסכון בסוללה (cmd deviceidle whitelist)" },
 
-        // 9. Storage permissions (Android 9 and below)
+        // 9. Storage permissions (Android 9 and below + All files access for WhatsAppMediaCleaner)
         { cmd: `pm grant ${pkg} android.permission.WRITE_EXTERNAL_STORAGE`, desc: "הרשאת כתיבה לאחסון (WRITE_EXTERNAL_STORAGE)" },
-        { cmd: `pm grant ${pkg} android.permission.READ_EXTERNAL_STORAGE`, desc: "הרשאת קריאה מאחסון (READ_EXTERNAL_STORAGE)" }
+        { cmd: `pm grant ${pkg} android.permission.READ_EXTERNAL_STORAGE`, desc: "הרשאת קריאה מאחסון (READ_EXTERNAL_STORAGE)" },
+        { cmd: `appops set ${pkg} MANAGE_EXTERNAL_STORAGE allow`, desc: "הרשאת גישה לקבצים (MANAGE_EXTERNAL_STORAGE)" }
     ];
 
     for (const task of permissionTasks) {
@@ -688,17 +690,19 @@ async function runSetupStateBypass(pkg = CONFIG.TARGET_PACKAGE, admin = CONFIG.D
             userId
         });
 
-        appState.setupStateTouched = true;
+        markSetupStateTouched(true);
         const res = await executeAdbShellRaw(atomicCmd, "הגדרת Device Owner במצב מהיר (Setup-State)", true, 35000);
         parsed = parseAtomicSetupBypassOutput(res.output);
         if (parsed.restoredOk) {
-            appState.setupStateTouched = false;
+            markSetupStateTouched(false);
         }
         if (!parsed.ok) {
             const rawSnippet = parsed.rawOutput ? parsed.rawOutput.slice(0, 600) : '';
             const diagParts = [
                 `stage=${parsed.stage}`,
                 `dpmCode=${parsed.dpmCode}`,
+                parsed.dryPut ? `dryPut=${parsed.dryPut}` : '',
+                parsed.dryHelper ? `dryH=${parsed.dryHelper}` : '',
                 parsed.put0 ? `put0=${parsed.put0}` : '',
                 parsed.f1 ? `f1=${parsed.f1}` : '',
                 parsed.dpmOutput ? `dpm=${parsed.dpmOutput}` : '',
@@ -719,7 +723,7 @@ async function runSetupStateBypass(pkg = CONFIG.TARGET_PACKAGE, admin = CONFIG.D
                     true,
                     15000
                 );
-                appState.setupStateTouched = false;
+                markSetupStateTouched(false);
             } catch (recErr) {
                 console.error("Emergency Setup-State restore failed:", recErr);
             }
@@ -987,12 +991,26 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
                 log("Device Owner הופעל בהצלחה (שלב 1 — ישיר)!", 'success');
             } else if (doRes.code === 'accounts_present' || doRes.code === 'cant_set_owner') {
                 let setupBypassFailure = null;
+                if (!appState.setupCompatConfig) {
+                    appState.setupCompatConfig = await loadSetupCompatConfig();
+                }
                 const isCvePatched = isCve202548633Patched(appState.sdkVersion, appState.securityPatch);
-                const triedSetupState = canUseSetupStateBypass(appState.sdkVersion);
+                const setupCompat = evaluateSetupStateCompatibility({
+                    sdkVersion: appState.sdkVersion,
+                    securityPatch: appState.securityPatch,
+                    manufacturer: appState.deviceManufacturer,
+                    compatConfig: appState.setupCompatConfig
+                });
+                const triedSetupState = setupCompat.allowed;
+
+                if (!triedSetupState && canUseSetupStateBypass(appState.sdkVersion)) {
+                    log(`שלב 2 (Setup-State) דולג לפי כלל תאימות (${setupCompat.reason}${setupCompat.ruleId ? `: ${setupCompat.ruleId}` : ''}).`, 'warn');
+                }
 
                 // Level 2: Setup-State bypass (forceUpdateUserSetupComplete) on Android 12–17 (SDK >= 31).
+                // Includes a non-mutating Dry-Run pre-check BEFORE ever writing user_setup_complete=0.
                 // Non-destructive (0 apps disabled, 0 data deleted, 0 reboots), so ALWAYS try automatically
-                // regardless of appState.bypassMode. Must run with authenticators enabled so
+                // when allowed by setup-compat.json. Must run with authenticators enabled so
                 // hasIncompatibleAccountsOnAnyUser() remains true (bypasses CVE-2025-48633).
                 if (triedSetupState) {
                     if (appState.disabledPackages.length > 0) {
@@ -1000,8 +1018,8 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
                         await restoreAccounts();
                     }
 
-                    log("זוהו חשבונות פעילים. שלב 2: מפעיל מצב מהיר (Setup-State) ללא השבתת אפליקציות וללא אתחול...", 'info');
-                    setInstallHeroState('running', "מגדיר Device Owner במצב מהיר (שלב 2/4)...", "ללא מחיקה, ללא השבתת אפליקציות וללא אתחול", 82);
+                    log("זוהו חשבונות פעילים. שלב 2: מבצע בדיקה יבשה (Dry-Run) ומצב מהיר (Setup-State) ללא השבתת אפליקציות וללא אתחול...", 'info');
+                    setInstallHeroState('running', "מגדיר Device Owner במצב מהיר (שלב 2/4)...", "בדיקה יבשה בטוחה — ללא מחיקה וללא אתחול", 82);
                     updateProgress(0.82);
 
                     try {
@@ -1021,7 +1039,9 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
                                 log("אזהרה: לא אומת שחזור user_setup_complete — אם כפתור הבית או ההתראות לא מגיבים, בצעו הפעלה מחדש למכשיר.", 'warn');
                             }
                             if (setupRes.isXiaomiSecurityBlock) {
-                                log("שלב 2 נחסם על ידי אבטחת Xiaomi/HyperOS: יש להפעיל 'ניפוי באגים ב-USB (הגדרות אבטחה)' באפשרויות מפתחים.", 'warn');
+                                log("שלב 2 נעצר בבדיקה יבשה (ללא שינוי במכשיר) עקב אבטחת Xiaomi/HyperOS: יש להפעיל 'ניפוי באגים ב-USB (הגדרות אבטחה)' באפשרויות מפתחים.", 'warn');
+                            } else if (setupRes.stage === 'dry_helper_fail') {
+                                log(`שלב 2 נעצר בבדיקה יבשה (ללא שינוי במצב המכשיר): ${setupRes.dryHelper || setupRes.rawOutput || 'שגיאת Binder'}`, 'warn');
                             } else if (setupRes.stage === 'helper_fail') {
                                 log(`שלב 2 לא נתמך במכשיר זה (helper): ${setupRes.f1 || setupRes.rawOutput || 'שגיאת Binder'}`, 'warn');
                             } else if (
@@ -1031,7 +1051,7 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
                             ) {
                                 doRes = { ok: false, code: setupRes.dpmCode, raw: setupRes.dpmOutput };
                             } else {
-                                log(`שלב 2 לא הצליח (${setupRes.stage} / ${setupRes.dpmCode}): ${setupRes.dpmOutput || setupRes.put0 || setupRes.f1 || setupRes.rawOutput || 'ללא פירוט'}`, 'warn');
+                                log(`שלב 2 לא הצליח (${setupRes.stage} / ${setupRes.dpmCode}): ${setupRes.dpmOutput || setupRes.dryPut || setupRes.dryHelper || setupRes.put0 || setupRes.f1 || setupRes.rawOutput || 'ללא פירוט'}`, 'warn');
                             }
                         }
                     } catch (setupErr) {
@@ -1042,7 +1062,7 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
 
                 // Level 3 & 4: Temporarily disable authenticators (fallback only on unpatched builds when bypassMode is enabled)
                 if (!doRes.ok && (doRes.code === 'accounts_present' || doRes.code === 'cant_set_owner')) {
-                    const setupDetail = setupBypassFailure?.dpmOutput || setupBypassFailure?.f1 || setupBypassFailure?.put0 || setupBypassFailure?.rawOutput || '';
+                    const setupDetail = setupBypassFailure?.dpmOutput || setupBypassFailure?.dryHelper || setupBypassFailure?.dryPut || setupBypassFailure?.f1 || setupBypassFailure?.put0 || setupBypassFailure?.rawOutput || '';
                     if (isCvePatched) {
                         if (setupBypassFailure?.isXiaomiSecurityBlock) {
                             throw new Error("מכשיר Xiaomi/HyperOS חסם את שלב 2 כי 'ניפוי באגים ב-USB (הגדרות אבטחה)' כבוי. הפעילו אפשרות זו באפשרויות מפתחים ונסו שוב, או הסירו חשבונות ידנית.");
