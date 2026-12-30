@@ -207,6 +207,14 @@ abstract class SafeShoppingActivity : ComponentActivity() {
     private var protectedImagesCount by mutableIntStateOf(0)
     private var showShieldDialog by mutableStateOf(false)
     private var webViewKey by mutableIntStateOf(0)
+    private var pageGone by mutableStateOf(false)
+    private val pageCrashes = ArrayList<Long>()
+
+    /** Última página pedida (la anota un hilo del WebView). Para distinguirla de sus recursos. */
+    @Volatile private var lastPageUrl: String? = null
+
+    /** Ventana auxiliar de los enlaces que piden abrirse aparte. Nunca se muestra. */
+    private var popupWebView: WebView? = null
 
     private val stateChangedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -273,6 +281,7 @@ abstract class SafeShoppingActivity : ComponentActivity() {
             stateReceiverRegistered = false
         }
         flushCookies()
+        closePopup()
         activeWebView?.let { destroyWebView(it, removeFromParent = true) }
         activeWebView = null
         bgExecutor.shutdownNow()
@@ -465,6 +474,17 @@ abstract class SafeShoppingActivity : ComponentActivity() {
         try { wv.destroy() } catch (_: Throwable) {}
     }
 
+    private fun closePopup() {
+        popupWebView?.let { destroyWebView(it) }
+        popupWebView = null
+    }
+
+    private fun reopenPage() {
+        pageGone = false
+        hasLoadError = false
+        webViewKey++
+    }
+
     private fun notifyBlockedLink(rawUrl: String?) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastBlockToastAt < BLOCK_TOAST_DEBOUNCE_MS) return
@@ -546,8 +566,12 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                 if (setupState == SetupState.READY) {
                     IconButton(
                         onClick = {
-                            hasLoadError = false
-                            activeWebView?.loadUrl(startUrl())
+                            if (pageGone) {
+                                reopenPage()
+                            } else {
+                                hasLoadError = false
+                                activeWebView?.loadUrl(startUrl())
+                            }
                         },
                         modifier = Modifier.size(40.dp)
                     ) {
@@ -560,8 +584,12 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                     }
                     IconButton(
                         onClick = {
-                            hasLoadError = false
-                            activeWebView?.reload()
+                            if (pageGone) {
+                                reopenPage()
+                            } else {
+                                hasLoadError = false
+                                activeWebView?.reload()
+                            }
                         },
                         modifier = Modifier.size(40.dp)
                     ) {
@@ -615,7 +643,14 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                             onRetry = { finish() }
                         )
                     }
-                    SetupState.READY -> {
+                    SetupState.READY -> if (pageGone) {
+                        ErrorCard(
+                            title = "${store.displayName} se cerró",
+                            message = "El celular se quedó sin memoria. Cerrá las apps que no uses e intentá de nuevo.",
+                            buttonLabel = "Reintentar",
+                            onRetry = { reopenPage() }
+                        )
+                    } else {
                         StoreWebViewContainer(
                             keyToken = webViewKey,
                             modifier = Modifier.fillMaxSize()
@@ -975,6 +1010,7 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                 }
 
                 if (req.isForMainFrame) {
+                    lastPageUrl = rawUrl
                     return null
                 }
 
@@ -1023,6 +1059,13 @@ abstract class SafeShoppingActivity : ComponentActivity() {
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                 // NUNCA ignorar errores SSL
                 handler?.cancel()
+                // Al cancelar la página queda en blanco: hay que decir por qué.
+                val failed = error?.url?.substringBefore('#') ?: return
+                if (failed == lastPageUrl?.substringBefore('#')) {
+                    hasLoadError = true
+                    loadErrorMsg = "No se pudo comprobar que la página sea segura. " +
+                        "Revisá que la fecha y la hora del celular estén bien."
+                }
             }
 
             override fun onReceivedError(
@@ -1043,8 +1086,12 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                     if (activeWebView === view) activeWebView = null
                     destroyWebView(view)
                 }
+                closePopup()
                 if (!isFinishing && !isDestroyed) {
-                    webViewKey++
+                    val now = SystemClock.elapsedRealtime()
+                    val reopen = SafeShoppingPolicy.shouldReopenAfterCrash(pageCrashes, now)
+                    pageCrashes.add(now)
+                    if (reopen) reopenPage() else pageGone = true
                 }
                 return true
             }
@@ -1098,15 +1145,20 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                 // Soporta target="_blank" en tarjetas de producto sin abrir otra ventana ni navegador externo
                 val mainWv = view ?: return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                closePopup()
                 val temp = WebView(mainWv.context).apply {
+                    popupWebView = this
                     webViewClient = object : WebViewClient() {
+                        // Sin esto, si el sistema cierra el motor de la página, se cierra la tienda entera.
+                        override fun onRenderProcessGone(v: WebView?, detail: RenderProcessGoneDetail?): Boolean = true
+
                         private fun route(url: String?): Boolean {
                             if (!url.isNullOrBlank() && SafeShoppingPolicy.isNavigationAllowed(store, url)) {
                                 mainWv.loadUrl(url)
                             } else if (!url.isNullOrBlank()) {
                                 notifyBlockedLink(url)
                             }
-                            try { destroy() } catch (_: Throwable) {}
+                            closePopup()
                             return true
                         }
 

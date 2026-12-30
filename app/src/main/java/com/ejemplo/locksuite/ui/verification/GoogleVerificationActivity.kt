@@ -166,6 +166,12 @@ class GoogleVerificationActivity : ComponentActivity() {
         private const val BLOCK_TOAST_DEBOUNCE_MS = 2500L
 
         /**
+         * Android cierra la app entera si el estado guardado de una pantalla pasa de ~1 MB. Esta
+         * comparte proceso con la VPN, así que ante un historial grande se guarda solo la dirección.
+         */
+        private const val MAX_WEB_STATE_BYTES = 200 * 1024
+
+        /**
          * Topes de renglones que una sola sesión del microvisor puede dejar en el registro
          * de la Capa 3 (que tiene 20 en total y lo comparten los nueve rebotes): una página
          * de Google pide decenas de subrecursos y no puede tapar todo lo demás.
@@ -317,7 +323,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     private fun flushWebCookies() {
         try {
             CookieManager.getInstance().flush()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -326,7 +332,7 @@ class GoogleVerificationActivity : ComponentActivity() {
             val cm = CookieManager.getInstance()
             GoogleVerificationPolicy.hasGoogleAuthSessionCookie(cm.getCookie("https://accounts.google.com")) ||
                     GoogleVerificationPolicy.hasGoogleAuthSessionCookie(cm.getCookie("https://myaccount.google.com"))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -544,9 +550,21 @@ class GoogleVerificationActivity : ComponentActivity() {
         if (wv != null) {
             try {
                 val b = Bundle()
-                if (wv.saveState(b) != null) outState.putBundle(STATE_WEBVIEW, b)
-            } catch (_: Exception) {
+                if (wv.saveState(b) != null && parcelSize(b) <= MAX_WEB_STATE_BYTES) {
+                    outState.putBundle(STATE_WEBVIEW, b)
+                }
+            } catch (_: Throwable) {
             }
+        }
+    }
+
+    private fun parcelSize(b: Bundle): Int {
+        val parcel = android.os.Parcel.obtain()
+        return try {
+            parcel.writeBundle(b)
+            parcel.dataSize()
+        } finally {
+            parcel.recycle()
         }
     }
 
@@ -556,7 +574,7 @@ class GoogleVerificationActivity : ComponentActivity() {
             val cookies = CookieManager.getInstance()
             cookies.removeAllCookies { cookies.flush() }
             WebStorage.getInstance().deleteAllData()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -814,6 +832,21 @@ class GoogleVerificationActivity : ComponentActivity() {
             mode.value = Mode.MENU
         }
 
+        override fun onWebViewUnavailable(error: Throwable) {
+            Log.w(TAG, "WebView del sistema no disponible: ${error.javaClass.simpleName}: ${error.message}")
+            audit("el WebView del sistema no está disponible", blocked = false)
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                mode.value = Mode.MENU
+                Toast.makeText(
+                    this@GoogleVerificationActivity,
+                    "Falta un componente del celular (WebView del sistema) o se está actualizando. " +
+                        "Probá de nuevo en unos minutos.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
         override fun onCloseRequested() {
             flushWebCookies()
             refreshSessionState()
@@ -1004,6 +1037,7 @@ interface VerificationWebViewHost {
     fun onPermissionRequestCanceled(request: PermissionRequest?)
     fun onPermissionDenied(originUrl: String?, resources: Array<String>?)
     fun onRendererGone(crashed: Boolean)
+    fun onWebViewUnavailable(error: Throwable)
     fun onCloseRequested()
 }
 
@@ -1615,7 +1649,15 @@ fun GoogleVerificationWebView(
 ) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
-        factory = { context ->
+        factory = factory@{ context ->
+            // Mientras Android actualiza el WebView no se puede crear ninguno. Sin este chequeo se
+            // cerraba el proceso entero de LockSuite, que es también el de la VPN.
+            try {
+                CookieManager.getInstance()
+            } catch (e: Throwable) {
+                host.onWebViewUnavailable(e)
+                return@factory android.widget.FrameLayout(context)
+            }
             val editTitles = editActionTitles(context)
 
             val webView = object : WebView(context) {
@@ -1981,7 +2023,7 @@ fun GoogleVerificationWebView(
                 if (!restored) loadUrl(url)
             }
         },
-        onRelease = { wv -> host.onWebViewReleased(wv) }
+        onRelease = { view -> if (view is WebView) host.onWebViewReleased(view) }
     )
 }
 

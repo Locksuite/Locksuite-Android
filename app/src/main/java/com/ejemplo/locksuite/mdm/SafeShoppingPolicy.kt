@@ -377,7 +377,7 @@ object SafeShoppingPolicy {
         val trimmed = rawUrl.trim()
         if (!trimmed.startsWith("https://", ignoreCase = true)) return null
         return try {
-            val uri = URI(trimmed)
+            val uri = URI(encodeAfterHost(trimmed) ?: return null)
             val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
             if (scheme != "https") return null
             val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return null
@@ -387,6 +387,35 @@ object SafeShoppingPolicy {
             null
         }
     }
+
+    /**
+     * Codifica, SOLO después del dominio, los caracteres que los navegadores dejan pasar tal cual y
+     * `java.net.URI` rechaza (`|`, `{`, `` ` ``, un `%` suelto…). El dominio no se toca: ahí se decide.
+     *
+     * 30/12/2026 (B.173): con uno de esos caracteres en el enlace, un producto de la propia tienda
+     * se rechazaba con «Enlace no permitido» y sus fotos no cargaban.
+     */
+    private fun encodeAfterHost(url: String): String? {
+        val authorityStart = "https://".length
+        val end = url.indexOfAny(charArrayOf('/', '?', '#', '\\'), authorityStart)
+        if (end < 0) return url
+        if (url[end] == '\\') return null
+        val out = StringBuilder(url.length + 16).append(url, 0, end)
+        var inFragment = false
+        for (i in end until url.length) {
+            val c = url[i]
+            val literal = when (c) {
+                '%' -> i + 2 < url.length && isHex(url[i + 1]) && isHex(url[i + 2])
+                '#' -> !inFragment.also { inFragment = true }
+                '`', '|', '{', '}', '^', '[', ']', '"', '<', '>', '\\' -> false
+                else -> c > ' '
+            }
+            if (literal) out.append(c) else out.append('%').append("%02X".format(Locale.ROOT, c.code))
+        }
+        return out.toString()
+    }
+
+    private fun isHex(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
 
     private fun matchesDomainOrSubdomain(host: String, root: String): Boolean =
         host == root || host.endsWith(".$root")
@@ -597,6 +626,16 @@ object SafeShoppingPolicy {
             }
         }
     }
+
+    /**
+     * ¿Se vuelve a abrir la tienda sola después de que se cerró la página por falta de memoria?
+     * Hasta 2 veces en 2 minutos; después se avisa, en vez de abrir y cerrar sin parar.
+     */
+    fun shouldReopenAfterCrash(previousCrashesMs: List<Long>, nowMs: Long): Boolean =
+        previousCrashesMs.count { nowMs - it in 0L..CRASH_WINDOW_MS } < MAX_AUTO_REOPENS
+
+    private const val CRASH_WINDOW_MS = 2 * 60 * 1000L
+    private const val MAX_AUTO_REOPENS = 2
 
     fun isImageContentType(contentType: String?): Boolean {
         if (contentType.isNullOrBlank()) return false
