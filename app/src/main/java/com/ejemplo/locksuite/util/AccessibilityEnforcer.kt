@@ -241,6 +241,19 @@ object AccessibilityEnforcer {
     }
 
     /**
+     * 30/12/2026 (B.173) — ¿La última lectura todavía no se confirmó?
+     *
+     * Quien vigila tiene que volver a mirar ENSEGUIDA, no en el próximo ciclo normal. Sin
+     * esto, el antirrebote de 1,2 s se convertía en un ciclo entero de espera (60 s con la
+     * pantalla prendida, 180 s apagada) cada vez que la accesibilidad se caía sin que
+     * Ajustes cambiara: en particular, después de que el proceso muriera y volviera, que es
+     * cuando Android la deja "habilitada" pero sin enlazar.
+     */
+    fun hasUnconfirmedReading(): Boolean = synchronized(stateLock) {
+        rawReading != null && rawReading != confirmedReading
+    }
+
+    /**
      * Evalúa la situación. Devuelve null si todavía no hay una lectura confirmada
      * (arranque, o transición en curso): en ese caso no se toca nada.
      */

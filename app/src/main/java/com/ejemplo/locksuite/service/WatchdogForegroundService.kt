@@ -57,6 +57,9 @@ class WatchdogForegroundService : Service() {
          */
         private const val ENFORCER_FAST_MS = 5_000L
 
+        /** Espera hasta poder confirmar una lectura nueva (el antirrebote del Enforcer es de 1,2 s). */
+        private const val ENFORCER_CONFIRM_MS = 1_500L
+
         /**
          * Cada cuánto se reintenta arrancar la VPN y la marca de agua IGNORANDO los
          * espejos de estado en memoria. Cubre el caso raro de "el servicio está vivo pero
@@ -306,6 +309,10 @@ class WatchdogForegroundService : Service() {
             com.ejemplo.locksuite.util.AccessibilityZombieHealer.tick(applicationContext, runningHint)
             val violada = effectiveVerdict == com.ejemplo.locksuite.util.AccessibilityEnforcer.Verdict.VIOLATED
             val delay = when {
+                // 30/12/2026 (B.173): hay una lectura nueva sin confirmar (recién arrancó el
+                // proceso, o la accesibilidad acaba de caerse). Se vuelve a mirar apenas pasa el
+                // antirrebote, en vez de esperar un ciclo normal entero (60 o 180 s).
+                com.ejemplo.locksuite.util.AccessibilityEnforcer.hasUnconfirmedReading() -> ENFORCER_CONFIRM_MS
                 violada -> ENFORCER_FAST_MS
                 isScreenInteractive -> ENFORCER_IDLE_MS
                 else -> ENFORCER_SLEEP_MS
