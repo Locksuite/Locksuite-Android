@@ -197,6 +197,27 @@ class StoreInstallCoreTest {
         assertNull(c.state.value.key)
     }
 
+    /** Cancelar antes de que la corrutina llegara a correr dejaba la tienda trabada. */
+    @Test fun cancelarAntesDeArrancarNoTrabaLaCola() {
+        val pendientes = java.util.ArrayDeque<Runnable>()
+        val despachador = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                pendientes.addLast(block)
+            }
+        }
+        val c = StoreInstallCore(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + despachador))
+        val fin = mutableListOf<String>()
+        c.enqueue("app1", { _, _, _ -> fin += "corrió app1"; null }) { _, cancelled -> fin += "app1 $cancelled" }
+        c.enqueue("app2", { _, _, _ -> null }) { _, cancelled -> fin += "app2 $cancelled" }
+
+        assertTrue(c.cancel("app1"))
+        while (pendientes.isNotEmpty()) pendientes.removeFirst().run()
+
+        assertEquals(listOf("app1 true", "app2 false"), fin)
+        assertNull(c.state.value.key)
+        assertFalse(c.isBusy())
+    }
+
     @Test fun cancelAllLimpiaColaYActivaYActualizaFase() {
         runBlocking {
             val c = core()
