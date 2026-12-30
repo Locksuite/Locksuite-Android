@@ -85,7 +85,6 @@ object RemoteAppInstaller {
     }
 
     private fun install(ctx: Context, packageName: String, commandId: String?, fail: (String) -> Unit) {
-
         val appController = AppController(ctx)
         RemoteInstallPolicy.validatePackageName(packageName, appController.isCritical(packageName))?.let {
             fail(it)
