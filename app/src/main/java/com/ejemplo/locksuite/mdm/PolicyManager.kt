@@ -3754,7 +3754,12 @@ class PolicyManager(private val context: Context) {
                         android.util.Log.w("PolicyManager", "Regla DNS con tipo desconocido en el perfil: $domain")
                         null
                     }
-                    if (type != null) ruleManager.setRule(domain, type)
+                    if (type != null) {
+                        val result = ruleManager.setRule(domain, type)
+                        if (result is com.ejemplo.locksuite.dns.DomainRuleManager.RuleResult.Rejected) {
+                            android.util.Log.w("PolicyManager", "Regla DNS del perfil salteada ($domain): ${result.reason}")
+                        }
+                    }
                 }
             }
             for ((pkg, mode) in parseAppWebViewModesFromPreset(dataObj)) {

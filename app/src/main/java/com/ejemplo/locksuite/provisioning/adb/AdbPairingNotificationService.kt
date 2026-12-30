@@ -15,6 +15,7 @@ import android.provider.Settings
 import com.ejemplo.locksuite.diag.DiagLog
 import com.ejemplo.locksuite.mdm.PolicyManager
 import com.ejemplo.locksuite.provisioning.MultimediaDeviceOwnerActivator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -284,7 +285,7 @@ class AdbPairingNotificationService : Service() {
         }
 
         scheduleInactivityTimeout()
-        activeWorkJob = serviceScope.launch {
+        activeWorkJob = launchWork {
             val targetPair = resolvePairingTarget(manualHost, manualPort)
             if (targetPair == null) {
                 DiagLog.w(TAG, "No se encontró puerto _adb-tls-pairing._tcp activo")
@@ -296,7 +297,7 @@ class AdbPairingNotificationService : Service() {
                     errorMessage = "Servicio _adb-tls-pairing._tcp aún no detectado.",
                     allowReplyInput = true
                 )
-                return@launch
+                return@launchWork
             }
 
             updateStateAndNotification(
@@ -317,7 +318,7 @@ class AdbPairingNotificationService : Service() {
                         errorMessage = pairResult.message,
                         allowReplyInput = true
                     )
-                    return@launch
+                    return@launchWork
                 }
                 is AdbPairingClient.PairingResult.TransportError -> {
                     // Limpiar puertos vencidos y reiniciar descubrimiento mDNS para captar el nuevo diálogo.
@@ -336,7 +337,7 @@ class AdbPairingNotificationService : Service() {
                         errorMessage = pairResult.message,
                         allowReplyInput = true
                     )
-                    return@launch
+                    return@launchWork
                 }
                 is AdbPairingClient.PairingResult.Success -> {
                     updateStateAndNotification(
@@ -354,10 +355,28 @@ class AdbPairingNotificationService : Service() {
         }
     }
 
+    /**
+     * Lanza un paso del asistente. Si algo falla de una forma que nadie previó, se avisa en el
+     * momento, en vez de dejar la notificación en «Activando…» hasta que venza la sesión.
+     */
+    private fun launchWork(block: suspend () -> Unit): Job = serviceScope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "Falla inesperada del asistente: ${e.message}", e)
+            failAndFinish(
+                title = "No se pudo completar la activación",
+                detail = e.message ?: e.javaClass.simpleName
+            )
+        }
+    }
+
     private fun handleConnectExisting() {
         if (activeWorkJob?.isActive == true) return
         scheduleInactivityTimeout()
-        activeWorkJob = serviceScope.launch {
+        activeWorkJob = launchWork {
             updateStateAndNotification(
                 phase = WirelessProvisioningState.Phase.CONNECTING_TLS,
                 statusMessage = "Conectando directamente al canal ADB inalámbrico…",

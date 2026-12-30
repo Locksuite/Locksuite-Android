@@ -30,6 +30,9 @@ class AppController(private val context: Context) {
             "com.samsung.android.themestore"           // Samsung Galaxy Themes (tienda online de fondos/temas)
         )
 
+        /** Lado, en píxeles, de los íconos de las listas de apps: se muestran a 40 dp. */
+        private const val LIST_ICON_PX = 120
+
         /**
          * `ApplicationInfo.FLAG_SUSPENDED`. Es API pública desde Android 7 (API 24) pero
          * la constante está marcada como oculta en algunas versiones del SDK, así que se
@@ -682,9 +685,13 @@ class AppController(private val context: Context) {
                 try {
                     val label = pm.getApplicationLabel(app).toString()
                     val bitmap = if (loadIcon) {
+                        // Tamaño fijo y chico (30/12/2026, B.173). A tamaño original, 300 apps son
+                        // unos 60 MB de íconos solo para esta lista: en un equipo de 2 GB alcanza
+                        // para que Android cierre LockSuite. Y hay apps con un ícono gigante que
+                        // agotan la memoria ellas solas: eso es un `Error`, no una `Exception`.
                         try {
-                            pm.getApplicationIcon(app).toBitmap()
-                        } catch (e: Exception) {
+                            pm.getApplicationIcon(app).toBitmap(LIST_ICON_PX, LIST_ICON_PX)
+                        } catch (_: Throwable) {
                             null
                         }
                     } else {

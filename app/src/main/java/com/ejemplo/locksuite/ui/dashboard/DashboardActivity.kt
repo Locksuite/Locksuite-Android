@@ -70,6 +70,7 @@ import com.ejemplo.locksuite.provisioning.adb.WirelessProvisioningState
 import com.ejemplo.locksuite.security.SessionManager
 import com.ejemplo.locksuite.util.PrefsHelper
 import com.ejemplo.locksuite.util.LocaleManager
+import com.ejemplo.locksuite.util.SafFiles
 import com.google.firebase.database.FirebaseDatabase
 import com.ejemplo.locksuite.dns.*
 import com.ejemplo.locksuite.LockSuiteApplication
@@ -1956,11 +1957,26 @@ fun AppManagerTabContent(context: Context) {
     fun refreshApps() {
         isLoading = true
         scope.launch(Dispatchers.IO) {
-            policyManager.healRestrictedEssentialApps()
-            val list = appController.getUserApps()
+            try {
+                policyManager.healRestrictedEssentialApps()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            // `null` = no se pudo leer: se deja lo que ya se estaba viendo, con un aviso, en vez de
+            // un círculo girando para siempre.
+            val list = try {
+                appController.getUserApps()
+            } catch (e: Exception) {
+                e.printStackTrace()
+                null
+            }
             val popularEnabled = policyManager.isBlockPopularNonKosherEnabled()
             withContext(Dispatchers.Main) {
-                appsList = list
+                if (list != null) {
+                    appsList = list
+                } else {
+                    Toast.makeText(context, "No se pudo leer la lista de aplicaciones. Probá de nuevo.", Toast.LENGTH_LONG).show()
+                }
                 blockPopularState = popularEnabled
                 isLoading = false
                 // 26/10/2026: por la vía coalescida y fuera del hilo principal. Antes era
@@ -3221,30 +3237,39 @@ fun PresetsTabContent(context: Context) {
     var refreshKey by remember { mutableIntStateOf(0) }
     val presetsMap = remember(refreshKey) { policyManager.getLocalPresets() }
 
-    var pendingExportJson by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingExportName by rememberSaveable { mutableStateOf("") }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
         uri?.let { targetUri ->
-            val jsonToWrite = pendingExportJson
             val exportName = pendingExportName
-            if (!jsonToWrite.isNullOrEmpty()) {
-                scope.launch {
-                    try {
-                        withContext(Dispatchers.IO) {
-                            context.contentResolver.openOutputStream(targetUri)?.use { outputStream ->
-                                outputStream.bufferedWriter().use { writer ->
-                                    writer.write(jsonToWrite)
-                                }
-                            }
-                        }
-                        Toast.makeText(context, "✅ Perfil '$exportName' exportado con éxito.", Toast.LENGTH_LONG).show()
-                    } catch (e: Exception) {
-                        Toast.makeText(context, "❌ Error al exportar perfil: ${e.message}", Toast.LENGTH_LONG).show()
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val jsonToWrite = SafFiles.takePendingExport(context)
+                            ?: throw java.io.IOException("Se perdió el perfil a exportar. Probá de nuevo.")
+                        SafFiles.writeText(context, targetUri, jsonToWrite)
                     }
+                    Toast.makeText(context, "✅ Perfil '$exportName' exportado con éxito.", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(context, "❌ Error al exportar perfil: ${e.message}", Toast.LENGTH_LONG).show()
                 }
+            }
+        }
+    }
+
+    /** Deja listo el perfil a exportar y abre el selector para elegir dónde guardarlo. */
+    fun exportPreset(name: String, buildJson: () -> String) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { SafFiles.stashPendingExport(context, buildJson()) }
+                pendingExportName = name
+                DashboardActivity.isLaunchingInternalFlow = true
+                exportLauncher.launch("${name.replace("\\s+".toRegex(), "_")}.locksuite")
+            } catch (e: Exception) {
+                DashboardActivity.isLaunchingInternalFlow = false
+                Toast.makeText(context, "Error al exportar: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -3256,28 +3281,29 @@ fun PresetsTabContent(context: Context) {
             scope.launch {
                 try {
                     val jsonString = withContext(Dispatchers.IO) {
-                        val inputStream = context.contentResolver.openInputStream(it)
-                        inputStream?.bufferedReader()?.use { reader -> reader.readText() } ?: ""
+                        SafFiles.readBytes(context, it).toString(Charsets.UTF_8).trim()
                     }
-                    if (jsonString.isNotEmpty()) {
-                        val success = withContext(Dispatchers.IO) {
-                            policyManager.importPolicyPresetJson(jsonString)
+                    if (jsonString.isEmpty()) {
+                        Toast.makeText(context, "El archivo elegido está vacío.", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    val success = withContext(Dispatchers.IO) {
+                        policyManager.importPolicyPresetJson(jsonString)
+                    }
+                    if (success) {
+                        val importedName = try {
+                            val obj = org.json.JSONObject(jsonString)
+                            obj.optString("presetName", "Perfil Importado")
+                        } catch (e: Exception) {
+                            "Perfil Importado"
                         }
-                        if (success) {
-                            val importedName = try {
-                                val obj = org.json.JSONObject(jsonString)
-                                obj.optString("presetName", "Perfil Importado")
-                            } catch (e: Exception) {
-                                "Perfil Importado"
-                            }
-                            withContext(Dispatchers.IO) {
-                                policyManager.saveLocalPreset(importedName, jsonString)
-                            }
-                            Toast.makeText(context, "✅ Backup (.locksuite) importado, guardado y aplicado con éxito.", Toast.LENGTH_LONG).show()
-                            refreshKey++
-                        } else {
-                            Toast.makeText(context, "❌ Error al aplicar el backup.", Toast.LENGTH_LONG).show()
+                        withContext(Dispatchers.IO) {
+                            policyManager.saveLocalPreset(importedName, jsonString)
                         }
+                        Toast.makeText(context, "✅ Backup (.locksuite) importado, guardado y aplicado con éxito.", Toast.LENGTH_LONG).show()
+                        refreshKey++
+                    } else {
+                        Toast.makeText(context, "❌ No se pudo aplicar: el archivo elegido no es un respaldo .locksuite válido.", Toast.LENGTH_LONG).show()
                     }
                 } catch (e: SecurityException) {
                     Toast.makeText(context, "🚨 ALERTA: ${e.message}", Toast.LENGTH_LONG).show()
@@ -3357,20 +3383,7 @@ fun PresetsTabContent(context: Context) {
                         Button(
                             onClick = {
                                 val name = if (presetNameInput.isNotBlank()) presetNameInput.trim() else "Perfil_LockSuite"
-                                scope.launch {
-                                    val jsonStr = withContext(Dispatchers.IO) {
-                                        policyManager.exportPolicyPresetJson(name)
-                                    }
-                                    pendingExportJson = jsonStr
-                                    pendingExportName = name
-                                    try {
-                                        DashboardActivity.isLaunchingInternalFlow = true
-                                        exportLauncher.launch("${name.replace("\\s+".toRegex(), "_")}.locksuite")
-                                    } catch (e: Exception) {
-                                        DashboardActivity.isLaunchingInternalFlow = false
-                                        Toast.makeText(context, "Error al abrir selector: ${e.message}", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
+                                exportPreset(name) { policyManager.exportPolicyPresetJson(name) }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2980B9), contentColor = Color.White)
                         ) {
@@ -3462,17 +3475,7 @@ fun PresetsTabContent(context: Context) {
                                 Text("Aplicar", fontSize = 10.sp)
                             }
                             Button(
-                                onClick = {
-                                    pendingExportJson = jsonStr
-                                    pendingExportName = name
-                                    try {
-                                        DashboardActivity.isLaunchingInternalFlow = true
-                                        exportLauncher.launch("${name.replace("\\s+".toRegex(), "_")}.locksuite")
-                                    } catch (e: Exception) {
-                                        DashboardActivity.isLaunchingInternalFlow = false
-                                        Toast.makeText(context, "Error al exportar: ${e.message}", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
+                                onClick = { exportPreset(name) { jsonStr } },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2980B9)),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) {
@@ -3796,24 +3799,18 @@ fun ServicesTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val vpnActive = remember(vpnRefreshTick) {
-                            var isVpnOn = com.ejemplo.locksuite.service.KosherVpnService.isTunnelRunning
-                            if (!isVpnOn) {
-                                try {
-                                    val nis = java.net.NetworkInterface.getNetworkInterfaces()
-                                    if (nis != null) {
-                                        for (ni in nis) {
-                                            if (ni.isUp && (ni.name.contains("tun") || ni.name.contains("ppp") || ni.name.contains("p2p"))) {
-                                                isVpnOn = true
-                                                break
-                                            }
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                }
+                        // 30/12/2026 (B.173): el cartel mira SOLO el túnel de LockSuite, y se
+                        // vuelve a mirar mientras la pantalla está abierta. Antes, con el filtro
+                        // caído, decía «ACTIVO» si el celular tenía levantada cualquier otra red
+                        // tipo tun/ppp/p2p, y `p2p0` (Wi-Fi Direct) lo está en casi todos.
+                        var vpnActive by remember {
+                            mutableStateOf(com.ejemplo.locksuite.service.KosherVpnService.isTunnelRunning)
+                        }
+                        LaunchedEffect(vpnRefreshTick) {
+                            while (true) {
+                                vpnActive = com.ejemplo.locksuite.service.KosherVpnService.isTunnelRunning
+                                kotlinx.coroutines.delay(1_500L)
                             }
-                            isVpnOn
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
@@ -3835,7 +3832,7 @@ fun ServicesTabContent(
                                 }
                             }
                             Text(
-                                "Filtro DNS para bloquear dominios no kosher de Waze y DiDi. Pulse para configurar o activar la VPN.",
+                                "Filtro de internet de todo el celular (sitios y dominios no kosher). Pulse para activarlo o volver a encenderlo.",
                                 color = Color.LightGray,
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(top = 2.dp)
@@ -4128,7 +4125,7 @@ fun ServicesTabContent(
                     }
 
                     Text(
-                        "Nota: Google exige el ID numérico de la cuenta (21 dígitos) y no el email. Para obtenerlo, inicie sesión y vaya a get.google.com/albumarchive; el ID estará en la URL.",
+                        "Nota: Google exige el número de la cuenta (21 dígitos) y no el email. Para verlo: en una computadora, con esa cuenta, entre a developers.google.com/people/api/rest/v1/people/get, escriba «people/me» en resourceName y «metadata» en personFields, y toque Execute. El número aparece después de «people/».",
                         color = Color.Gray,
                         fontSize = 11.sp
                     )
@@ -4207,6 +4204,41 @@ fun DnsActivityTabContent(context: Context) {
     var refreshKey by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var newDomainText by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    /**
+     * Guarda la regla fuera del hilo de la pantalla y cuenta qué pasó. Si lo escrito no sirve, el
+     * texto queda en el casillero para corregirlo y se explica por qué.
+     */
+    fun applyRule(domain: String, rule: RuleType, typedByHand: Boolean = false) {
+        if (domain.isBlank()) return
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    ruleManager.setRule(domain, rule, typedByHand)
+                } catch (e: Exception) {
+                    DomainRuleManager.RuleResult.Rejected("No se pudo guardar la regla: ${e.message ?: "error"}")
+                }
+            }
+            when (result) {
+                is DomainRuleManager.RuleResult.Saved -> {
+                    if (typedByHand) newDomainText = ""
+                    refreshKey++
+                }
+                is DomainRuleManager.RuleResult.Rejected ->
+                    Toast.makeText(context, result.reason, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun removeRule(domain: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                try { ruleManager.clearRule(domain) } catch (e: Exception) { e.printStackTrace() }
+            }
+            refreshKey++
+        }
+    }
 
     LaunchedEffect(windowMinutes, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -4299,50 +4331,22 @@ fun DnsActivityTabContent(context: Context) {
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Button(
-                        onClick = {
-                            val d = newDomainText.trim()
-                            if (d.isNotEmpty()) {
-                                ruleManager.setRule(d, RuleType.BLOCK)
-                                newDomainText = ""
-                                refreshKey++
-                            }
-                        },
+                        onClick = { applyRule(newDomainText, RuleType.BLOCK, typedByHand = true) },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB71C1C)),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Bloquear", fontSize = 10.sp) }
                     Button(
-                        onClick = {
-                            val d = newDomainText.trim()
-                            if (d.isNotEmpty()) {
-                                ruleManager.setRule(d, RuleType.FORCE_BLOCK)
-                                newDomainText = ""
-                                refreshKey++
-                            }
-                        },
+                        onClick = { applyRule(newDomainText, RuleType.FORCE_BLOCK, typedByHand = true) },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF1744)),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Forzar bloq.", fontSize = 10.sp) }
                     Button(
-                        onClick = {
-                            val d = newDomainText.trim()
-                            if (d.isNotEmpty()) {
-                                ruleManager.setRule(d, RuleType.ALLOW)
-                                newDomainText = ""
-                                refreshKey++
-                            }
-                        },
+                        onClick = { applyRule(newDomainText, RuleType.ALLOW, typedByHand = true) },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Permitir", fontSize = 10.sp) }
                     Button(
-                        onClick = {
-                            val d = newDomainText.trim()
-                            if (d.isNotEmpty()) {
-                                ruleManager.setRule(d, RuleType.FORCE_ALLOW)
-                                newDomainText = ""
-                                refreshKey++
-                            }
-                        },
+                        onClick = { applyRule(newDomainText, RuleType.FORCE_ALLOW, typedByHand = true) },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E676), contentColor = Color.Black),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Forzar perm.", fontSize = 10.sp) }
@@ -4363,13 +4367,9 @@ fun DnsActivityTabContent(context: Context) {
                 rule = entry.value,
                 onForce = {
                     val forced = if (entry.value == RuleType.BLOCK) RuleType.FORCE_BLOCK else RuleType.FORCE_ALLOW
-                    ruleManager.setRule(entry.key, forced)
-                    refreshKey++
+                    applyRule(entry.key, forced)
                 },
-                onRemove = {
-                    ruleManager.clearRule(entry.key)
-                    refreshKey++
-                }
+                onRemove = { removeRule(entry.key) }
             )
             HorizontalDivider(color = Color.White.copy(alpha = 0.1f), thickness = 0.5.dp)
         }
@@ -4443,18 +4443,9 @@ fun DnsActivityTabContent(context: Context) {
             items(activity, key = { "act_" + it.domain }) { summary ->
                 DnsActivityRow(
                     summary = summary,
-                    onBlock = {
-                        ruleManager.setRule(summary.domain, RuleType.FORCE_BLOCK)
-                        refreshKey++
-                    },
-                    onAllow = {
-                        ruleManager.setRule(summary.domain, RuleType.FORCE_ALLOW)
-                        refreshKey++
-                    },
-                    onClearRule = {
-                        ruleManager.clearRule(summary.domain)
-                        refreshKey++
-                    }
+                    onBlock = { applyRule(summary.domain, RuleType.FORCE_BLOCK) },
+                    onAllow = { applyRule(summary.domain, RuleType.FORCE_ALLOW) },
+                    onClearRule = { removeRule(summary.domain) }
                 )
                 HorizontalDivider(
                     color = Color.White.copy(alpha = 0.1f),

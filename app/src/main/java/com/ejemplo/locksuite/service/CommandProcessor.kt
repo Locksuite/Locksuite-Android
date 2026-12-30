@@ -940,8 +940,13 @@ class CommandProcessor(private val context: Context) {
                         else -> com.ejemplo.locksuite.dns.RuleType.FORCE_ALLOW
                     }
                     val manager = com.ejemplo.locksuite.dns.DomainRuleManager(context)
-                    packagesList.forEach { manager.setRule(it, tipo) }
-                    true
+                    // 30/12/2026 (B.173): el resultado se contesta. Antes el panel mostraba «Regla
+                    // aplicada» también cuando el dominio no servía y la regla no hacía nada.
+                    val rejected = packagesList.mapNotNull {
+                        (manager.setRule(it, tipo) as? com.ejemplo.locksuite.dns.DomainRuleManager.RuleResult.Rejected)?.reason
+                    }
+                    if (rejected.isNotEmpty()) commandErrorReason = rejected.first()
+                    rejected.isEmpty()
                 }
                 "REMOVE_DOMAIN_RULE" -> {
                     val manager = com.ejemplo.locksuite.dns.DomainRuleManager(context)

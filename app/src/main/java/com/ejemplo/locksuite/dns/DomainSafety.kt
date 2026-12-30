@@ -49,6 +49,12 @@ object DomainSafety {
         "ltd", "plc", "sch", "or", "ne", "go", "muni", "tur"
     )
 
+    /** `com.ar`, `co.il`, `org.uk`…: no es un sitio, es la terminación de todos los de un país. */
+    internal fun isGenericPublicSuffix(domain: String): Boolean {
+        val labels = domain.split('.')
+        return labels.size == 2 && labels[0] in GENERIC_SLD && labels[1].length == 2
+    }
+
     private fun cleanInput(raw: String?): String {
         var d = (raw ?: "").trim().lowercase(java.util.Locale.ROOT)
         val schemeIdx = d.indexOf("://")
@@ -78,9 +84,7 @@ object DomainSafety {
         }
         if (labels.size < 2) return "es un TLD"
         if (labels.last().none { it in 'a'..'z' }) return "no es un dominio"
-        if (labels.size == 2 && labels[0] in GENERIC_SLD && labels[1].length == 2) {
-            return "sufijo público genérico"
-        }
+        if (isGenericPublicSuffix(d)) return "sufijo público genérico"
         if (labels.size == 2 && labels[0].startsWith("akamai")) return "base de CDN (Akamai)"
         if (d in HOSTING_BASES) return "base de hosting/CDN compartida"
         if (HOSTING_BASES.any { it.endsWith(".$d") }) return "contiene una base de hosting"

@@ -1258,7 +1258,7 @@ object FirebaseDeviceSync {
                     "dnsRules" to com.ejemplo.locksuite.dns.DomainRuleManager(context)
                         .getAllRules()
                         .entries
-                        .associate { (dominio, tipo) -> dominio.replace(".", "_") to
+                        .associate { (dominio, tipo) -> firebaseKey(dominio) to
                             mapOf("domain" to dominio, "rule" to tipo.name) }
                 )
                 // Restricciones del registro declarativo (mdm/PolicySpec.kt). Se agregan
@@ -2439,8 +2439,7 @@ object FirebaseDeviceSync {
             lastAuditSignature = signature
             val auditMap = mutableMapOf<String, Any>()
             for ((domain, hits) in audit) {
-                // Las claves de Firebase no admiten `.`, `#`, `$`, `[` ni `]`.
-                auditMap[domain.replace(".", "_")] = mapOf("domain" to domain, "hits" to hits)
+                auditMap[firebaseKey(domain)] = mapOf("domain" to domain, "hits" to hits)
             }
             val decisions = mutableMapOf<String, Any>()
             for ((pkg, state) in wl.allDecisions()) decisions[pkg.replace(".", "_")] = state
