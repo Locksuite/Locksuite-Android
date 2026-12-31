@@ -141,6 +141,11 @@ class EmuDriver : BroadcastReceiver() {
                 Thread { SystemClock.sleep(b.toLong()); android.os.Process.killProcess(android.os.Process.myPid()) }.start()
                 pm.applyMasterProfile(a, if (a == EnrollmentProfiles.LEVEL_GRACE) 600_000L else 0L).toString()
             }
+            // Lo mismo, justo al apagar su pantalla de inicio: el proceso muere a los [a] ms de empezar.
+            "cutlauncher" -> {
+                Thread { SystemClock.sleep(a.toLong()); android.os.Process.killProcess(android.os.Process.myPid()) }.start()
+                pm.setKosherLauncherEnabled(false).toString()
+            }
             "harden" -> GracePeriodManager.checkAndHarden(ctx).toString()
             "reapply" -> { pm.reapplyAllRestrictions(); "OK" }
             "adblock" -> { AdBlocker.reloadAsync(ctx); "OK" }

@@ -19,6 +19,7 @@ import time
 DIR = sys.argv[1]
 MODO = sys.argv[2] if len(sys.argv) > 2 else "nueva"   # «vieja» = la versión publicada, para comparar
 PARTE = sys.argv[3] if len(sys.argv) > 3 else "todo"   # «red», «pantallas», «equipo» o «dedos»: cada una en su emulador
+PASOS = os.environ.get("PASOS", "")   # expresión regular: de esa parte, solo los pasos con ese nombre
 PKG = "com.ejemplo.locksuite"
 ADMIN = PKG + "/.receiver.DeviceAdminReceiver"
 ACC = PKG + "/com.ejemplo.locksuite.service.LockSuiteAccessibilityService"
@@ -1075,14 +1076,29 @@ def cerrar_colgadas():
         sh(f"am force-stop {app}")
 
 
+def por_que_sin_pantalla():
+    """Qué cree Android que está adelante, qué ventanas hay y cómo llegó ahí."""
+    foto("sin pantalla")
+    dato("despierto y con luz", sh("dumpsys power | grep -E 'mWakefulness=|Display Power'"))
+    dato("la que abre Inicio", inicio_elegido())
+    def mostrar(orden, marca, cuantas):
+        print("\n".join("        " + l.strip()[:210] for l in sh(orden).splitlines() if re.search(marca, l))[:cuantas], flush=True)
+    mostrar("dumpsys activity activities", r"^ *(Stack #|\* Task|\* Hist|m?Resumed|mFocused|mLastPaused|mPausing|mLastFocused)|state=|app=", 5000)
+    mostrar("dumpsys window windows", r"^ *(Window #|mCurrentFocus|mFocusedApp)|mHasSurface|isVisible", 4000)
+    mostrar("logcat -d -b events -v time -t 900", r"am_|wm_", 9000)
+    mostrar("logcat -d -v time -t 1500", r"ActivityManager|WindowManager|ActivityStack|KosherLauncher|PolicyManager", 9000)
+
+
 def con_su_pantalla_adelante():
     """Se cierra con su pantalla de inicio adelante. Hasta que la vuelva a dibujar, Android no sabe qué ventanas hay: no puede esperar esa respuesta."""
     foco = lambda: " ".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys window")))
     dato("mantener ADB", control("keepadb"))   # el perfil estricto apaga la depuración USB
     colgadas = len(caidas_guardadas("data_app_anr"))
     # Los perfiles apagan su pantalla de inicio: si la cierran a la mitad de uno, al volver lo termina y queda la de fábrica.
-    for titulo, orden, queda in (("", None, "KosherLauncher"), (" aplicando un perfil", ("cutprofile", "kosher_estricto", 150), "auncher"),
-                                 (" aplicando otro", ("cutprofile", "base_minima", 150), "auncher")):
+    casos = [("", None, "KosherLauncher"), (" aplicando un perfil", ("cutprofile", "kosher_estricto", 150), "auncher"),
+             (" aplicando otro", ("cutprofile", "base_minima", 150), "auncher")]
+    casos += [(f" apagándola ({n} ms)", ("cutlauncher", n), "auncher") for n in (0, 15, 40, 90, 200, 500)]
+    for titulo, orden, queda in casos:
         control("launcher", "true")
         time.sleep(2)
         for _ in range(3):
@@ -1092,6 +1108,7 @@ def con_su_pantalla_adelante():
             if "KosherLauncher" in foco():
                 break
         if not ok("KosherLauncher" in foco(), f"su pantalla de inicio está adelante{titulo}", foco()):
+            por_que_sin_pantalla()
             continue
         viejo = pid_vivo()
         if orden:
@@ -1099,10 +1116,11 @@ def con_su_pantalla_adelante():
         else:
             sh(f"su 0 kill -9 {viejo}")
         t = time.time()
-        while time.time() - t < 60 and (pid_vivo() in ("", viejo) or queda not in foco()):
+        while time.time() - t < 30 and (pid_vivo() in ("", viejo) or queda not in foco()):
             time.sleep(0.2)
         vuelve = round(time.time() - t, 1)
-        ok(vuelve < 10, f"se cierra con su pantalla adelante{titulo} y enseguida hay pantalla de inicio (segundos)", (vuelve, foco()[-90:]))
+        if not ok(vuelve < 10, f"se cierra con su pantalla adelante{titulo} y enseguida hay pantalla de inicio (segundos)", (vuelve, foco()[-90:])):
+            por_que_sin_pantalla()
         # El control remoto contesta desde el hilo de la pantalla: si ese hilo está frenado, tarda.
         demoras = []
         t = time.time()
@@ -1112,6 +1130,8 @@ def con_su_pantalla_adelante():
             demoras.append(round(time.time() - t1, 1))
             time.sleep(1)
         ok(max(demoras) < 4, f"y su pantalla no queda frenada{titulo} (segundos)", demoras)
+        if orden:
+            ok("auncher" in foco() and "KosherLauncher" not in foco(), f"y queda la de fábrica{titulo}", (foco()[-90:], actividad()))
     n = len(caidas_guardadas("data_app_anr"))
     ok(n == colgadas, "y no se cuelga al volver", (colgadas, n))
     control("launcher", "false")
@@ -1689,6 +1709,8 @@ if __name__ == "__main__":
     pasos += {"red": red, "pantallas": pantalla, "equipo": equipo, "dedos": azar}.get(PARTE, red + pantalla + equipo) + [("Cierre", cierre)]
     if PARTE in ("pantallas", "todo"):
         pasos += azar
+    if PASOS:
+        pasos = [p for p in pasos if p[0] in ("Sin LockSuite", "Alta", "Cierre") or re.search(PASOS, p[0])]
     for titulo, f in pasos:
         correr(titulo, f)
     malos = [r for r in resultados if r[0] == "MAL"]
