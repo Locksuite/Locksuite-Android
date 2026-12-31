@@ -34,6 +34,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- Hasta Android 11 hace falta para saber si el Bluetooth está prendido (ícono de la pantalla de inicio). -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.GET_ACCOUNTS" />
     <!-- Limpieza opcional de videos/GIFs de WhatsApp (WhatsAppMediaCleaner, acoplado a whatsappMediaBalancedBlocked) -->
