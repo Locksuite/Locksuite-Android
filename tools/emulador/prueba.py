@@ -296,18 +296,40 @@ def hay_wifi():
     return "wlan0" in sh("ls /sys/class/net")   # el emulador de Android 7 no tiene
 
 
+def por_donde_sale():
+    """La red que usa cualquier app en este momento: «wlan0» es el Wi-Fi."""
+    m = re.search(r" dev (\S+)", sh("ip route get 142.250.1.1"))
+    return m.group(1) if m else "ninguna"
+
+
+def usar_el_wifi():
+    """El emulador puede arrancar en datos, con el Wi-Fi prendido pero sin conectar: así no hay cambio de red que probar."""
+    antes = por_donde_sale()
+    if hay_wifi() and antes != "wlan0":
+        sh("svc wifi enable; cmd wifi connect-network AndroidWifi open")
+        t = time.time()
+        while time.time() - t < 45 and por_donde_sale() != "wlan0":
+            time.sleep(1)
+    dato("red por la que sale (al empezar, después de pedirle el Wi-Fi)", (antes, por_donde_sale()))
+    if hay_wifi() and por_donde_sale() != "wlan0":
+        dato("el Wi-Fi según Android", sh("cmd wifi status | head -20; dumpsys wifi | grep -m3 -iE 'mNetworkInfo|Wi-Fi is'"))
+
+
 def cambios_de_red(vueltas=3):
-    """Wi-Fi ↔ datos (o datos sí ↔ datos no), con consultas todo el tiempo. Devuelve el resumen."""
+    """Wi-Fi ↔ datos (o datos sí ↔ datos no), con consultas todo el tiempo. Devuelve el resumen y las redes usadas."""
     red = "wifi" if hay_wifi() else "data"
     p, arch = linea_de_tiempo(vueltas * 22 + 8)
     time.sleep(5)
+    redes = [por_donde_sale()]
     for _ in range(vueltas):
         sh(f"svc {red} disable")
         time.sleep(10)
+        redes.append(por_donde_sale())
         sh(f"svc {red} enable")
         time.sleep(12)
+        redes.append(por_donde_sale())
     p.wait(timeout=60)
-    return resumen_linea(leer_linea(arch))
+    return (*resumen_linea(leer_linea(arch)), redes)
 
 
 def sin_locksuite():
@@ -328,8 +350,9 @@ def sin_locksuite():
     BASE["ping"] = "1 received" in sh("ping -c 1 -W 3 8.8.8.8")
     dato("¿contesta el ping a 8.8.8.8 sin LockSuite?", BASE["ping"])
     if PARTE in ("red", "todo"):
+        usar_el_wifi()
         BASE["cambio"] = cambios_de_red(2)
-        dato("cambios de red sin LockSuite (buenas, fallidas, mayor hueco ms)", BASE["cambio"][:3])
+        dato("cambios de red sin LockSuite (buenas, fallidas, mayor hueco ms; redes)", (*BASE["cambio"][:3], BASE["cambio"][4]))
 
 
 def instalar(archivo):
@@ -443,8 +466,9 @@ def dns_privado():
 
 def cambio_de_red():
     antes = estado()
-    b, f, h, fugas = cambios_de_red(3)
+    b, f, h, fugas, redes = cambios_de_red(3)
     s = estado()
+    ok(len(set(redes)) > 1, "la red cambió de verdad", redes)
     dato("con LockSuite (buenas, fallidas, mayor hueco ms)", (b, f, h))
     base = BASE.get("cambio", (0, 0, 0, []))[2]
     ok(h <= base + 3500, f"el hueco sin internet es el de la red misma (sin LockSuite: {base} ms)", f"{h} ms")
