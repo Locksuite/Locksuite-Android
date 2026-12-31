@@ -3,6 +3,9 @@ package com.ejemplo.locksuite.util
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
+/** Cómo pedirle un hijo a un nodo: el servicio pasa el suyo, que no se cuelga con la app (FrozenWindowGuard). */
+typealias ChildOf = (AccessibilityNodeInfo, Int) -> AccessibilityNodeInfo?
+
 /**
  * Encuentra, en la ficha de una app de Google Play, los botones que le interesan
  * al flujo de actualización — sin depender de que el equipo esté en español — y
@@ -576,6 +579,7 @@ object PlayButtonFinder {
         screenWidth: Int,
         screenHeight: Int,
         density: Float,
+        childOf: ChildOf,
         isRtl: Boolean = isLocaleRtl()
     ): Result {
         val actions = ArrayList<Candidate>(8)
@@ -584,7 +588,7 @@ object PlayButtonFinder {
         val dismissals = ArrayList<Candidate>(4)
         val labels = ArrayList<String>(24)
         val notices = ArrayList<String>(24)
-        val state = WalkState(screenWidth, screenHeight, density)
+        val state = WalkState(screenWidth, screenHeight, density, childOf)
 
         if (root != null) {
             try {
@@ -655,7 +659,7 @@ object PlayButtonFinder {
         return Diagnosis.NONE to null
     }
 
-    private class WalkState(val screenWidth: Int, val screenHeight: Int, density: Float) {
+    private class WalkState(val screenWidth: Int, val screenHeight: Int, density: Float, val childOf: ChildOf) {
         var nodes = 0
         /** Nodos con texto o descripción propios: mide si la ficha ya se dibujó. */
         var textNodes = 0
@@ -719,6 +723,7 @@ object PlayButtonFinder {
      */
     private fun collectDescendantText(
         node: AccessibilityNodeInfo?,
+        childOf: ChildOf,
         depth: Int = 0,
         maxDepth: Int = 3,
         budget: IntArray = intArrayOf(12)
@@ -728,7 +733,7 @@ object PlayButtonFinder {
         val count = try { node.childCount } catch (_: Exception) { 0 }
         for (i in 0 until count) {
             if (budget[0] <= 0) break
-            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            val child = try { childOf(node, i) } catch (_: Exception) { null } ?: continue
             try {
                 budget[0]--
                 val t = child.text?.toString()?.trim().orEmpty()
@@ -737,7 +742,7 @@ object PlayButtonFinder {
                 if (piece.isNotEmpty()) {
                     parts.add(piece)
                 } else if (depth < maxDepth) {
-                    val nested = collectDescendantText(child, depth + 1, maxDepth, budget)
+                    val nested = collectDescendantText(child, childOf, depth + 1, maxDepth, budget)
                     if (nested.isNotEmpty()) parts.add(nested)
                 }
             } finally {
@@ -748,7 +753,7 @@ object PlayButtonFinder {
     }
 
     /** Etiqueta legible de un nodo (texto propio, contentDescription o texto de sus hijos). */
-    fun describeNode(node: AccessibilityNodeInfo?): String {
+    fun describeNode(node: AccessibilityNodeInfo?, childOf: ChildOf): String {
         if (node == null) return "sin texto"
         val own = try {
             node.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
@@ -757,7 +762,7 @@ object PlayButtonFinder {
             null
         }
         val resolved = own ?: try {
-            collectDescendantText(node).takeIf { it.isNotEmpty() }
+            collectDescendantText(node, childOf).takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
             null
         }
@@ -808,7 +813,7 @@ object PlayButtonFinder {
         }
 
         val ownProbe = fold(if (rawText.isNotEmpty()) rawText else rawDesc)
-        val descendantText = if (ownProbe.isEmpty() && clickable) collectDescendantText(node) else ""
+        val descendantText = if (ownProbe.isEmpty() && clickable) collectDescendantText(node, state.childOf) else ""
         val descendantProbe = if (descendantText.isNotEmpty()) fold(descendantText) else ""
         val usedDescendant = ownProbe.isEmpty() && descendantProbe.isNotEmpty()
         val probe = if (ownProbe.isNotEmpty()) ownProbe else descendantProbe
@@ -902,7 +907,7 @@ object PlayButtonFinder {
 
         val childCount = node.childCount
         for (i in 0 until childCount) {
-            val child = node.getChild(i) ?: continue
+            val child = state.childOf(node, i) ?: continue
             try {
                 walk(
                     child, depth + 1, state, actions, opens, dialogs, dismissals, labels, notices,
