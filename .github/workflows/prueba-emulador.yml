@@ -16,10 +16,6 @@ concurrency:
   group: prueba-emulada-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # La versión que tienen hoy los celulares: desde esa se actualiza.
-  PUBLICADA: 24bfa7d
-
 jobs:
   compilar:
     runs-on: ubuntu-latest
@@ -38,6 +34,9 @@ jobs:
           COMUN: ${{ hashFiles('tools/emulador/gancho/**', 'tools/emulador/sonda/**', 'tools/emulador/preparar.sh', 'tools/emulador/compilar.sh') }}
           CODIGO: ${{ hashFiles('app/**', 'gradle/**', '*.kts', 'gradle.properties') }}
         run: |
+          # «vieja» = la última BETA publicada: es la que tienen los celulares y desde la que se actualiza.
+          PUBLICADA="$(git describe --tags --abbrev=0 --match 'v*-beta' HEAD)"
+          echo "PUBLICADA=$PUBLICADA" >> "$GITHUB_ENV"
           if [ "${{ matrix.cual }}" = vieja ]; then CODIGO="$PUBLICADA"; fi
           echo "clave=prueba-${{ matrix.cual }}-$COMUN-$CODIGO" >> "$GITHUB_OUTPUT"
       - id: hecha
@@ -60,6 +59,24 @@ jobs:
           name: prueba-${{ matrix.cual }}
           path: salida
           retention-days: 3
+
+  # Tarda unos minutos y corre mientras se compila: si el emulador no prende, se sabe enseguida.
+  encender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 28, 30, 33, 36]
+    name: prende API ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Permitir la virtualización
+        run: tools/emulador/virtualizar.sh
+      - name: Encender
+        env:
+          IMAGEN: system-images;android-${{ matrix.api }};google_apis;x86_64
+        run: tools/emulador/encender.sh solo
 
   probar:
     needs: compilar
@@ -85,10 +102,7 @@ jobs:
           path: salida
           merge-multiple: true
       - name: Permitir la virtualización
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+        run: tools/emulador/virtualizar.sh
       - name: Encender y probar
         env:
           IMAGEN: system-images;android-${{ matrix.api }};google_apis;x86_64

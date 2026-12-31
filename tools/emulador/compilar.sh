@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deja en salida/ la app de prueba. Uso: compilar.sh nueva|vieja  («vieja» = la publicada, $PUBLICADA).
+# Deja en salida/ la app de prueba. Uso: compilar.sh nueva|vieja  («vieja» = la última BETA publicada, $PUBLICADA).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"

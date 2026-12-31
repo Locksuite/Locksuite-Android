@@ -4,8 +4,11 @@ import android.app.Activity
 import android.app.Application
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.ProxyInfo
 import android.net.wifi.WifiConfiguration
@@ -16,6 +19,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.ejemplo.locksuite.LockSuiteApplication
@@ -32,6 +36,8 @@ import com.ejemplo.locksuite.service.WatchdogForegroundService
 import com.ejemplo.locksuite.util.AccessibilityEnforcer
 import com.ejemplo.locksuite.util.AdBlocker
 import com.ejemplo.locksuite.util.PrefsHelper
+import com.ejemplo.locksuite.util.SelfUpdater
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.File
 import java.net.ProxySelector
@@ -136,22 +142,40 @@ class EmuDriver : BroadcastReceiver() {
             "open" -> {
                 SessionManager.openSession()
                 allowPhotos(ctx as Application)
+                // Varias pantallas (compras, lanzador) están apagadas hasta que se prende su interruptor.
+                ctx.packageManager.setComponentEnabledSetting(
+                    ComponentName(ctx.packageName, a),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP
+                )
                 ctx.startActivity(
                     Intent().setClassName(ctx, a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 )
                 "OK"
             }
             "diag" -> diag(ctx, a.toIntOrNull() ?: 40)
+            "texts" -> texts()
+            "logout" -> { SessionManager.closeSession(); "OK" }
             // Deja instalar solo [a]: es el modo en que filtra PackageReceiver y no el sistema.
             "onlyinstall" -> {
                 PrefsHelper.getMdmPrefs(ctx).edit().putStringSet("allowed_packages", setOf(a)).commit()
                 pm.setInstallAppsBlocked(true).toString()
             }
+            "install" -> install(ctx, a)
+            "keepadb" -> { EmuKeeper.start(ctx, remember = true); "OK" }
             "wifiproxy" -> wifiProxy(ctx, a)
             "proxies" -> proxies(ctx)
             "web" -> web(ctx, a)
             else -> "orden desconocida: $cmd"
         }
+    }
+
+    /** Instala por el mismo camino que la Tienda y las actualizaciones. Sin [apk], LockSuite se reinstala a sí misma. */
+    private fun install(ctx: Context, apk: String): String {
+        val own = apk.isEmpty()
+        val copy = File(ctx.cacheDir, "prueba.apk")
+        File(if (own) ctx.applicationInfo.sourceDir else apk).copyTo(copy, overwrite = true)
+        val pkg = if (own) ctx.packageName else ctx.packageManager.getPackageArchiveInfo(copy.path, 0)!!.packageName
+        return runBlocking { SelfUpdater.commitLocalApkFiles(ctx, pkg, "Prueba", listOf("base.apk" to copy)) } ?: "OK"
     }
 
     /** El panel y el PIN no se dejan fotografiar (`FLAG_SECURE`). Acá sí, para poder mirarlos. */
@@ -233,6 +257,27 @@ class EmuDriver : BroadcastReceiver() {
         }
         done.await(25, TimeUnit.SECONDS)
         return result.get()
+    }
+
+    /**
+     * Lo que se lee en la pantalla: «texto, x, y» por renglón. Lo lee el servicio de LockSuite porque
+     * `uiautomator` desconecta un rato a los demás servicios de accesibilidad, y el nuestro es uno.
+     */
+    private fun texts(): String {
+        val root = LockSuiteAccessibilityService.instance?.rootInActiveWindow ?: return "SIN_SERVICIO"
+        val out = StringBuilder()
+        val r = Rect()
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
+            if (text.isNotEmpty() && node.isVisibleToUser) {
+                node.getBoundsInScreen(r)
+                out.append(text.take(200).replace(Regex("[\\s\"]+"), " "))
+                    .append('\t').append(r.centerX()).append('\t').append(r.centerY()).append('\n')
+            }
+            if (depth < 60) for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+        return out.toString()
     }
 
     private fun diag(ctx: Context, lines: Int): String {
