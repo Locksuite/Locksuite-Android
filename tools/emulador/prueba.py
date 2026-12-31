@@ -1032,13 +1032,19 @@ def accesibilidad_trabada():
     dato("apagar y prender el ajuste la trae de vuelta (segundos)", esperar(lambda s: s.get("acc"), 15))
     dato("reinstalar la trae de vuelta (segundos)", ("Success" in sh("pm install -r /data/local/tmp/app.apk", timeout=120), esperar(lambda s: s.get("acc"), 20)))
     control("logout")
+
+    def boton_de_reiniciar():
+        # Entero: «reiniciar el celular» también está en la explicación.
+        v = leer_con_uiautomator()
+        return next((v[k] for k in v if re.fullmatch("(?i)reiniciar el celular|restart the phone", k)), None)
+
     boton = None
     t = time.time()
     while time.time() - t < 400 and not boton:   # se ofrece al minuto, y nunca antes de los 4 de encendido
         time.sleep(10)
-        v = leer_con_uiautomator()
-        boton = next((v[k] for k in v if re.search("(?i)reiniciar el celular|restart the phone", k)), None)
-    if not ok(boton, "la pantalla roja ofrece reiniciar (segundos)", round(time.time() - t) if boton else (actividad(), list(v)[:8])):
+        boton = boton_de_reiniciar()
+    if not ok(boton, "la pantalla roja ofrece reiniciar (segundos)", round(time.time() - t) if boton else (actividad(), list(leer_con_uiautomator())[:8])):
+        foto("Accesibilidad trabada sin boton")
         return
     a = actividad()
     v = re.findall(r"ActivityRecord\{(\w+) \S+ \S+BlockAccessibilityActivity", sh("dumpsys activity activities"))
@@ -1048,6 +1054,7 @@ def accesibilidad_trabada():
     abrir("ui.emergency.BlockAccessibilityActivity")   # así se deja fotografiar
     time.sleep(pausa())
     foto("Accesibilidad trabada")
+    boton = boton_de_reiniciar() or boton
     prendido = float(sh("cat /proc/uptime").split()[0])
     sh(f"input tap {boton[0]} {boton[1]}")
     time.sleep(10)
@@ -1055,6 +1062,32 @@ def accesibilidad_trabada():
     t = esperar(lambda s: s.get("acc") and s.get("tunnel"), 240, 2)
     ok(t is not None and float(sh("cat /proc/uptime").split()[0]) < prendido, "con ese botón el celular se reinicia y vuelve con todo (segundos)", t)
     sh("input keyevent 82; wm dismiss-keyguard")
+
+
+def con_su_pantalla_adelante():
+    """Se cierra con su pantalla de inicio adelante. Hasta que la vuelva a dibujar, Android no sabe qué ventanas hay: no puede esperar esa respuesta."""
+    foco = lambda: " ".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys window")))
+    control("launcher", "true")
+    time.sleep(2)
+    sh("input keyevent HOME")
+    time.sleep(3)
+    if not ok("KosherLauncher" in foco(), "su pantalla de inicio está adelante", foco()):
+        return
+    colgadas = len(caidas_guardadas("data_app_anr"))
+    tardo = []
+    for perfil in ("kosher_estricto", "base_minima"):   # al volver termina el perfil: ahí pregunta qué hay en pantalla
+        viejo = pid_vivo()
+        control("cutprofile", perfil, 150)
+        t = time.time()
+        while time.time() - t < 60 and (pid_vivo() in ("", viejo) or "KosherLauncher" not in foco()):
+            time.sleep(0.2)
+        tardo.append(round(time.time() - t, 1))
+        time.sleep(20)   # lo que se toma Android para dar a alguien por colgado
+    ok(max(tardo) < 10, "se cierra con su pantalla adelante y la vuelve a mostrar enseguida (segundos)", tardo)
+    n = len(caidas_guardadas("data_app_anr"))
+    ok(n == colgadas, "y no se cuelga al volver", (colgadas, n))
+    control("launcher", "false")
+    time.sleep(12)
 
 
 def perfil_interrumpido():
@@ -1150,6 +1183,11 @@ def reiniciar(segundos):
     return p, arch
 
 
+def veces_roja():
+    """Cuántas veces se abrió la pantalla roja, según el registro de Android."""
+    return len(re.findall(r"create_activity.*BlockAccessibilityActivity", sh("logcat -b events -d", timeout=60)))
+
+
 def balance_del_arranque(p, arch, listo):
     """Cuenta qué se pudo consultar antes y después de que la VPN quedara lista."""
     if not p:
@@ -1165,6 +1203,8 @@ def balance_del_arranque(p, arch, listo):
 
 
 def reinicio():
+    if API >= 28:
+        sh("settings put global enable_freeform_support 1")   # ventanas flotantes, para «Pantalla roja»: vale desde que reinicia
     antes = estado()
     p, arch = reiniciar(100)
     sh("input keyevent 82; wm dismiss-keyguard")
@@ -1177,6 +1217,7 @@ def reinicio():
     dato("proxy general después de arrancar", sh("settings get global http_proxy"))
     t = esperar(lambda s: s.get("acc"), 60)
     ok(t is not None, "la accesibilidad vuelve sola (segundos)", t)
+    ok(veces_roja() == 0, "al prender no asoma la pantalla roja", veces_roja())
 
 
 def reinicio_con_clave():
@@ -1203,6 +1244,7 @@ def reinicio_con_clave():
     filtro(" con clave de pantalla")
     t = esperar(lambda s: s.get("acc"), 60)
     ok(t is not None, "con clave de pantalla, la accesibilidad vuelve sola (segundos)", t)
+    ok(veces_roja() == 0, "al escribir la clave no asoma la pantalla roja", veces_roja())
     dato("sacar la clave", sh("locksettings clear --old 1234"))
 
 
@@ -1345,9 +1387,87 @@ def se_cura_sola():
     ok(t is not None, "si la apagan, LockSuite la vuelve a prender (segundos)", t)
 
 
+def pantalla_roja():
+    """Con la accesibilidad apagada y sin permiso para volver a prenderla: tapa el celular, pero no molesta donde no debe."""
+    roja = "BlockAccessibilityActivity"
+    cual = lambda: re.findall(r"ActivityRecord\{(\w+) \S+ \S+" + roja, sh("dumpsys activity activities"))[:1]
+    foco = lambda: " ".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys window")))
+
+    def hasta(cond, segundos):
+        t = time.time()
+        while time.time() - t < segundos:
+            if cond():
+                return round(time.time() - t, 1)
+            time.sleep(0.4)
+        return None
+
+    dato("sin el permiso de ajustes", sh(f"pm revoke {PKG} android.permission.WRITE_SECURE_SETTINGS"))
+    time.sleep(3)
+    esperar(lambda s: s.get("tunnel") and s.get("acc"), 90)
+    control("logout")   # con la sesión de administrador abierta no sale
+    sh("input keyevent HOME")
+    sh("settings put secure enabled_accessibility_services ''")
+    t = hasta(lambda: roja in actividad(), 40)
+    if not ok(t is not None, "con la accesibilidad apagada sale la pantalla roja (segundos)", t if t is not None else actividad()):
+        return
+    antes = cual()
+    time.sleep(13)
+    ok(antes and antes == cual(), "mientras se la lee no se arma de nuevo", (antes, cual()))
+    sh("input keyevent HOME")
+    time.sleep(1.5)
+    dato("al tocar Inicio queda", actividad())
+    t = hasta(lambda: roja in actividad(), 20)
+    ok(t is not None, "si salen con el botón Inicio, vuelve (segundos)", t)
+    if API >= 28:
+        r = sh("am start --windowingMode 5 -n com.android.settings/.Settings")
+        time.sleep(1.5)
+        libre = "com.android.settings" in foco()
+        dato("otra app en una ventana flotante encima", (r[-100:], libre, "mode=freeform" in sh("dumpsys activity activities")))
+        t = hasta(lambda: roja in foco(), 20)
+        time.sleep(1)
+        ok(t is not None, "una ventana flotante no la tapa (segundos)", t)
+        foto("Ventana flotante y roja")   # la roja no se deja fotografiar: tiene que salir negro
+        sh("am force-stop com.android.settings")
+    sh("input keyevent 223")   # apagar la pantalla
+    visto = []
+    t = time.time()
+    while time.time() - t < 17:
+        time.sleep(1)
+        w = " ".join(re.findall(r"mWakefulness=(\w+)", sh("dumpsys power")))
+        if not visto or visto[-1][1] != w:
+            visto.append((round(time.time() - t, 1), w))
+    ok(visto[-1][1] and "Awake" not in visto[-1][1] and not [x for x in visto if x[0] > 4 and "Awake" in x[1]],
+       "con la pantalla apagada no la enciende", visto)
+    # Una llamada con la pantalla apagada: la app de teléfono se abre sola y hay que poder atender.
+    dato("entra una llamada", adb("emu", "gsm", "call", "5551234"))
+    fin = time.time() + 14
+    visto = []
+    while time.time() < fin:
+        a = actividad()
+        if not visto or visto[-1][1] != a:
+            visto.append((round(14 - (fin - time.time()), 1), a))
+        time.sleep(0.5)
+    dato("modo de audio y llamada", " ".join(re.findall(r"(?:mMode|- mode|mCallState)\b[^\n]{0,40}", sh("dumpsys audio; dumpsys telephony.registry"))[:4]))
+    if any(re.search("(?i)incall|dialer|telecom", a) for _, a in visto):
+        ok(roja not in visto[-1][1], "mientras suena una llamada no tapa el botón de atender", visto)
+    else:
+        dato("la llamada no abrió la app de teléfono", visto)
+    dato("cortar la llamada", adb("emu", "gsm", "cancel", "5551234"))
+    sh("input keyevent 224; input keyevent 82; wm dismiss-keyguard")
+    t = hasta(lambda: roja in actividad(), 25)
+    ok(t is not None, "cuando deja de sonar, vuelve (segundos)", t if t is not None else actividad())
+    sh(f"settings put secure enabled_accessibility_services {ACC}; settings put secure accessibility_enabled 1")
+    dato("la accesibilidad vuelve (segundos)", esperar(lambda s: s.get("acc"), 60))
+    t = hasta(lambda: roja not in actividad(), 20)
+    ok(t is not None, "al volver la accesibilidad, se cierra sola (segundos)", t)
+    dato("permiso de ajustes", sh(f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS"))
+    time.sleep(12)   # Android 7 guarda los permisos a los 10 s
+
+
 def actualizacion():
     """La versión nueva instalada encima, como en cualquier celular."""
     antes = estado()
+    rojas = veces_roja()
     p, arch = linea_de_tiempo(45, 400)
     time.sleep(3)
     out = instalar(f"{DIR}/{MODO}.apk")
@@ -1356,6 +1476,7 @@ def actualizacion():
     ok(t is not None, "la VPN vuelve sola después de actualizar (segundos)", t)
     t = esperar(lambda s: s.get("acc"), 60)
     ok(t is not None, "la accesibilidad vuelve sola después de actualizar (segundos)", t)
+    ok(veces_roja() == rojas, "al actualizar no asoma la pantalla roja", (rojas, veces_roja()))
     p.wait(timeout=90)
     b, f, h, fugas = resumen_linea(leer_linea(arch))
     dato("consultas durante la actualización (buenas, fallidas, hueco ms)", (b, f, h))
@@ -1424,6 +1545,8 @@ def proxy_wifi():
     ok(len(Proxy.pedidos) == antes, "al proxy no le llegó nada", Proxy.pedidos[antes:][:3])
     filtro(" con un proxy puesto en el Wi-Fi")
     dato("sacar el proxy", control("wifiproxy", "no"))
+    # Cambiado por una app, Android 9 recién lo suelta al reconectarse (desde Ajustes es en el acto).
+    sh("svc wifi disable; sleep 3; svc wifi enable")
     t = time.time()
     r = "?"
     while time.time() - t < 60:
@@ -1431,7 +1554,7 @@ def proxy_wifi():
         if r in ("null", ""):
             break
         time.sleep(1)
-    ok(r in ("null", ""), "sin proxy en el Wi-Fi, LockSuite saca el suyo (segundos)", round(time.time() - t, 1))
+    ok(r in ("null", ""), "sin proxy en el Wi-Fi, LockSuite saca el suyo (segundos)", (round(time.time() - t, 1), control("proxies")))
     filtro(" después de sacar el proxy")
 
 
@@ -1501,9 +1624,11 @@ if __name__ == "__main__":
     ]
     equipo = [
         ("App no permitida", app_no_permitida), ("Reinicio", reinicio), ("Reinicio con clave", reinicio_con_clave),
-        ("Se cura sola", se_cura_sola), ("Apagar su pantalla de inicio", apagar_su_inicio), ("Accesibilidad trabada", accesibilidad_trabada),
+        ("Se cura sola", se_cura_sola), ("Pantalla roja", pantalla_roja),
+        ("Apagar su pantalla de inicio", apagar_su_inicio), ("Accesibilidad trabada", accesibilidad_trabada),
         ("Proceso mal nacido", mal_nacido),
-        ("Perfil interrumpido", perfil_interrumpido), ("Gracia que vence apagado", gracia_que_vence_apagado), ("Perfil estricto", perfil_estricto),
+        ("Con su pantalla adelante", con_su_pantalla_adelante), ("Perfil interrumpido", perfil_interrumpido),
+        ("Gracia que vence apagado", gracia_que_vence_apagado), ("Perfil estricto", perfil_estricto),
         ("Instalar con todo cerrado", instalar_con_todo_cerrado),
     ]
     pasos = [("Sin LockSuite", sin_locksuite), ("Alta", alta)]
