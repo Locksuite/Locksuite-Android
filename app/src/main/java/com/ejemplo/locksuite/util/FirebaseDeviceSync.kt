@@ -885,13 +885,7 @@ object FirebaseDeviceSync {
         // borraba el nombre puesto desde el panel.
         reconcileDeviceName(context)
 
-        val aliasComponent = android.content.ComponentName(context, "com.ejemplo.locksuite.LauncherAlias")
-        val isStealth = try {
-            val state = context.packageManager.getComponentEnabledSetting(aliasComponent)
-            state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        } catch (e: Exception) {
-            false
-        }
+        val isStealth = com.ejemplo.locksuite.mdm.StealthModeManager.isStealthEnabled(context)
 
         try {
             com.google.firebase.messaging.FirebaseMessaging.getInstance().token
@@ -1041,6 +1035,7 @@ object FirebaseDeviceSync {
                     "watermarkStyle" to com.ejemplo.locksuite.mdm.WatermarkConfig.getStyle(context).name,
                     "watermarkOpacity" to com.ejemplo.locksuite.mdm.WatermarkConfig.getOpacity(context),
                     "watermarkPosition" to com.ejemplo.locksuite.mdm.WatermarkConfig.getPosition(context).name,
+                    "watermarkSize" to com.ejemplo.locksuite.mdm.WatermarkConfig.getSize(context).id,
                     "mercadoLibreClipsBlocked" to policyManager.isMercadoLibreClipsBlocked(),
                     "sheinImagesBlocked" to policyManager.isSheinImagesBlocked(),
                     "aliExpressImagesBlocked" to policyManager.isAliExpressImagesBlocked(),

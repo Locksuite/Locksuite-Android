@@ -404,6 +404,9 @@ class LockSuiteApplication : Application(), Configuration.Provider {
             try {
                 com.ejemplo.locksuite.util.ProcessHealth.cancelAll(this)
             } catch (_: Throwable) {}
+            try {
+                com.ejemplo.locksuite.mdm.StealthModeManager.resetForRelease(this)
+            } catch (_: Throwable) {}
             return
         }
 
@@ -426,6 +429,12 @@ class LockSuiteApplication : Application(), Configuration.Provider {
         }
 
         try {
+            com.ejemplo.locksuite.mdm.StealthModeManager.syncComponentState(this, isDashboardForeground = false)
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "StealthModeManager.syncComponentState falló: ${t.message}")
+        }
+
+        try {
             com.ejemplo.locksuite.provisioning.RomAutoEnroll.applyIfNeeded(this, "LockSuiteApplication")
         } catch (t: Throwable) {
             android.util.Log.w(TAG, "RomAutoEnroll.applyIfNeeded falló: ${t.message}")
@@ -445,6 +454,11 @@ class LockSuiteApplication : Application(), Configuration.Provider {
             com.ejemplo.locksuite.util.PlayStoreSurgicalManager.healAfterRestart(this)
         } catch (e: Exception) {
             android.util.Log.w(TAG, "No se pudo limpiar sesión quirúrgica huérfana: ${e.message}")
+        }
+        try {
+            com.ejemplo.locksuite.mdm.TempSuspendManager.checkAndExpire(this)
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "No se pudo verificar suspensión temporal: ${e.message}")
         }
 
         // 2. Re-aplicar restricciones MDM locales fuera del hilo principal.

@@ -141,12 +141,7 @@ fun KosherSettingsScreen(onBack: () -> Unit) {
     }
 
     val isStealth = remember {
-        try {
-            val aliasComponent = ComponentName(context, "com.ejemplo.locksuite.LauncherAlias")
-            context.packageManager.getComponentEnabledSetting(aliasComponent) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        } catch (e: Exception) {
-            false
-        }
+        com.ejemplo.locksuite.mdm.StealthModeManager.isStealthEnabled(context)
     }
 
 

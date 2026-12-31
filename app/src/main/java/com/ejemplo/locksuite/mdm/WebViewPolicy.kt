@@ -287,12 +287,29 @@ object WebViewPolicy {
     }
 
     /**
-     * Evalúa si un dominio cae en la lista negra global de WebViews, respetando los
-     * subdominios dedicados de apps de Google (Gmail, Drive, Meet, Messages, Wallet, Login,
-     * Mapas, Teselas vectoriales e infraestructura GMS).
+     * Lista exacta para `google.com` y `www.google.com` (necesarios para mapas en Transit / Find Hub).
+     * NUNCA se compara por sufijo, así que los portales `*.google.com` siguen bloqueados.
+     */
+    val EXACT_ALLOWED_GOOGLE_HOSTS: Set<String> = setOf(
+        "google.com",
+        "www.google.com"
+    )
+
+    /** Devuelve `true` solo para `google.com` o `www.google.com` exactos (sin distinguir mayúsculas ni punto final). */
+    fun isExactAllowedGoogleHost(queriedDomain: String): Boolean =
+        queriedDomain.lowercase(java.util.Locale.ROOT).trimEnd('.') in EXACT_ALLOWED_GOOGLE_HOSTS
+
+    /**
+     * Evalúa si un dominio cae en la lista negra global de WebViews, respetando:
+     *  - los hosts exactos `google.com` y `www.google.com` ([EXACT_ALLOWED_GOOGLE_HOSTS], sin sufijos),
+     *  - los subdominios dedicados de apps de Google (Gmail, Drive, Meet, Messages, Wallet, Login,
+     *    Mapas, Teselas vectoriales e infraestructura GMS).
      */
     fun isGloballyBlacklisted(queriedDomain: String): Boolean {
         val lower = queriedDomain.lowercase(java.util.Locale.ROOT).trimEnd('.')
+        if (lower in EXACT_ALLOWED_GOOGLE_HOSTS) {
+            return false
+        }
         if (ALLOWED_GOOGLE_SUBDOMAINS.any { lower == it || lower.endsWith(".$it") }) {
             return false
         }

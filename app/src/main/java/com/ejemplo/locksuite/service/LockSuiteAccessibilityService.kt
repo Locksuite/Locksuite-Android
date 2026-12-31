@@ -67,6 +67,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         @Volatile var instance: LockSuiteAccessibilityService? = null
         private const val TAG = "LockSuite_WV"
 
+        fun disableSelfIfRunning() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    instance?.disableSelf()
+                } catch (_: Throwable) {}
+            }
+        }
+
         fun onTempInstallWindowClosed() {
             val svc = instance ?: return
             svc.cachedFlags = null

@@ -2,11 +2,27 @@ package com.ejemplo.locksuite.service
 
 import android.content.Intent
 import android.os.Build
+import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import com.ejemplo.locksuite.mdm.StealthModeManager
 import com.ejemplo.locksuite.ui.auth.LoginActivity
 
 class LockSuiteTileService : TileService() {
-    
+
+    override fun onStartListening() {
+        super.onStartListening()
+        val tile = qsTile ?: return
+        try {
+            val stealth = StealthModeManager.isStealthEnabled(this)
+            tile.state = Tile.STATE_ACTIVE
+            tile.label = "LockSuite"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tile.subtitle = if (stealth) "Modo oculto" else "Protegido"
+            }
+            tile.updateTile()
+        } catch (_: Throwable) {}
+    }
+
     override fun onClick() {
         super.onClick()
         if (isLocked) {

@@ -290,6 +290,7 @@ class WatchdogForegroundService : Service() {
         val urgente = try {
             com.ejemplo.locksuite.util.BootGate.isActive(ctx) ||
                 com.ejemplo.locksuite.mdm.TempInstallWindowManager.isActive(ctx) ||
+                com.ejemplo.locksuite.mdm.TempSuspendManager.isActive(ctx) ||
                 com.ejemplo.locksuite.mdm.GracePeriodManager.isActive(ctx)
         } catch (_: Throwable) {
             true
@@ -370,6 +371,11 @@ class WatchdogForegroundService : Service() {
             }
             try {
                 com.ejemplo.locksuite.mdm.TempInstallWindowManager.checkAndExpire(applicationContext)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            try {
+                com.ejemplo.locksuite.mdm.TempSuspendManager.checkAndExpire(applicationContext)
             } catch (e: Exception) {
                 e.printStackTrace()
             }

@@ -3414,6 +3414,7 @@ class PolicyManager(private val context: Context) {
         dataObj.put("watermarkStyle", WatermarkConfig.getStyle(context).name)
         dataObj.put("watermarkOpacity", WatermarkConfig.getOpacity(context))
         dataObj.put("watermarkPosition", WatermarkConfig.getPosition(context).name)
+        dataObj.put("watermarkSize", WatermarkConfig.getSize(context).id)
         dataObj.put("mercadoLibreClipsBlocked", isMercadoLibreClipsBlocked())
         dataObj.put("sheinImagesBlocked", isSheinImagesBlocked())
         dataObj.put("aliExpressImagesBlocked", isAliExpressImagesBlocked())
@@ -3564,17 +3565,22 @@ class PolicyManager(private val context: Context) {
     @JvmOverloads
     fun importPolicyPresetJson(
         jsonString: String,
-        applyDefaultWebViewBlocks: Boolean = true
+        applyDefaultWebViewBlocks: Boolean = true,
+        deferDebuggingRestriction: Boolean = false
     ): Boolean = applyNoted(
-        UnfinishedProfile(json = jsonString, defaultWebViewBlocks = applyDefaultWebViewBlocks)
+        UnfinishedProfile(json = jsonString, defaultWebViewBlocks = applyDefaultWebViewBlocks),
+        deferDebuggingRestriction = deferDebuggingRestriction
     )
 
     /** Aplica un perfil dejándolo anotado mientras dura (ver [UnfinishedProfile]). */
-    private fun applyNoted(job: UnfinishedProfile): Boolean = synchronized(profileLock) {
+    private fun applyNoted(
+        job: UnfinishedProfile,
+        deferDebuggingRestriction: Boolean = false
+    ): Boolean = synchronized(profileLock) {
         val prefs = PrefsHelper.getMdmPrefs(context)
         prefs.edit().putString(UnfinishedProfile.KEY, job.encode()).commit()
         try {
-            if (job.masterId.isEmpty()) applyPreset(job.json, job.defaultWebViewBlocks)
+            if (job.masterId.isEmpty()) applyPreset(job.json, job.defaultWebViewBlocks, deferDebuggingRestriction)
             else applyMaster(job.masterId, job.withPostEnrollment)
         } finally {
             prefs.edit().remove(UnfinishedProfile.KEY).apply()
@@ -3618,49 +3624,49 @@ class PolicyManager(private val context: Context) {
         com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(context)
     }
 
-    private fun applyPreset(jsonString: String, applyDefaultWebViewBlocks: Boolean): Boolean {
+    /** Verifica la firma HMAC-SHA256 de un preset `.locksuite` con los fallbacks retrocompatibles. */
+    fun verifyPresetSignature(jsonString: String): Boolean {
+        return try {
+            val rootObj = org.json.JSONObject(jsonString)
+            val dataObj = rootObj.getJSONObject("data")
+            val signature = rootObj.optString("signature", "")
+            verifyPresetSignatureInternal(dataObj, signature)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun verifyPresetSignatureInternal(dataObj: org.json.JSONObject, signature: String): Boolean {
+        val canonicalData = canonicalizeJson(dataObj)
+        val computedSignature = computeHmacSha256(canonicalData)
+        if (signaturesMatchConstantTime(computedSignature, signature)) return true
+        // Fallback 1: formato heredado (toString() sin canonicalizar).
+        val legacyComputed = computeHmacSha256(dataObj.toString())
+        if (signaturesMatchConstantTime(legacyComputed, signature)) return true
+        // Fallback 2: el array vacío que Realtime Database descarta al guardar.
+        val restoredComputed = if (!dataObj.has("perAppInternetBlocked")) {
+            val restored = org.json.JSONObject(dataObj.toString())
+            restored.put("perAppInternetBlocked", org.json.JSONArray())
+            computeHmacSha256(canonicalizeJson(restored))
+        } else {
+            ""
+        }
+        return signaturesMatchConstantTime(restoredComputed, signature)
+    }
+
+    private fun applyPreset(
+        jsonString: String,
+        applyDefaultWebViewBlocks: Boolean,
+        deferDebuggingRestriction: Boolean = false
+    ): Boolean {
         try {
             val rootObj = org.json.JSONObject(jsonString)
             val dataObj = rootObj.getJSONObject("data")
             val signature = rootObj.optString("signature", "")
 
-            // Verificación HMAC Anti-Evasión con fallbacks retrocompatibles.
-            //
-            // ⚠️ 2/9/2026 — POR QUÉ HAY UN TERCER FALLBACK ("array vacío perdido").
-            //
-            // Realtime Database NO GUARDA arrays vacíos: son equivalentes a null, así que
-            // la clave desaparece del nodo. El panel arma el perfil con
-            // `perAppInternetBlocked: []` cuando el equipo no tiene ninguna app con
-            // internet bloqueado —el caso normal—, FIRMA sobre ese objeto, y recién
-            // después lo guarda en `presets/`. Al leerlo de vuelta para aplicarlo, la clave
-            // ya no está: el objeto que llega al celular NO es el que se firmó, la firma no
-            // puede coincidir nunca, y el perfil se rechaza con "archivo alterado".
-            //
-            // O sea: TODO perfil creado desde el panel en un equipo sin bloqueos de
-            // internet por app era imposible de aplicar. Ese es, textual, "los presets no
-            // andan bien". El fallback reconstruye la clave que RTDB se comió y verifica
-            // contra eso. El panel también se corrigió para no firmar claves que no va a
-            // guardar (ver admin-backend/public/app.js), así que esto es para los perfiles
-            // que ya quedaron guardados de antes.
-            val canonicalData = canonicalizeJson(dataObj)
-            val computedSignature = computeHmacSha256(canonicalData)
-            if (!signaturesMatchConstantTime(computedSignature, signature)) {
-                // Fallback 1: formato heredado (toString() sin canonicalizar).
-                val legacyComputed = computeHmacSha256(dataObj.toString())
-                // Fallback 2: el array vacío que Realtime Database descarta al guardar.
-                val restoredComputed = if (!dataObj.has("perAppInternetBlocked")) {
-                    val restored = org.json.JSONObject(dataObj.toString())
-                    restored.put("perAppInternetBlocked", org.json.JSONArray())
-                    computeHmacSha256(canonicalizeJson(restored))
-                } else {
-                    ""
-                }
-                if (!signaturesMatchConstantTime(legacyComputed, signature) &&
-                    !signaturesMatchConstantTime(restoredComputed, signature)
-                ) {
-                    android.util.Log.e("PolicyManager", "🚨 FIRMA HMAC INVÁLIDA: El archivo de respaldo ha sido alterado o corrupto.")
-                    throw SecurityException("Firma del archivo de respaldo inválida. Archivo alterado no autorizado.")
-                }
+            if (!verifyPresetSignatureInternal(dataObj, signature)) {
+                android.util.Log.e("PolicyManager", "🚨 FIRMA HMAC INVÁLIDA: El archivo de respaldo ha sido alterado o corrupto.")
+                throw SecurityException("Firma del archivo de respaldo inválida. Archivo alterado no autorizado.")
             }
 
             // Aplicar restricciones DPM
@@ -3673,6 +3679,9 @@ class PolicyManager(private val context: Context) {
                 // que NO es la constante de Android (es "no_control_apps"). Ese bloqueo
                 // simplemente no se aplicaba nunca al importar un perfil hecho en el panel.
                 val restriccion = normalizeRestrictionKey(key)
+                if (deferDebuggingRestriction && restriccion == UserManager.DISALLOW_DEBUGGING_FEATURES && enabled) {
+                    continue
+                }
                 if (restriccion == UserManager.DISALLOW_INSTALL_APPS) {
                     // ⚠️ 22/9/2026 — "bloquear instalación" tenía DOS fuentes de verdad:
                     // `install_apps_blocked_admin` (el interruptor y el comando) y la
@@ -3758,6 +3767,9 @@ class PolicyManager(private val context: Context) {
             }
             if (dataObj.has("watermarkPosition")) {
                 WatermarkConfig.setPosition(context, WatermarkConfig.Position.from(dataObj.optString("watermarkPosition")))
+            }
+            if (dataObj.has("watermarkSize")) {
+                WatermarkConfig.setSize(context, WatermarkConfig.Size.fromId(dataObj.optString("watermarkSize", "medium")))
             }
             if (dataObj.has("watermarkEnabled")) {
                 setWatermarkEnabled(dataObj.optBoolean("watermarkEnabled", isWatermarkEnabled()))
@@ -5310,6 +5322,9 @@ class PolicyManager(private val context: Context) {
                     .apply()
                 liftAllForSuspension()
             } else {
+                try {
+                    TempSuspendManager.clearSilent(context)
+                } catch (_: Exception) {}
                 prefs.edit()
                     .putBoolean("locksuite_suspended", false)
                     .remove("locksuite_suspended_at")
@@ -5323,6 +5338,9 @@ class PolicyManager(private val context: Context) {
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
+                try {
+                    com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+                } catch (_: Exception) {}
             }
             try {
                 com.ejemplo.locksuite.diag.DiagLog.i(
@@ -5564,6 +5582,8 @@ class PolicyManager(private val context: Context) {
         }
 
         // Reset hardware
+        safely { TempSuspendManager.clearSilent(context) }
+        safely { android.provider.Settings.Global.putString(context.contentResolver, "private_dns_mode", "opportunistic") }
         safely { WhatsAppMediaCleaner.stop() }
         safely { VideoViewStubInstaller.apply(context, false) }
         setCameraDisabled(false)

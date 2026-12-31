@@ -230,6 +230,91 @@ class DomainRuleManager(
         }
     }
 
+    data class ImportResult(
+        val addedAllowed: Int,
+        val addedBlocked: Int,
+        val skipped: Int
+    )
+
+    /** Exporta las reglas actuales (permitidas + forzadas permitidas, bloqueadas + forzadas bloqueadas) a texto `.txt`. */
+    fun exportRules(): String {
+        val (allowed, blocked) = synchronized(writeLock) {
+            val allowSet = LinkedHashSet<String>()
+            val blockSet = LinkedHashSet<String>()
+            allowSet.addAll(readSet(KEY_ALLOWED))
+            allowSet.addAll(readSet(KEY_FORCE_ALLOWED))
+            blockSet.addAll(readSet(KEY_BLOCKED))
+            blockSet.addAll(readSet(KEY_FORCE_BLOCKED))
+            allowSet to blockSet
+        }
+        return DomainRuleIo.export(allowed, blocked)
+    }
+
+    /**
+     * Importa reglas [allowed] y [blocked] validadas desde un archivo `.txt`.
+     * Si [replace] es `true`, reemplaza los conjuntos normales y forzados previos;
+     * si es `false`, fusiona (y `blocked` siempre gana sobre `allowed` en conflicto).
+     * Respeta [LOGIN_HOSTS_NOT_BLOCKABLE] para bloqueos normales.
+     */
+    fun importRules(allowed: Set<String>, blocked: Set<String>, replace: Boolean): ImportResult {
+        var addedAllowed = 0
+        var addedBlocked = 0
+        var skipped = 0
+
+        synchronized(writeLock) {
+            val allowSet = if (replace) mutableSetOf() else readSet(KEY_ALLOWED)
+            val blockSet = if (replace) mutableSetOf() else readSet(KEY_BLOCKED)
+            val forceAllowSet = if (replace) mutableSetOf() else readSet(KEY_FORCE_ALLOWED)
+            val forceBlockSet = if (replace) mutableSetOf() else readSet(KEY_FORCE_BLOCKED)
+
+            val safeBlocked = LinkedHashSet<String>()
+            for (raw in blocked) {
+                val cleaned = DomainRuleInput.clean(raw, RuleType.BLOCK, typedByHand = false).domain
+                if (cleaned == null || cleaned in LOGIN_HOSTS_NOT_BLOCKABLE) {
+                    skipped++
+                } else {
+                    safeBlocked.add(cleaned)
+                }
+            }
+
+            val safeAllowed = LinkedHashSet<String>()
+            for (raw in allowed) {
+                val (cleaned, _) = DomainSafety.cleanAndValidateExactOrSafeAllow(raw)
+                if (cleaned == null || cleaned in safeBlocked) {
+                    skipped++
+                } else {
+                    safeAllowed.add(cleaned)
+                }
+            }
+
+            for (d in safeAllowed) {
+                forceBlockSet.remove(d)
+                blockSet.remove(d)
+                if (allowSet.add(d)) addedAllowed++
+            }
+            for (d in safeBlocked) {
+                allowSet.remove(d)
+                forceAllowSet.remove(d)
+                if (blockSet.add(d)) addedBlocked++
+            }
+
+            prefs().edit()
+                .putStringSet(KEY_ALLOWED, allowSet)
+                .putStringSet(KEY_BLOCKED, blockSet)
+                .putStringSet(KEY_FORCE_ALLOWED, forceAllowSet)
+                .putStringSet(KEY_FORCE_BLOCKED, forceBlockSet)
+                .apply()
+        }
+        loadRules()
+        refreshVpnState()
+        syncChromePolicy()
+        return ImportResult(
+            addedAllowed = addedAllowed,
+            addedBlocked = addedBlocked,
+            skipped = skipped
+        )
+    }
+
     fun getAllRules(): Map<String, RuleType> {
         val map = mutableMapOf<String, RuleType>()
         for ((type, key) in KEY_BY_TYPE) {

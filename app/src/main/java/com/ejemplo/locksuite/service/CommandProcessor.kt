@@ -1405,22 +1405,10 @@ class CommandProcessor(private val context: Context) {
     }
 
     private fun setStealthMode(enabled: Boolean): Boolean {
-        val aliasComponent = ComponentName(context, "com.ejemplo.locksuite.LauncherAlias")
-        val state = if (enabled) {
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        } else {
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        }
-        return try {
-            packageManager.setComponentEnabledSetting(
-                aliasComponent,
-                state,
-                PackageManager.DONT_KILL_APP
-            )
-            true
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
-        }
+        return com.ejemplo.locksuite.mdm.StealthModeManager.setStealthEnabled(
+            context,
+            enabled,
+            applyNowIfSafe = true
+        )
     }
 }

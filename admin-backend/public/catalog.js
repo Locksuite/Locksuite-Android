@@ -389,6 +389,108 @@ window.LOCKSUITE_CATALOG = {
         "vk.com"
       ],
       "note": "Navegación y mapas vectoriales offline de OpenStreetMap (auto, transporte público y a pie), sin navegadores ni rastreadores."
+    },
+    {
+      "pkg": "ar.vaad.catalogo.app",
+      "label": "Iahadut HaTorah",
+      "allow": [
+        "kosher.org.ar",
+        "iahadut.org.ar",
+        "vaad.org.ar"
+      ],
+      "block": [],
+      "note": "Catálogo de certificación kosher en Argentina (Iahadut HaTorah). Confirmar con la simulación."
+    },
+    {
+      "pkg": "ar.com.bancar.uala",
+      "label": "Ualá",
+      "allow": [
+        "uala.com.ar",
+        "uala.ar",
+        "uala.io",
+        "ua.la",
+        "bancar.com.ar",
+        "uilo.com.ar",
+        "wilobank.com",
+        "ualabis.com.ar",
+        "ualafondos.com.ar",
+        "ualainversiones.com.ar",
+        "ualintec.com.ar",
+        "coelsa.com.ar",
+        "prismamediosdepago.com",
+        "servicios.renaper.gob.ar",
+        "cdn.auth0.com",
+        "uala-arg-app-prod.us.auth0.com",
+        "uala-arg-bank-app-prod.us.auth0.com"
+      ],
+      "block": [
+        "blog.uala.com.ar",
+        "www.uala.com.ar",
+        "promocionesuala.bonda.com",
+        "seguros.uala.com.ar",
+        "prestamos.uala.com.ar"
+      ],
+      "note": "Billetera digital Ualá Argentina. Se bloquea blog/web/promos."
+    },
+    {
+      "pkg": "com.brubank",
+      "label": "Brubank",
+      "allow": [
+        "brubank.com",
+        "brubank.com.ar",
+        "coelsa.com.ar",
+        "payway.com.ar",
+        "prismamediosdepago.com",
+        "servicios.renaper.gob.ar",
+        "acuant.net",
+        "saas-api.incodesmile.com"
+      ],
+      "block": [
+        "blog.brubank.com",
+        "help.brubank.com",
+        "www.brubank.com",
+        "www.brubank.com.ar"
+      ],
+      "note": "Banco digital Brubank Argentina."
+    },
+    {
+      "pkg": "com.mosync.app_Banco_Galicia",
+      "label": "Banco Galicia",
+      "allow": [
+        "galicia.ar",
+        "bancogalicia.com.ar",
+        "galiciamas.com.ar",
+        "coelsa.com.ar",
+        "prismamediosdepago.com",
+        "modo.com.ar",
+        "servicios.renaper.gob.ar"
+      ],
+      "block": [
+        "beneficios.galicia.ar",
+        "catalogodepromociones.galicia.ar",
+        "finanzasamano.galicia.ar",
+        "tienda.galicia.ar",
+        "quiero.com.ar",
+        "www.quiero.com.ar"
+      ],
+      "note": "Banca móvil Banco Galicia Argentina. Se bloquean tienda y promociones."
+    },
+    {
+      "pkg": "ar.com.santander.rio.mbanking",
+      "label": "Santander",
+      "allow": [
+        "santander.com.ar",
+        "santanderrio.com.ar",
+        "coelsa.com.ar",
+        "prismamediosdepago.com",
+        "modo.com.ar",
+        "servicios.renaper.gob.ar"
+      ],
+      "block": [
+        "www.santander.com.ar",
+        "ayuda.santander.com.ar"
+      ],
+      "note": "Banca móvil Santander Argentina (complementado con el bloqueo quirúrgico de WebViews externos)."
     }
   ],
   "infrastructure": [

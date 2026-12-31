@@ -99,6 +99,20 @@ class PackageReceiver : BroadcastReceiver() {
                 return
             }
 
+            if (action == com.ejemplo.locksuite.mdm.TempSuspendManager.ACTION_EXPIRED) {
+                Log.i("PackageReceiver", "🔒 Alarma de suspensión temporal alcanzada. Reanudando protección...")
+                try {
+                    com.ejemplo.locksuite.mdm.TempSuspendManager.checkAndExpire(context)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                return
+            }
+
+            try {
+                com.ejemplo.locksuite.mdm.TempSuspendManager.checkAndExpire(context)
+            } catch (_: Exception) {}
+
             if (action == "INSTALL_SAFETY_TIMEOUT") {
                 Log.w("PackageReceiver", "⏰ Timeout de seguridad de instalación alcanzado. Restaurando restricciones MDM...")
                 try {

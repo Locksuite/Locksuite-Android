@@ -96,7 +96,8 @@ object DeviceRelease {
             android.util.Log.w(TAG, "No se pudo cortar la actualización en curso: ${e.message}")
         }
 
-        // 1. Des-ocultar y des-suspender TODAS las apps mientras somos Device Owner.
+        // 1. Des-ocultar primero y des-suspender después TODAS las apps mientras somos Device Owner
+        //    (en dos pasadas porque des-ocultar puede re-aplicar estados previos de suspensión).
         try {
             val appController = AppController(appCtx)
             val apps = appController.getUserApps(loadIcon = false)
@@ -104,6 +105,8 @@ object DeviceRelease {
                 if (app.isHidden) {
                     try { appController.hideApp(app.packageName, false) } catch (_: Exception) {}
                 }
+            }
+            for (app in apps) {
                 if (app.isSuspended) {
                     try { appController.suspendApp(app.packageName, false) } catch (_: Exception) {}
                 }
@@ -119,8 +122,8 @@ object DeviceRelease {
             android.util.Log.w(TAG, "clearAllRestrictions() falló: ${e.message}")
         }
 
-        // 3. Reactivar el ícono del lanzador (salir del modo oculto).
-        setLauncherIconVisible(appCtx)
+        // 3. Reactivar el ícono del lanzador y limpiar preferencia de modo oculto.
+        StealthModeManager.resetForRelease(appCtx)
 
         // 4. Barra de estado de vuelta por las dudas (clearAllRestrictions ya lo hace,
         //    pero es barato y deja el equipo usable aunque aquel paso haya fallado).
@@ -142,7 +145,9 @@ object DeviceRelease {
             appCtx.stopService(Intent(appCtx, com.ejemplo.locksuite.service.KosherVpnService::class.java))
             appCtx.stopService(Intent(appCtx, com.ejemplo.locksuite.service.WatchdogForegroundService::class.java))
             appCtx.stopService(Intent(appCtx, com.ejemplo.locksuite.service.WatermarkService::class.java))
-            androidx.work.WorkManager.getInstance(appCtx).cancelUniqueWork("LockSuiteWatchdog")
+            appCtx.stopService(Intent(appCtx, com.ejemplo.locksuite.provisioning.adb.AdbPairingNotificationService::class.java))
+            com.ejemplo.locksuite.service.LockSuiteAccessibilityService.disableSelfIfRunning()
+            androidx.work.WorkManager.getInstance(appCtx).cancelAllWork()
             androidx.core.app.NotificationManagerCompat.from(appCtx).cancelAll()
         } catch (e: Exception) {
             android.util.Log.w(TAG, "No se pudieron parar todos los servicios: ${e.message}")
@@ -190,19 +195,6 @@ object DeviceRelease {
 
         android.util.Log.w(TAG, "Equipo liberado (Device Owner soltado=$released). LockSuite listo para desinstalar.")
         return released
-    }
-
-    private fun setLauncherIconVisible(appCtx: Context) {
-        try {
-            val aliasComponent = ComponentName(appCtx, "com.ejemplo.locksuite.LauncherAlias")
-            appCtx.packageManager.setComponentEnabledSetting(
-                aliasComponent,
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP
-            )
-        } catch (e: Exception) {
-            android.util.Log.w(TAG, "No se pudo reactivar el ícono del lanzador: ${e.message}")
-        }
     }
 
     private fun launchSelfUninstall(appCtx: Context) {

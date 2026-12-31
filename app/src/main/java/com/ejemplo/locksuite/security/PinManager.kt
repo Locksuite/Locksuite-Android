@@ -239,6 +239,101 @@ object PinManager {
         return true
     }
 
+    enum class SeedPinResult { SEEDED, ALREADY_SET, INVALID }
+
+    /** Valida un par SHA-256 legacy en Base64 (sal >= 8 bytes, hash == 32 bytes). */
+    internal fun isValidPrehashedSha256(hashB64: String?, saltB64: String?): Boolean {
+        val h = hashB64?.trim().orEmpty()
+        val s = saltB64?.trim().orEmpty()
+        if (h.isEmpty() || s.isEmpty() || isPbkdf2Format(h)) return false
+        val salt = try { base64Decode(s) } catch (_: Exception) { return false }
+        val hash = try { base64Decode(h) } catch (_: Exception) { return false }
+        return salt.size >= 8 && hash.size == 32
+    }
+
+    /** Valida un par PBKDF2 (`pbkdf2:<sha256|sha1>:<iters>:<b64>`) + sal en Base64 (>= 8 bytes). */
+    internal fun isValidPrehashedPbkdf2(storedHash: String?, saltB64: String?): Boolean {
+        val h = storedHash?.trim().orEmpty()
+        val s = saltB64?.trim().orEmpty()
+        if (!h.startsWith(PBKDF2_PREFIX) || s.isEmpty()) return false
+        val salt = try { base64Decode(s) } catch (_: Exception) { return false }
+        if (salt.size < 8) return false
+        val parts = h.removePrefix(PBKDF2_PREFIX).split(":")
+        if (parts.size != 3) return false
+        val expectedBytes = when (parts[0]) {
+            "sha256" -> 32
+            "sha1" -> 20
+            else -> return false
+        }
+        val iterations = parts[1].toIntOrNull() ?: return false
+        if (iterations !in 10_000..2_000_000) return false
+        val hashBytes = try { base64Decode(parts[2]) } catch (_: Exception) { return false }
+        return hashBytes.size == expectedBytes
+    }
+
+    /**
+     * Pre-siembra un bundle dual-hash de PIN (par sincronizado SHA-256 + par local PBKDF2)
+     * únicamente si no hay ningún PIN configurado. Nunca escribe un string PBKDF2 en `KEY_PIN_HASH`.
+     */
+    fun seedPrehashedAdminPinBundleIfAbsent(
+        context: Context,
+        shaHashB64: String?,
+        shaSaltB64: String?,
+        localPbkdf2Hash: String?,
+        localSaltB64: String?
+    ): SeedPinResult {
+        if (isPinConfigured(context)) return SeedPinResult.ALREADY_SET
+        val hasSha = isValidPrehashedSha256(shaHashB64, shaSaltB64)
+        val hasPbkdf2 = isValidPrehashedPbkdf2(localPbkdf2Hash, localSaltB64)
+        if (!hasSha && !hasPbkdf2) return SeedPinResult.INVALID
+
+        val cleanShaHash = shaHashB64?.trim()
+        val cleanShaSalt = shaSaltB64?.trim()
+        val cleanLocalHash = localPbkdf2Hash?.trim()
+        val cleanLocalSalt = localSaltB64?.trim()
+
+        synchronized(cacheLock) {
+            if (isPinConfigured(context)) return SeedPinResult.ALREADY_SET
+            val edit = PrefsHelper.getEncryptedPrefs(context).edit()
+            if (hasSha && cleanShaHash != null && cleanShaSalt != null) {
+                edit.putString(Constants.KEY_PIN_HASH, cleanShaHash)
+                    .putString(Constants.KEY_PIN_SALT, cleanShaSalt)
+            } else {
+                edit.remove(Constants.KEY_PIN_HASH)
+                    .remove(Constants.KEY_PIN_SALT)
+            }
+            if (hasPbkdf2 && cleanLocalHash != null && cleanLocalSalt != null) {
+                edit.putString(Constants.KEY_PIN_LOCAL_HASH, cleanLocalHash)
+                    .putString(Constants.KEY_PIN_LOCAL_SALT, cleanLocalSalt)
+            } else {
+                edit.remove(Constants.KEY_PIN_LOCAL_HASH)
+                    .remove(Constants.KEY_PIN_LOCAL_SALT)
+            }
+            edit.commit()
+            PrefsHelper.getMdmPrefs(context).edit()
+                .putBoolean("pin_configured_mirror", true)
+                .commit()
+            credentialsLoaded = false
+            cachedCredentials = null
+        }
+
+        try {
+            getOrCreateRecoveryCode(context)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        if (hasSha && cleanShaHash != null && cleanShaSalt != null &&
+            !com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()
+        ) {
+            try {
+                com.ejemplo.locksuite.util.FirebaseDeviceSync.syncPinCredentials(context, cleanShaHash, cleanShaSalt)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return SeedPinResult.SEEDED
+    }
+
     /** Verificador del PIN tal como se guarda y se publica (hash + sal en base64) y el código de recuperación. */
     data class PublishableCredentials(val pinHash: String, val pinSalt: String, val recoveryCode: String?) {
         /** Clave para comparar contra la última publicación que el servidor confirmó. */
@@ -358,7 +453,40 @@ object PinManager {
         val localSaltStr = snapshot[1]
         if (!localHash.isNullOrEmpty() && !localSaltStr.isNullOrEmpty()) {
             val localSalt = try { base64Decode(localSaltStr) } catch (_: Exception) { return false }
-            return matchesPbkdf2(inputPin, localSalt, localHash)
+            val ok = matchesPbkdf2(inputPin, localSalt, localHash)
+            if (ok && (snapshot[2].isNullOrEmpty() || snapshot[3].isNullOrEmpty())) {
+                try {
+                    val newSyncSalt = generateSalt()
+                    val newSyncHash = hashPinLegacy(inputPin, newSyncSalt)
+                    val newSyncSaltStr = base64EncodeNoWrap(newSyncSalt)
+                    var wrote = false
+                    synchronized(cacheLock) {
+                        val prefs = PrefsHelper.getEncryptedPrefs(context)
+                        if (prefs.getString(Constants.KEY_PIN_LOCAL_HASH, null) == localHash &&
+                            (prefs.getString(Constants.KEY_PIN_HASH, null).isNullOrEmpty() ||
+                                prefs.getString(Constants.KEY_PIN_SALT, null).isNullOrEmpty())
+                        ) {
+                            prefs.edit()
+                                .putString(Constants.KEY_PIN_HASH, newSyncHash)
+                                .putString(Constants.KEY_PIN_SALT, newSyncSaltStr)
+                                .commit()
+                            credentialsLoaded = false
+                            cachedCredentials = null
+                            wrote = true
+                        }
+                    }
+                    if (wrote && !com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
+                        try {
+                            com.ejemplo.locksuite.util.FirebaseDeviceSync.syncPinCredentials(context, newSyncHash, newSyncSaltStr)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        }
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+            return ok
         }
 
         val syncHash = snapshot[2] ?: return false

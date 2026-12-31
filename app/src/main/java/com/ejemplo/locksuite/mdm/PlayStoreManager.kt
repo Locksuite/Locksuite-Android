@@ -762,6 +762,172 @@ object PlayStoreManager {
     }
 
     /**
+     * Activa o desactiva de un toque una app puntual como override en extras de este equipo.
+     * Respeta [PlayStoreCatalog.NEVER_OFFERED] y [PlayStoreCatalog.MAX_EXTRAS].
+     */
+    fun setAppEnabledOverride(
+        context: Context,
+        packageName: String,
+        enabled: Boolean,
+        fallbackLabel: String? = null,
+        fallbackAccess: String = PlayStoreCatalog.ACCESS_FULL
+    ): Boolean {
+        val cleanPkg = packageName.trim()
+        if (!PlayStoreCatalog.isValidPackageName(cleanPkg) || cleanPkg in PlayStoreCatalog.NEVER_OFFERED) {
+            return false
+        }
+        val ctx = context.applicationContext
+        val currentMode = mode(ctx)
+        val maxTier = PlayStoreCatalog.maxTier(currentMode)
+        val globalEntry = globalApps(ctx).firstOrNull { it.packageName == cleanPkg }
+        val extrasByPkg = LinkedHashMap<String, StoreApp>()
+        for (e in extraApps(ctx)) extrasByPkg[e.packageName] = e
+        val existingExtra = extrasByPkg[cleanPkg]
+        val baseIncluded = maxTier > 0 && globalEntry != null &&
+            globalEntry.tier in 1..maxTier &&
+            globalEntry.status == PlayStoreCatalog.STATUS_ENABLED
+
+        val changed: Boolean = when {
+            enabled == baseIncluded -> extrasByPkg.remove(cleanPkg) != null
+            enabled -> {
+                if (cleanPkg !in extrasByPkg && extrasByPkg.size >= PlayStoreCatalog.MAX_EXTRAS) {
+                    return false
+                }
+                val meta = StoreCategoryCatalog.metaOf(cleanPkg)
+                val ref = existingExtra ?: globalEntry
+                val raw = PlayStoreCatalog.RawApp(
+                    packageName = cleanPkg,
+                    label = ref?.label ?: fallbackLabel ?: meta?.defaultLabel,
+                    tier = null,
+                    access = ref?.access ?: meta?.defaultAccess ?: fallbackAccess,
+                    allow = ref?.allow,
+                    block = ref?.block,
+                    iconUrl = ref?.iconUrl,
+                    status = PlayStoreCatalog.STATUS_ENABLED,
+                    requiresPlayLicense = ref?.requiresPlayLicense ?: false
+                )
+                val built = PlayStoreCatalog.build(raw, extra = true) ?: return false
+                extrasByPkg[cleanPkg] = built
+                true
+            }
+            else -> {
+                if (globalEntry != null || baseIncluded) {
+                    if (cleanPkg !in extrasByPkg && extrasByPkg.size >= PlayStoreCatalog.MAX_EXTRAS) {
+                        return false
+                    }
+                    val meta = StoreCategoryCatalog.metaOf(cleanPkg)
+                    val ref = existingExtra ?: globalEntry
+                    val raw = PlayStoreCatalog.RawApp(
+                        packageName = cleanPkg,
+                        label = ref?.label ?: fallbackLabel ?: meta?.defaultLabel,
+                        tier = null,
+                        access = ref?.access ?: meta?.defaultAccess ?: fallbackAccess,
+                        allow = ref?.allow,
+                        block = ref?.block,
+                        iconUrl = ref?.iconUrl,
+                        status = PlayStoreCatalog.STATUS_BLOCKED,
+                        requiresPlayLicense = ref?.requiresPlayLicense ?: false
+                    )
+                    val built = PlayStoreCatalog.build(raw, extra = true) ?: return false
+                    extrasByPkg[cleanPkg] = built
+                    true
+                } else {
+                    extrasByPkg.remove(cleanPkg) != null
+                }
+            }
+        }
+        if (changed) {
+            return replaceExtras(ctx, serialize(extrasByPkg.values.toList()))
+        }
+        return false
+    }
+
+    /**
+     * Activa o desactiva todas las apps pertenecientes a [category] en una única actualización atómica
+     * de los extras de este equipo. Devuelve la cantidad de apps cuyo override cambió.
+     */
+    fun setCategoryEnabled(
+        context: Context,
+        category: StoreCategoryCatalog.StoreCategory,
+        enabled: Boolean
+    ): Int {
+        val ctx = context.applicationContext
+        val currentMode = mode(ctx)
+        val maxTier = PlayStoreCatalog.maxTier(currentMode)
+        val globalList = globalApps(ctx)
+        val categoryPkgs = StoreCategoryCatalog.packagesInCategory(category, globalList)
+        if (categoryPkgs.isEmpty()) return 0
+
+        val globalByPkg = globalList.associateBy { it.packageName }
+        val extrasByPkg = LinkedHashMap<String, StoreApp>()
+        for (e in extraApps(ctx)) extrasByPkg[e.packageName] = e
+
+        var changed = 0
+        for (pkg in categoryPkgs) {
+            val globalEntry = globalByPkg[pkg]
+            val existingExtra = extrasByPkg[pkg]
+            val meta = StoreCategoryCatalog.metaOf(pkg)
+            val baseIncluded = maxTier > 0 && globalEntry != null &&
+                globalEntry.tier in 1..maxTier &&
+                globalEntry.status == PlayStoreCatalog.STATUS_ENABLED
+
+            when {
+                enabled == baseIncluded -> {
+                    if (extrasByPkg.remove(pkg) != null) changed++
+                }
+                enabled -> {
+                    if (pkg !in extrasByPkg && extrasByPkg.size >= PlayStoreCatalog.MAX_EXTRAS) continue
+                    val ref = existingExtra ?: globalEntry
+                    val raw = PlayStoreCatalog.RawApp(
+                        packageName = pkg,
+                        label = ref?.label ?: meta?.defaultLabel,
+                        tier = null,
+                        access = ref?.access ?: meta?.defaultAccess ?: PlayStoreCatalog.ACCESS_FULL,
+                        allow = ref?.allow,
+                        block = ref?.block,
+                        iconUrl = ref?.iconUrl,
+                        status = PlayStoreCatalog.STATUS_ENABLED,
+                        requiresPlayLicense = ref?.requiresPlayLicense ?: false
+                    )
+                    val built = PlayStoreCatalog.build(raw, extra = true) ?: continue
+                    if (extrasByPkg[pkg] != built) {
+                        extrasByPkg[pkg] = built
+                        changed++
+                    }
+                }
+                else -> {
+                    if (globalEntry != null || baseIncluded) {
+                        if (pkg !in extrasByPkg && extrasByPkg.size >= PlayStoreCatalog.MAX_EXTRAS) continue
+                        val ref = existingExtra ?: globalEntry
+                        val raw = PlayStoreCatalog.RawApp(
+                            packageName = pkg,
+                            label = ref?.label ?: meta?.defaultLabel,
+                            tier = null,
+                            access = ref?.access ?: meta?.defaultAccess ?: PlayStoreCatalog.ACCESS_FULL,
+                            allow = ref?.allow,
+                            block = ref?.block,
+                            iconUrl = ref?.iconUrl,
+                            status = PlayStoreCatalog.STATUS_BLOCKED,
+                            requiresPlayLicense = ref?.requiresPlayLicense ?: false
+                        )
+                        val built = PlayStoreCatalog.build(raw, extra = true) ?: continue
+                        if (extrasByPkg[pkg] != built) {
+                            extrasByPkg[pkg] = built
+                            changed++
+                        }
+                    } else if (extrasByPkg.remove(pkg) != null) {
+                        changed++
+                    }
+                }
+            }
+        }
+        if (changed > 0) {
+            replaceExtras(ctx, serialize(extrasByPkg.values.toList()))
+        }
+        return changed
+    }
+
+    /**
      * Estado para el panel (`info.playStore`). Solo datos chicos: el modo, cuántas apps se
      * ofrecen y qué instaló la tienda (para que el panel muestre la pausa).
      */

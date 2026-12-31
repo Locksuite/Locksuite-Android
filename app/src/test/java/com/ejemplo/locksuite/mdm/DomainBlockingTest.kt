@@ -134,19 +134,40 @@ class DomainBlockingTest {
             )
         }
 
-        // Pero el buscador web general de Google y portales deben permanecer estrictamente bloqueados
+        // Hosts exactos google.com y www.google.com permitidos (mapas Transit / Find Hub)
+        for (domain in listOf("google.com", "www.google.com", "GOOGLE.COM", "www.google.com.")) {
+            org.junit.Assert.assertFalse(
+                "El host exacto $domain debe permitirse en WebViewPolicy",
+                WebViewPolicy.isGloballyBlacklisted(domain)
+            )
+            assertTrue(
+                "isExactAllowedGoogleHost debe reconocer $domain",
+                WebViewPolicy.isExactAllowedGoogleHost(domain)
+            )
+        }
+
+        // Todos los portales web de Google (*.google.com) y otros buscadores deben permanecer estrictamente bloqueados
         val searchDomains = listOf(
-            "google.com",
-            "www.google.com",
             "search.google.com",
             "news.google.com",
             "translate.google.com",
             "images.google.com",
+            "video.google.com",
+            "discover.google.com",
+            "lens.google.com",
+            "gemini.google.com",
+            "sites.google.com",
+            "script.google.com",
+            "books.google.com",
+            "shopping.google.com",
+            "scholar.google.com",
+            "trends.google.com",
+            "bard.google.com",
             "bing.com"
         )
         for (domain in searchDomains) {
             assertTrue(
-                "El buscador $domain debe permanecer bloqueado globalmente",
+                "El buscador/portal $domain debe permanecer bloqueado globalmente",
                 WebViewPolicy.isGloballyBlacklisted(domain)
             )
         }

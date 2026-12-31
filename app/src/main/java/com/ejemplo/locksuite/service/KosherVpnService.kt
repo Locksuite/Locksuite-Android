@@ -1798,8 +1798,9 @@ class KosherVpnService : VpnService() {
                 otherPolicyDecided = true
                 val coreDomains = WebViewPolicy.getCoreDomainsFor(logPackage)
                 if (coreDomains != null) {
-                    // Whitelist estricta para apps conocidas (ej. Waze/DiDi)
-                    val isCore = coreDomains.any { queriedDomain == it || queriedDomain.endsWith(".$it") }
+                    // Whitelist estricta para apps conocidas (ej. Waze/DiDi/Transit)
+                    val isCore = coreDomains.any { queriedDomain == it || queriedDomain.endsWith(".$it") } ||
+                        WebViewPolicy.isExactAllowedGoogleHost(queriedDomain)
                     isBlocked = !isCore
                 } else {
                     // Auto-Whitelist dinámica basada en packageName + infraestructura común para cualquier app genérica,

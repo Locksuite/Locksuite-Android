@@ -63,6 +63,11 @@ class BootReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 android.util.Log.w("BootReceiver", "RomAutoEnroll.applyIfNeeded: ${e.message}")
             }
+            try {
+                com.ejemplo.locksuite.mdm.TempSuspendManager.checkAndExpire(context)
+            } catch (e: Exception) {
+                android.util.Log.w("BootReceiver", "TempSuspendManager.checkAndExpire: ${e.message}")
+            }
 
             // 0. ARRANQUE PROTEGIDO — lo PRIMERO de todo al encender el equipo. En una
             // actualización en caliente (ACTION_MY_PACKAGE_REPLACED) el sistema ya está

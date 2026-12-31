@@ -220,13 +220,15 @@ class WatermarkService : Service() {
                     alpha = (if (warning) opacityPct.coerceAtLeast(85) else opacityPct) / 100f
                 }
 
+                val sizeScale = WatermarkConfig.getSize(this).scale
                 val view = WatermarkView(
                     context = this,
                     style = style,
                     mainText = mainText,
                     profile = profile,
                     warning = warning,
-                    iconDrawable = iconDrawable
+                    iconDrawable = iconDrawable,
+                    sizeScale = sizeScale
                 )
                 wm.addView(view, params)
                 watermarkView = view
@@ -315,11 +317,12 @@ class WatermarkService : Service() {
         private val mainText: String,
         private val profile: String,
         private val warning: Boolean,
-        private val iconDrawable: Drawable?
+        private val iconDrawable: Drawable?,
+        private val sizeScale: Float = WatermarkConfig.Size.MEDIUM.scale
     ) : View(context) {
 
         private val d = resources.displayMetrics.density
-        private fun dp(v: Float) = v * d
+        private fun dp(v: Float) = v * d * sizeScale
 
         private val accent = if (warning) Color.argb(240, 229, 57, 53) else Color.argb(170, 180, 210, 240)
         private val fg = if (warning) Color.argb(255, 255, 235, 235) else Color.argb(210, 225, 238, 255)
@@ -329,7 +332,7 @@ class WatermarkService : Service() {
             color = fg
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
-            setShadowLayer(2f, 1f, 1f, Color.argb(90, 0, 0, 0))
+            setShadowLayer(2f * sizeScale, 1f * sizeScale, 1f * sizeScale, Color.argb(90, 0, 0, 0))
             textSize = dp(12.5f)
         }
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

@@ -102,6 +102,7 @@ class DashboardActivity : ComponentActivity() {
             set(value) {
                 internalFlowActive = value
                 internalFlowSetAtElapsedMs = if (value) android.os.SystemClock.elapsedRealtime() else 0L
+                com.ejemplo.locksuite.mdm.StealthModeManager.setLaunchingInternalFlow(value)
             }
     }
 
@@ -193,9 +194,15 @@ class DashboardActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.ejemplo.locksuite.mdm.StealthModeManager.setDashboardForeground(this, true)
+    }
+
     override fun onResume() {
         super.onResume()
         isLaunchingInternalFlow = false
+        com.ejemplo.locksuite.mdm.StealthModeManager.setDashboardForeground(this, true)
         try {
             val pm = com.ejemplo.locksuite.mdm.PolicyManager(this)
             pm.restoreTemporaryVpnUnlockIfPending()
@@ -211,6 +218,13 @@ class DashboardActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            com.ejemplo.locksuite.mdm.StealthModeManager.setDashboardForeground(this, false)
+        }
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
         SessionManager.updateInteraction()
@@ -219,7 +233,10 @@ class DashboardActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (isLaunchingInternalFlow) {
-            isLaunchingInternalFlow = false
+            // Reset solo el flag de sesión local para que onStop() siga sabiendo que es flujo interno
+            // y no oculte el alias antes de tiempo. onResume() limpia ambos flags al volver.
+            internalFlowActive = false
+            internalFlowSetAtElapsedMs = 0L
             return
         }
         // Cerrar sesión solo cuando el usuario minimiza intencionalmente la app
@@ -1848,33 +1865,15 @@ private fun normalizePolicySearch(text: String): String {
 }
 
 private fun isStealthModeEnabled(context: Context): Boolean {
-    return try {
-        val aliasComponent = ComponentName(context, "com.ejemplo.locksuite.LauncherAlias")
-        context.packageManager.getComponentEnabledSetting(aliasComponent) ==
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-    } catch (_: Exception) {
-        false
-    }
+    return com.ejemplo.locksuite.mdm.StealthModeManager.isStealthEnabled(context)
 }
 
 private fun setStealthModeEnabled(context: Context, enabled: Boolean): Boolean {
-    return try {
-        val aliasComponent = ComponentName(context, "com.ejemplo.locksuite.LauncherAlias")
-        val state = if (enabled) {
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        } else {
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        }
-        context.packageManager.setComponentEnabledSetting(
-            aliasComponent,
-            state,
-            PackageManager.DONT_KILL_APP
-        )
-        true
-    } catch (e: Exception) {
-        e.printStackTrace()
-        false
-    }
+    return com.ejemplo.locksuite.mdm.StealthModeManager.setStealthEnabled(
+        context,
+        enabled,
+        applyNowIfSafe = true
+    )
 }
 
 
@@ -3542,9 +3541,7 @@ fun ServicesTabContent(
     val isDeviceOwner = dpm.isDeviceOwnerApp(context.packageName)
     val policyManager = remember { com.ejemplo.locksuite.mdm.PolicyManager(context) }
 
-    val aliasComponent = ComponentName(context, "com.ejemplo.locksuite.LauncherAlias")
-    val isStealthActive = context.packageManager.getComponentEnabledSetting(aliasComponent) ==
-        PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    val isStealthActive = com.ejemplo.locksuite.mdm.StealthModeManager.isStealthEnabled(context)
 
     // Antes el estado del Watchdog se mostraba como "ACTIVO" en un string fijo,
     // sin verificar nada real: si el servicio moría (p.ej. un OEM agresivo con la

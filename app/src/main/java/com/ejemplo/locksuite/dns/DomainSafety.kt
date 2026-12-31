@@ -91,12 +91,40 @@ object DomainSafety {
         return null
     }
 
+    /**
+     * Coincidencia exacta para `google.com` / `www.google.com` (nunca wildcards ni subdominios).
+     * Los consumidores basados en sufijos deben seguir usando [rejectReason] / [isSafeToAllow]
+     * para que `google.com` no abra portales `*.google.com` dentro de un Trie por sufijos.
+     */
+    fun isExactAllowedGoogleHost(raw: String?): Boolean {
+        val input = (raw ?: "").trim().lowercase(java.util.Locale.ROOT)
+        if (input.isEmpty() || input.contains("*")) return false
+        val d = cleanInput(input)
+        return d in com.ejemplo.locksuite.mdm.WebViewPolicy.EXACT_ALLOWED_GOOGLE_HOSTS
+    }
+
     /** Limpia una URL o dominio pegado a mano antes de validarlo. Devuelve `Pair(domain, null)` o `Pair(null, reason)`. */
     fun cleanAndValidateAllow(raw: String?): Pair<String?, String?> {
         val cleaned = cleanInput(raw)
         if (cleaned.isEmpty()) return null to "vacío"
         val why = rejectReason(cleaned)
         return if (why != null) null to why else cleaned to null
+    }
+
+    /**
+     * Como [cleanAndValidateAllow], pero también acepta los hosts exactos `google.com` y
+     * `www.google.com` para motores exactos (`DomainRuleEngine` / `DomainRuleIo`).
+     * Nunca acepta `*.google.com` ni subdominios de portal como `sites.google.com`.
+     */
+    fun cleanAndValidateExactOrSafeAllow(raw: String?): Pair<String?, String?> {
+        val input = (raw ?: "").trim().lowercase(java.util.Locale.ROOT)
+        if (input.isEmpty()) return null to "vacío"
+        if (input.contains("*")) return null to "no se admiten wildcards (*)"
+        val cleaned = cleanInput(input)
+        if (cleaned in com.ejemplo.locksuite.mdm.WebViewPolicy.EXACT_ALLOWED_GOOGLE_HOSTS) {
+            return cleaned to null
+        }
+        return cleanAndValidateAllow(raw)
     }
 
     fun isSafeToAllow(raw: String?): Boolean = rejectReason(raw) == null
