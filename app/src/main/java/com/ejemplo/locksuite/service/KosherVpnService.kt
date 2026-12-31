@@ -509,32 +509,56 @@ class KosherVpnService : VpnService() {
         //
         // `HEALTH_NO_CAPTURE` compara contra cero paquetes DESDE QUE SE LEVANTÓ el túnel: uno
         // que anduvo y después dejó de recibir quedaba en OK para siempre. Acá se mira cuánto
-        // hace que no entra nada. El umbral es largo a propósito: con la pantalla prendida y sin
-        // usar internet puede haber minutos enteros sin una sola consulta, y rehacer el túnel de
-        // más corta las conexiones de todas las apps.
+        // hace que no entra nada.
+        //
+        // Un silencio también es normal: en una videollamada larga o con un juego sin internet no
+        // hace falta una sola consulta. Y equivocarse sale caro, porque al rehacer el túnel Android
+        // cierra las conexiones TCP de TODAS las apps (netd, `VirtualNetwork::maybeCloseSockets`).
+        // Por eso el umbral es largo, no se toca nada mientras algo esté usando internet, y cada
+        // reparación duplica la espera para la próxima (hasta 96 min).
         private const val SILENCE_LIMIT_MS = 360_000L
+        private const val MAX_SILENCE_REPAIRS = 4
+
+        /** Si entró más que esto durante el silencio, algo se está usando: una llamada, una radio, una descarga. */
+        private const val BUSY_BYTES = 300_000L
         @Volatile private var silenceSinceMs = 0L
         @Volatile private var silencePackets = 0L
+        @Volatile private var silenceBytes = -1L
+        @Volatile private var silenceRepairs = 0
 
         /**
-         * ¿Hace [SILENCE_LIMIT_MS] seguidos que no entra ningún paquete, con el equipo en uso?
-         * [deviceInUse] (pantalla prendida y red validada) cuesta llamadas al sistema: solo se
-         * consulta cuando no entró nada desde la vuelta anterior.
+         * ¿Quedó sordo el túnel? O sea: con el equipo en uso, hace [SILENCE_LIMIT_MS] que no entra ningún
+         * paquete y tampoco hay ninguna app moviendo datos por una conexión vieja.
+         * [deviceInUse] (pantalla prendida y red validada) y [bytesIn] cuestan llamadas al sistema:
+         * solo se consultan cuando no entró nada desde la vuelta anterior.
          */
-        internal fun evaluateSilence(now: Long, packetsIn: Long, deviceInUse: () -> Boolean): Boolean {
+        internal fun evaluateSilence(
+            now: Long,
+            packetsIn: Long,
+            bytesIn: () -> Long,
+            deviceInUse: () -> Boolean
+        ): Boolean {
             if (silenceSinceMs == 0L || packetsIn != silencePackets || !deviceInUse()) {
                 silenceSinceMs = now
                 silencePackets = packetsIn
+                silenceBytes = -1L
                 return false
             }
-            if (now - silenceSinceMs < SILENCE_LIMIT_MS) return false
+            if (silenceBytes < 0L) silenceBytes = bytesIn()
+            if (now - silenceSinceMs < (SILENCE_LIMIT_MS shl silenceRepairs)) return false
+            val busy = bytesIn() - silenceBytes > BUSY_BYTES
             silenceSinceMs = now
+            silenceBytes = -1L
+            if (busy) return false
+            if (silenceRepairs < MAX_SILENCE_REPAIRS) silenceRepairs++
             return true
         }
 
         internal fun resetTelemetryForTest() {
             silenceSinceMs = 0L
             silencePackets = 0L
+            silenceBytes = -1L
+            silenceRepairs = 0
             tunnelPacketsIn.set(0L)
             tunnelDnsQueriesIn.set(0L)
             tunnelForwardedQueriesIn.set(0L)
@@ -566,7 +590,7 @@ class KosherVpnService : VpnService() {
             // solo comprobamos la ventana deslizante (y si falla, confirmamos pantalla/red con tunnelHealth).
             var health: String
             if (pktIn > 0L && (fwdIn == 0L || upOut > 0L)) {
-                val silent = evaluateSilence(nowFast, pktIn) {
+                val silent = evaluateSilence(nowFast, pktIn, android.net.TrafficStats::getTotalRxBytes) {
                     isScreenOn(context) && hasValidatedPhysicalNetwork(context)
                 }
                 if (silent) {
