@@ -1421,12 +1421,18 @@ class PolicyManager(private val context: Context) {
         false
     }
 
+    /**
+     * Aparte del hilo que llama (30/12/2026, B.173): `setBitmap` no vuelve hasta que Android termina de poner
+     * el fondo —hasta 30 segundos—, y el interruptor del panel llama desde el hilo que dibuja la pantalla.
+     */
     private fun applyKosherMp3Wallpaper() {
+        if (PrefsHelper.getMdmPrefs(context).getBoolean("kosher_wallpaper_applied", false)) return
+        Thread({ setKosherMp3Wallpaper() }, "LockSuiteWallpaper").start()
+    }
+
+    private fun setKosherMp3Wallpaper() {
         var bitmap: android.graphics.Bitmap? = null
         try {
-            val prefs = PrefsHelper.getMdmPrefs(context)
-            if (prefs.getBoolean("kosher_wallpaper_applied", false)) return
-
             val wallpaperManager = android.app.WallpaperManager.getInstance(context)
             val bmp = android.graphics.Bitmap.createBitmap(1080, 1920, android.graphics.Bitmap.Config.ARGB_8888)
             bitmap = bmp
@@ -1448,8 +1454,8 @@ class PolicyManager(private val context: Context) {
             } else {
                 wallpaperManager.setBitmap(bmp)
             }
-            prefs.edit().putBoolean("kosher_wallpaper_applied", true).apply()
-        } catch (e: Exception) {
+            PrefsHelper.getMdmPrefs(context).edit().putBoolean("kosher_wallpaper_applied", true).apply()
+        } catch (e: Throwable) {   // también si no alcanza la memoria: es un adorno
             android.util.Log.w("PolicyManager", "Error aplicando fondo de pantalla MP3", e)
         } finally {
             try { bitmap?.recycle() } catch (_: Exception) {}

@@ -786,6 +786,18 @@ fun PoliciesTabContent(
     var policySearchQuery by rememberSaveable { mutableStateOf("") }
     var onlyEnabledPolicies by rememberSaveable { mutableStateOf(false) }
 
+    /**
+     * Para los interruptores que van app por app: en un equipo lento son varios segundos, y hechos en el hilo
+     * de la pantalla congelaban el panel (30/12/2026, B.173).
+     */
+    fun inBackground(work: () -> Unit): Boolean {
+        policyScope.launch {
+            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { work() }
+            refreshKey++
+        }
+        return true
+    }
+
     val allSections = remember(refreshKey) {
         listOf(
             PolicySection(
@@ -1194,17 +1206,13 @@ fun PoliciesTabContent(
                         key = "blockPopularNonKosher",
                         label = "Bloquear apps populares no kosher",
                         isChecked = policyManager.isBlockPopularNonKosherEnabled(),
-                        onCheckedChange = { policyManager.setBlockPopularNonKosher(it).also { refreshKey++ } }
+                        onCheckedChange = { on -> inBackground { policyManager.setBlockPopularNonKosher(on) } }
                     ),
                     PolicySwitchItem(
                         key = "hideSuspendedApps",
                         label = "Ocultar icono al suspender aplicaciones",
                         isChecked = policyManager.isHideSuspendedApps(),
-                        onCheckedChange = {
-                            policyManager.setHideSuspendedApps(it)
-                            refreshKey++
-                            true
-                        }
+                        onCheckedChange = { on -> inBackground { policyManager.setHideSuspendedApps(on) } }
                     )
                 )
             ),
