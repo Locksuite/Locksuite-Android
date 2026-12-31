@@ -790,9 +790,12 @@ fun PoliciesTabContent(
      * Para los interruptores que van app por app: en un equipo lento son varios segundos, y hechos en el hilo
      * de la pantalla congelaban el panel (30/12/2026, B.173).
      */
-    fun inBackground(work: () -> Unit): Boolean {
+    fun inBackground(work: () -> Boolean): Boolean {
         policyScope.launch {
-            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { work() }
+            val done = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                runCatching(work).getOrDefault(false)
+            }
+            if (!done) Toast.makeText(context, "No se pudo aplicar del todo. Probá de nuevo.", Toast.LENGTH_LONG).show()
             refreshKey++
         }
         return true
@@ -1212,7 +1215,7 @@ fun PoliciesTabContent(
                         key = "hideSuspendedApps",
                         label = "Ocultar icono al suspender aplicaciones",
                         isChecked = policyManager.isHideSuspendedApps(),
-                        onCheckedChange = { on -> inBackground { policyManager.setHideSuspendedApps(on) } }
+                        onCheckedChange = { on -> inBackground { policyManager.setHideSuspendedApps(on); true } }
                     )
                 )
             ),
