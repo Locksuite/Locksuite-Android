@@ -123,6 +123,11 @@
             android:name=".receiver.ReviveReceiver"
             android:exported="false" />
 
+        <!-- Pedidos de la ventana de Verificación Google, que corre en su propio proceso (31/12/2026). -->
+        <receiver
+            android:name=".receiver.VerificationBridgeReceiver"
+            android:exported="false" />
+
         <!-- SECRET CODE RECEIVER (Marcador telefónico) -->
         <receiver
             android:name=".receiver.SecretCodeReceiver"
@@ -439,6 +444,7 @@
             android:icon="@drawable/ic_google_verify_app"
             android:exported="true"
             android:launchMode="singleTask"
+            android:process=":verificacion"
             android:taskAffinity="com.ejemplo.locksuite.verification"
             android:excludeFromRecents="false"
             android:theme="@style/Theme.LockSuite"

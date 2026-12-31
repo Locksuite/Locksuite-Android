@@ -55,6 +55,32 @@ class DiagExitsAndLogcatTest {
         assertTrue(r, r.lines().size >= 3)
     }
 
+    /** Android junta en un solo historial los cierres de LockSuite y los del motor de Chrome que usan sus ventanas. */
+    @Test
+    fun processOf_separaElPrincipalDeLosDemas() {
+        val pkg = "com.ejemplo.locksuite"
+        assertEquals("", DiagExits.processOf(pkg, pkg))
+        assertEquals("", DiagExits.processOf(null, pkg))
+        assertEquals(":shopping", DiagExits.processOf("$pkg:shopping", pkg))
+        assertEquals(":verificacion", DiagExits.processOf("$pkg:verificacion", pkg))
+        assertNull(DiagExits.processOf("com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0", pkg))
+        assertNull(DiagExits.processOf("$pkg:sandboxed_process0", pkg))
+    }
+
+    @Test
+    fun deUnProcesoAparteSoloSeAnotanLasFallas() {
+        assertTrue(DiagExits.isWorthKeeping("", 3))               // el principal: todo
+        assertTrue(DiagExits.isWorthKeeping(":verificacion", 5))  // se rompió
+        assertFalse(DiagExits.isWorthKeeping(":verificacion", 3)) // Android la cerró para hacer lugar
+        assertFalse(DiagExits.isWorthKeeping(":shopping", 10))    // la cerró el usuario
+    }
+
+    @Test
+    fun describe_deUnProcesoAparteAclaraQueElFiltroSiguio() {
+        val r = DiagExits.describe(DiagExits.Record(1, 5, 100, 11, 0, 0, null, null, ":verificacion"))
+        assertTrue(r, r.startsWith("Se cerró Verificación Google (el filtro siguió en pie): CRASH_NATIVE"))
+    }
+
     @Test
     fun newerThan_filtraYOrdena() {
         val l = listOf(exit(300, 3), exit(100, 4), exit(200, 6))

@@ -108,6 +108,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.ejemplo.locksuite.mdm.GoogleVerificationPolicy
 import com.ejemplo.locksuite.mdm.Layer3Audit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * GoogleVerificationActivity — Microvisor Confinado de Verificaciones de Google (B.92).
@@ -127,10 +128,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    Enviar. No se manda nada solo.
  * 2. **El escáner propio** ([GoogleQrScannerScreen]): en Android 12+ la cámara del
  *    sistema no le pasa el link a LockSuite (va al navegador suspendido).
- * 3. **`onRenderProcessGone`.** Este WebView vive en el MISMO proceso que la VPN, el
- *    Watchdog y la Accesibilidad. Sin este método, si el sistema mata el renderizador
- *    por falta de memoria (lo normal en un equipo de 2 GB), Android mata el proceso
- *    ENTERO: se caían el filtro y el canal del panel por abrir una página de Google.
+ * 3. **`onRenderProcessGone`.** Sin este método, si el sistema mata el renderizador por
+ *    falta de memoria (lo normal en un equipo de 2 GB), Android mata el proceso entero.
+ *    Hasta el 31/12/2026 era el mismo de la VPN y la Accesibilidad: se caían con él.
+ *    Ahora la ventana tiene el suyo (`:verificacion`, ver `util/AppProcess.kt`).
  * 4. Menú de selección: Chromium usa SUS propios ids para Copiar/Pegar (no los de
  *    `android.R.id`), así que el filtro viejo borraba también esas. Ahora se reconocen
  *    por el título que pone el propio Android en el idioma del equipo.
@@ -165,10 +166,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         private const val FIDO_DEBOUNCE_MS = 2500L
         private const val BLOCK_TOAST_DEBOUNCE_MS = 2500L
 
-        /**
-         * Android cierra la app entera si el estado guardado de una pantalla pasa de ~1 MB. Esta
-         * comparte proceso con la VPN, así que ante un historial grande se guarda solo la dirección.
-         */
+        /** Android cierra el proceso si el estado de una pantalla pasa de ~1 MB: con mucho historial, solo la dirección. */
         private const val MAX_WEB_STATE_BYTES = 200 * 1024
 
         /**
@@ -182,6 +180,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         private const val AUDIT_ORIGIN = "verificacion-google"
 
         private val serviceWorkerGuardInstalled = AtomicBoolean(false)
+        private val serviceWorkerAudited = AtomicInteger(0)
 
         /**
          * Intercepta peticiones emitidas desde Service Workers (API 24+), que no pasan por
@@ -207,14 +206,16 @@ class GoogleVerificationActivity : ComponentActivity() {
                         if (!allowed) {
                             val shown = GoogleVerificationPolicy.describeForLog(reqUrl)
                             Log.i(TAG, "ServiceWorker bloqueado: $shown")
-                            Layer3Audit.anotar(
-                                appContext,
-                                AUDIT_ORIGIN,
-                                appContext.packageName,
-                                "service-worker",
-                                "SW bloqueado: $shown",
-                                true
-                            )
+                            if (serviceWorkerAudited.incrementAndGet() <= MAX_AUDIT_RESOURCES_PER_SESSION) {
+                                Layer3Audit.anotar(
+                                    appContext,
+                                    AUDIT_ORIGIN,
+                                    appContext.packageName,
+                                    "service-worker",
+                                    "SW bloqueado: $shown",
+                                    true
+                                )
+                            }
                             return forbidden()
                         }
                         return null

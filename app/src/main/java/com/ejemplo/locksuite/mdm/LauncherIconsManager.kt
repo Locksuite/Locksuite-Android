@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import com.ejemplo.locksuite.provisioning.RomAutoEnroll
+import com.ejemplo.locksuite.receiver.VerificationBridgeReceiver
+import com.ejemplo.locksuite.util.AppProcess
 import com.ejemplo.locksuite.util.FirebaseDeviceSync
 import com.ejemplo.locksuite.util.PrefsHelper
 
@@ -30,10 +32,19 @@ object LauncherIconsManager {
     }
 
     fun isGoogleVerifyIconUserVisible(context: Context): Boolean = try {
-        prefs(context).getBoolean(
-            LauncherIconsPolicy.PREF_GOOGLE_VERIFY_ICON_VISIBLE,
-            LauncherIconsPolicy.DEFAULT_GOOGLE_VERIFY_ICON_VISIBLE
-        )
+        if (AppProcess.isMain) {
+            prefs(context).getBoolean(
+                LauncherIconsPolicy.PREF_GOOGLE_VERIFY_ICON_VISIBLE,
+                LauncherIconsPolicy.DEFAULT_GOOGLE_VERIFY_ICON_VISIBLE
+            )
+        } else {
+            LauncherIconsPolicy.isComponentCurrentlyEnabled(
+                context.packageManager.getComponentEnabledSetting(
+                    ComponentName(context, LauncherIconsPolicy.GOOGLE_VERIFY_ALIAS)
+                ),
+                manifestDefaultEnabled = true
+            )
+        }
     } catch (_: Throwable) {
         LauncherIconsPolicy.DEFAULT_GOOGLE_VERIFY_ICON_VISIBLE
     }
@@ -74,6 +85,10 @@ object LauncherIconsManager {
     fun setGoogleVerifyIconUserVisible(context: Context, visible: Boolean): Boolean {
         val ctx = context.applicationContext
         return try {
+            if (!AppProcess.isMain) {
+                VerificationBridgeReceiver.sendIconVisible(ctx, visible)
+                return true
+            }
             prefs(ctx).edit()
                 .putBoolean(LauncherIconsPolicy.PREF_GOOGLE_VERIFY_ICON_VISIBLE, visible)
                 .putLong(KEY_LAUNCHER_VERSION, System.currentTimeMillis())

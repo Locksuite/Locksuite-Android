@@ -1391,9 +1391,9 @@ object FirebaseDeviceSync {
     private fun getLatestProcessExitInfoApi30(context: Context): Map<String, Any> {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
             ?: return emptyMap()
-        val exits = am.getHistoricalProcessExitReasons(context.packageName, 0, 1)
-        if (exits.isNullOrEmpty()) return emptyMap()
-        val exit = exits[0]
+        val exit = am.getHistoricalProcessExitReasons(context.packageName, 0, 0)?.firstOrNull {
+            com.ejemplo.locksuite.diag.DiagExits.processOf(it.processName, context.packageName) == ""
+        } ?: return emptyMap()
         if (exit.timestamp == lastExitInfoTimestamp) {
             lastExitInfoMap?.let { return it }
         }

@@ -91,7 +91,7 @@ internal object DiagCollector {
         }
         DiagStore.putLong("exit_cursor", fresh.maxOf { it.at })
         // 19/11/2026 (B.125, T2.4): ¿cuánto estuvo LockSuite sin proceso desde esa muerte?
-        try { recordOutage(fresh.maxByOrNull { it.at }) } catch (_: Throwable) { }
+        try { recordOutage(fresh.filter { it.process.isEmpty() }.maxByOrNull { it.at }) } catch (_: Throwable) { }
     }
 
     /**
@@ -134,15 +134,19 @@ internal object DiagCollector {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun readExits(ctx: Context, max: Int): List<DiagExits.Record> {
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
-        val infos = am.getHistoricalProcessExitReasons(ctx.packageName, 0, max) ?: return emptyList()
+        // Todos (Android guarda 16) y recién después el tope: en el historial hay cierres que no son nuestros.
+        val infos = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 0) ?: return emptyList()
         val crashes = DiagLog.crashTimes()
-        return infos.map { info ->
+        return infos.asSequence().mapNotNull { info ->
+            val process = DiagExits.processOf(info.processName, ctx.packageName) ?: return@mapNotNull null
+            if (!DiagExits.isWorthKeeping(process, info.reason)) return@mapNotNull null
+            val reason = if (process.isEmpty()) DiagExits.realReason(info.reason, info.timestamp, crashes) else info.reason
             val trace = if (info.reason == ApplicationExitInfo.REASON_ANR) readAnrHead(info) else null
             DiagExits.Record(
-                info.timestamp, DiagExits.realReason(info.reason, info.timestamp, crashes), info.importance, info.status,
-                info.pss, info.rss, info.description, trace
+                info.timestamp, reason, info.importance, info.status,
+                info.pss, info.rss, info.description, trace, process
             )
-        }
+        }.take(max).toList()
     }
 
     /**
@@ -410,7 +414,8 @@ internal object DiagCollector {
     private fun exitsSectionApi30(ctx: Context): String {
         val list = readExits(ctx, 10).sortedByDescending { it.at }
         if (list.isEmpty()) return "El sistema no registra cierres recientes del proceso de LockSuite."
-        val sb = StringBuilder("Resumen: ").append(DiagExits.summary(list)).append('\n')
+        val own = DiagExits.summary(list.filter { it.process.isEmpty() }).ifEmpty { "el proceso principal no se cerró" }
+        val sb = StringBuilder("Resumen: ").append(own).append('\n')
         for (r in list) {
             sb.append("• ").append(fmtTime(r.at)).append(" · ").append(DiagExits.describe(r)).append('\n')
         }
