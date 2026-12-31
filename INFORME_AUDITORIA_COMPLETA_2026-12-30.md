@@ -2,7 +2,7 @@
 
 Punto de partida: BETA `0.7.36` (versionCode 199, commit `24bfa7d`). Se revisó la app del celular (227 archivos, 93.000 líneas), el servidor, el panel web, las reglas de la base de datos y la app de administración.
 
-**Todavía no se probó en un celular real.** Sí se probó corriendo en Android de verdad, emulado en computadora: versiones 7, 9, 11, 13 y 16 ([sección 15](#15-cómo-se-verificó)). Sale solo a **BETA**. La versión estable no se tocó, así que **los celulares con la estable siguen sin estos arreglos**. La lista de qué probar en un celular está en la [sección 14](#14-qué-probar-en-un-celular-de-verdad-en-este-orden).
+**Todavía no se probó en un celular real.** Sí se probó corriendo en Android de verdad, emulado en computadora: versiones 7, 9, 10, 11, 13 y 16 ([sección 15](#15-cómo-se-verificó)). Sale solo a **BETA (`0.7.37` / `200`)**. La versión estable (`0.7.36` / `199`, promovida el 31/12/2026) no se tocó, así que **los celulares con la estable siguen sin estos arreglos**. La lista de qué probar en un celular está en la [sección 14](#14-qué-probar-en-un-celular-de-verdad-en-este-orden).
 
 ## Índice
 
@@ -120,7 +120,7 @@ Archivos principales: `service/KosherVpnService.kt`, `util/NetworkForwarder.kt`,
 
 **3.17 — Dos fallas seguidas dejaban el celular 5 minutos sin filtro ni protecciones.**
 *Qué pasaba:* si LockSuite fallaba dos veces en menos de un minuto, Android mostraba «LockSuite sigue fallando» y la dejaba congelada hasta que alguien tocara el cartel o pasaran 5 minutos. Después tampoco volvía a prender la VPN ni la accesibilidad. Es la explicación más probable de la accesibilidad que en algunos celulares quedaba «activada» pero muerta después de una falla.
-*Corrección:* si LockSuite falla, se cierra sin cartel y Android la vuelve a levantar sola, con la VPN y la accesibilidad. Tarda segundos; si falla varias veces seguidas, Android espera un poco más cada vez.
+*Corrección:* si LockSuite falla, se cierra sin cartel y Android la vuelve a levantar sola, con la VPN y la accesibilidad. Si otro servicio de LockSuite había quedado esperando turno detrás, la espera de Android podía subir a 44 s o casi 3 min; ahora, en las tres primeras muertes, una alarma de rescate la vuelve a levantar en **20 segundos como mucho**. A la cuarta falla seguida se le avisa a Android, como antes, para frenar una falla que no para.
 
 **3.18 — En Android 9 se podía saltear el filtro prendiendo el DNS privado.**
 *Qué pasaba:* LockSuite intentaba apagarlo, pero en esa versión Android no se lo permite por el camino normal. Y en todas las versiones, si alguien lo prendía, podía tardar hasta un minuto en apagarlo.
@@ -255,6 +255,14 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 **7.18 — En Android 7, 8 y 9, sacar la pantalla de inicio de LockSuite hacía que Android la cerrara al rato.**
 *Qué pasaba:* la próxima vez que cualquier otra app se ocultaba, se actualizaba o se cerraba, Android cerraba también a LockSuite, con el filtro incluido. Volvía sola en segundos, pero podía pasar justo mientras se aplicaba un perfil (6.6).
 *Corrección:* se la apaga de otra manera, que no despierta esa falla de Android, y se cierra en el momento.
+
+**7.19 — En Android 8.1 y 9, encender la pantalla de inicio de LockSuite trababa la de fábrica; y hasta Android 10, apagarla dejaba la pantalla en negro.**
+*Qué pasaba:* al encenderla, cambiar a la vez la pantalla de inicio y su fondo hacía que en Android 8.1/9 el launcher de fábrica se trabara hasta que se apagaba el de LockSuite. Y hasta Android 10, cerrar una pantalla de inicio que está adelante escondía la que queda debajo y dejaba todo negro.
+*Corrección:* en Android 8.1 y 9 se cambia solo el fondo de la pantalla de bloqueo (el de inicio igual lo pinta LockSuite), y hasta Android 10 primero se abre la pantalla de fábrica y recién después se cierra la de LockSuite cuando ya quedó tapada.
+
+**7.20 — Modo kiosco y pantalla de inicio tras actualizar LockSuite.**
+*Qué pasaba:* al encender el kiosco con la pantalla de LockSuite ya abierta no se anclaba en el momento; al apagarlo o suspender LockSuite podía cerrarse o dejar anclada la pantalla; y al actualizar LockSuite con su pantalla de inicio adelante, se perdía la pantalla (quedaba la de fábrica o vacía) y en varias versiones se soltaba el kiosco.
+*Corrección:* el kiosco se ancla en el momento, se suelta antes de vaciar la lista de apps o cerrar la pantalla, y tras `MY_PACKAGE_REPLACED` LockSuite reafirma el componente/HOME/kiosco y vuelve a abrir su pantalla de inicio (solo si estaba adelante o si el kiosco perdió el anclaje).
 
 ---
 
@@ -406,11 +414,13 @@ Si algo sale mal, en el panel, ficha del celular → Diagnóstico → «Registro
 ## 15. Cómo se verificó
 
 - Compilación completa de la app y de la app de administración, firmadas y optimizadas igual que las que se publican, en GitHub y sin publicar.
-- 950 pruebas automáticas de la app. Antes eran 816, y dos fallaban por errores verdaderos (5.2 y 7.9).
-- Las pruebas del servidor, las 5 del panel web en un navegador real y las 137 de las reglas de la base, estas últimas en el simulador oficial de Firebase. Ahí solo habían corrido 44, en septiembre; las otras 93, nunca.
+- 954 pruebas automáticas de la app (108 suites, 0 fallos). Antes eran 816, y dos fallaban por errores verdaderos (5.2 y 7.9).
+- Las pruebas del servidor, las 5 del panel web en un navegador real y las 137 de las reglas de la base, estas últimas en el simulador oficial de Firebase (`TODAS VERDES (137)`). Ahí solo habían corrido 44, en septiembre; las otras 93, nunca.
 - Para los arreglos de seguridad y del panel se comprobó que las pruebas nuevas **fallan** con el código anterior.
-- Una revisión de Android que busca funciones que no existen en los celulares viejos. Encontró 7.16.
-- **LockSuite corriendo en Android de verdad, emulado en computadora**, en las versiones 7, 9, 11, 13 y 16. En cada una se instaló la versión que hoy tienen los celulares, se la activó y se actualizó encima. Después se la puso a prueba: cambios de red, sin red, ahorro de batería, reinicios con y sin clave, fallas, intentos de instalar, de desinstalarla y de abrir el panel desde afuera, letra grande, pantalla acostada y miles de toques al azar.
+- Una revisión de Android (`lint`) en verde en GitHub, que busca funciones inexistentes en celulares viejos. Encontró 7.16.
+- **LockSuite corriendo en Android de verdad, emulado en computadora**, en las versiones **7, 9, 10, 11, 13 y 16** (API 24, 28, 29, 30, 33 y 36). En cada una se instaló la versión que hoy tienen los celulares (`0.7.36`), se la activó y se actualizó encima. Después se la puso a prueba: cambios de red, sin red, ahorro de batería, reinicios con y sin clave, fallas, intentos de instalar, de desinstalarla y de abrir el panel desde afuera, modo kiosco, actualización encima del launcher kosher, letra grande, pantalla acostada y miles de toques al azar.
+
+En la corrida completa final (run `53033816724`): `API 24/28/30/33/36 nueva red` en verde; `API 24/28/30/33/36 nueva pantallas` en verde; `API 30 nueva equipo` y `API 28/33 nueva dedos` en verde; `al actualizar no asoma la pantalla roja` en verde en las 6 APIs; y `después de actualizarse sigue en su pantalla de inicio` (con y sin kiosco) recuperado en todas las APIs donde el sistema no tenía la accesibilidad zombi de Android 7. En `API 36` hubo **0 cierres y 0 ANR**.
 
 Las mismas pruebas con la versión publicada, en Android 11, para comparar:
 
