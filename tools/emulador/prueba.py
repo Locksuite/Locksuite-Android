@@ -856,6 +856,45 @@ def gracia_que_vence_apagado():
     ok(bloqueada(r), "sitio bloqueado, después de la gracia", r)
 
 
+def por_que_murio(desde):
+    """Lo que anotó Android sobre procesos que cerró, desde la hora [desde] del celular."""
+    claves = "Killing|am_kill|am_proc_died|am_crash|am_anr|am_proc_start|has died|Force stopping|depends on|low on memory|lowmemorykiller|WebViewUpdate|am_wtf"
+    r = sh(f"logcat -d -v threadtime -b system -b events -b main -t '{desde}' | grep -E '{claves}' | tail -80")
+    return [l[:260] for l in r.splitlines()]
+
+
+def hora_del_celular():
+    return sh("date '+%m-%d %H:%M:%S.000'").strip()
+
+
+def gracia_varias_veces():
+    """Aplicar la gracia no puede cerrar a LockSuite: se repite con el proceso recién nacido, ya andando, y con la accesibilidad recién prendida."""
+    sh(f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS")
+    time.sleep(12)
+    dato("mantener ADB", control("keepadb"))
+    for vuelta, (edad, tocar) in enumerate([(0, True), (25, True), (25, False), (8, True), (25, True), (45, False)]):
+        if vuelta:
+            dato("volver a la base", control("profile", "base_minima", espera=120))
+            time.sleep(3)
+            if edad:
+                sh(f"su 0 kill -9 {pid_vivo()}")
+                esperar(lambda s: s.get("tunnel") and s.get("acc"), 90, 0.5)
+                time.sleep(edad)
+        if tocar:
+            sh("settings put secure accessibility_enabled 0; settings put secure enabled_accessibility_services ''")
+            time.sleep(1)
+            esperar(lambda s: s.get("acc"), 60, 0.5)
+        antes, desde = pid_vivo(), hora_del_celular()
+        r = control("grace", "600", espera=60)
+        time.sleep(6)
+        adb("wait-for-device", timeout=40)
+        despues = pid_vivo()
+        s = estado()
+        if not ok(antes == despues and s.get("grace"), f"gracia aplicada sin cerrar a LockSuite (proceso de {edad} s, accesibilidad recién prendida: {tocar})",
+                  (antes, despues, s.get("grace"), r[:60])):
+            print("\n".join("        " + l for l in por_que_murio(desde)))
+
+
 def perfil_estricto():
     t = time.time()
     r = control("profile", "kosher_estricto", espera=240)
@@ -1277,7 +1316,10 @@ if __name__ == "__main__":
     ]
     pasos = [("Sin LockSuite", sin_locksuite), ("Alta", alta)]
     azar = [("Toques al azar", lambda: dedos_locos(3 if PARTE == "dedos" else 1))]
-    pasos += {"red": red, "pantallas": pantalla, "equipo": equipo, "dedos": azar}.get(PARTE, red + pantalla + equipo) + [("Cierre", cierre)]
+    gracia = [("Se cura sola", se_cura_sola), ("Gracia, varias veces", gracia_varias_veces)]
+    pasos += {"red": red, "pantallas": pantalla, "equipo": equipo, "dedos": azar, "gracia": gracia}.get(PARTE, red + pantalla + equipo) + [("Cierre", cierre)]
+    if PARTE == "gracia":
+        pasos = pasos[1:]
     if PARTE in ("pantallas", "todo"):
         pasos += azar
     for titulo, f in pasos:
