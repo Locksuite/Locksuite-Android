@@ -119,6 +119,8 @@ class WatchdogForegroundService : Service() {
     }
 
     private var lastBlockLaunchTime = 0L
+    /** Desde cuándo suena una llamada, mientras la accesibilidad está caída. Ver RedScreenPolicy. */
+    private var ringingSince: Long? = null
     private var lastSyncTime = 0L
     private var lastPrivateDnsEnforceTime = 0L
     private var lastPrivateDnsCheckAt = 0L
@@ -782,22 +784,43 @@ class WatchdogForegroundService : Service() {
         }
 
         // La pantalla roja a pantalla completa SÍ se calla con sesión de administrador
-        // abierta o mientras dure la pausa temporal para ir a Ajustes.
-        val adminSession = com.ejemplo.locksuite.security.SessionManager.isActive()
-        val isTemporarilyPaused = now < temporaryPauseUntil
-        if (!adminSession && !isTemporarilyPaused && now - lastBlockLaunchTime > 3000) {
+        // abierta o mientras dure la pausa temporal para ir a Ajustes. Ver RedScreenPolicy.
+        ringingSince = if (isRingingNow()) ringingSince ?: now else null
+        val roja = com.ejemplo.locksuite.util.RedScreenPolicy.decide(
+            adminSession = com.ejemplo.locksuite.security.SessionManager.isActive(),
+            paused = now < temporaryPauseUntil,
+            sinceLastMs = now - lastBlockLaunchTime,
+            screenOn = isScreenOnNow(),
+            ringingForMs = ringingSince?.let { now - it },
+            visible = com.ejemplo.locksuite.ui.emergency.BlockAccessibilityActivity.inFront,
+        )
+        if (roja != com.ejemplo.locksuite.util.RedScreenPolicy.Action.NONE) {
             lastBlockLaunchTime = now
-            // 31/12/2026 (B.173): si ya se ve, se la trae adelante igual (puede haber otra app en una ventana flotante
-            // encima), pero sin `CLEAR_TASK`. Con eso se armaba de cero cada 5 s: parpadeaba y el texto volvía arriba,
-            // y en una pantalla chica no se llegaba a los botones.
-            val yaSeVe = com.ejemplo.locksuite.ui.emergency.BlockAccessibilityActivity.inFront
             val blockIntent = Intent(context, com.ejemplo.locksuite.ui.emergency.BlockAccessibilityActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (!yaSeVe) addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                if (roja == com.ejemplo.locksuite.util.RedScreenPolicy.Action.OPEN) addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
             context.startActivity(blockIntent)
         }
         return verdict
+    }
+
+    /** Se pregunta en el momento: [isScreenInteractive] depende de un aviso, y si se perdiera la pantalla roja no saldría más. */
+    private fun isScreenOnNow(): Boolean = try {
+        (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+    } catch (_: Throwable) {
+        true
+    }
+
+    /** ¿Está sonando una llamada? Sin permisos: por el modo de audio y, hasta Android 11, también si suena en silencio. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun isRingingNow(): Boolean = try {
+        (getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)?.mode == android.media.AudioManager.MODE_RINGTONE ||
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+                (getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager)?.callState ==
+                android.telephony.TelephonyManager.CALL_STATE_RINGING)
+    } catch (_: Throwable) {
+        false
     }
 
     // ──────────────────────────────────────────────
