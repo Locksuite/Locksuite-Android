@@ -14,7 +14,7 @@ una falla es nueva o ya estaba.
 | `gancho/` | El control remoto: un receptor que solo puede usar ADB, y algo que mantiene ADB prendido aunque un perfil lo apague. **No forma parte de la app publicada.** |
 | `sonda/Sonda.java` | Consulta la red como cualquier app del celular. |
 | `encender.sh`, `virtualizar.sh` | Crean y prenden el Android emulado. Con `solo`, nada más que eso. |
-| `prueba.py` | Las comprobaciones, en partes: `red`, `pantallas`, `equipo`, `dedos` (toques al azar) y `gracia` (repite muchas veces la aplicación de ese perfil). |
+| `prueba.py` | Las comprobaciones, en partes: `red`, `pantallas`, `equipo` y `dedos` (toques al azar). |
 
 Para correrla: GitHub → Actions → «Prueba en Android emulado» → Run workflow. En el registro de cada trabajo,
 `ok` está bien, `MAL` hay que mirarlo y `dato` es solo información.

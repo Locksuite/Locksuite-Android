@@ -135,6 +135,11 @@ class EmuDriver : BroadcastReceiver() {
             "pref" -> PrefsHelper.getMdmPrefs(ctx).all[a].toString()
             "profile" -> applyProfile(pm, a).toString()
             "grace" -> pm.applyMasterProfile(EnrollmentProfiles.LEVEL_GRACE, a.toLong() * 1000L).toString()
+            // Un perfil maestro que se corta: el proceso muere a los [b] ms, como si se apagara el celular.
+            "cutprofile" -> {
+                Thread { SystemClock.sleep(b.toLong()); android.os.Process.killProcess(android.os.Process.myPid()) }.start()
+                pm.applyMasterProfile(a, if (a == EnrollmentProfiles.LEVEL_GRACE) 600_000L else 0L).toString()
+            }
             "harden" -> GracePeriodManager.checkAndHarden(ctx).toString()
             "reapply" -> { pm.reapplyAllRestrictions(); "OK" }
             "adblock" -> { AdBlocker.reloadAsync(ctx); "OK" }
@@ -180,10 +185,6 @@ class EmuDriver : BroadcastReceiver() {
             "badstart" -> {
                 if (a == "on") BadStart.flag(ctx).createNewFile() else if (a == "off") BadStart.flag(ctx).delete()
                 BadStart.check(ctx)
-            }
-            "spy" -> {
-                if (a == "on") DependencySpy.flag(ctx).createNewFile() else if (a == "off") DependencySpy.flag(ctx).delete()
-                DependencySpy.loaded()
             }
             "audit" -> Layer3Audit.instantanea(ctx).joinToString(" / ") { "${it.origen}: ${it.motivo}" }
             "restrictions" -> {

@@ -969,76 +969,45 @@ def hora_del_celular():
     return sh("date '+%m-%d %H:%M:%S.000'").strip()
 
 
-def ataduras(cuando):
-    """A qué otras apps tiene atado Android el proceso de LockSuite: si cierra una, los cierra a los dos."""
-    r = sh(f"dumpsys activity processes {PKG} | grep -E 'packageDependencies|removed='")
-    dato(f"ataduras, {cuando}", (pid_vivo(), " ".join(r.split())[:300], control("spy")))
-    r = sh("logcat -d -v time -s Espia:V | tail -60")
-    if "atado" in r:
-        print("\n".join("        " + l[:200] for l in r.splitlines()))
-    sh("logcat -c")
-
-
-def quien_ata():
-    """Paso a paso, qué ata a LockSuite con otra app."""
-    sh("settings put global hidden_api_policy 1; settings put global hidden_api_policy_pre_p_apps 1; settings put global hidden_api_policy_p_apps 1")
-    control("spy", "on")
-    ataduras("antes")
-    sh(f"su 0 kill -9 {pid_vivo()}")
-    time.sleep(8)
-    ataduras("recién nacido")
-    sh("input keyevent HOME")
-    time.sleep(pausa())
-    ataduras("con la pantalla de inicio de fábrica")
+def apagar_su_inicio():
+    """Apagar su pantalla de inicio estando abierta. De Android 7 a 9, la próxima app que se cerraba se la llevaba puesta."""
     control("launcher", "true")
-    ataduras("al activar su pantalla de inicio")
     sh("input keyevent HOME")
-    time.sleep(pausa() + 4)
-    ataduras("con su pantalla de inicio abierta")
-    control("crash")
-    time.sleep(10)
-    ataduras("después de una falla con su pantalla de inicio abierta")
+    time.sleep(pausa() + 3)
+    abierta = actividad()
     control("launcher", "false")
-    time.sleep(3)
-    ataduras("al sacar su pantalla de inicio")
-    sh("settings put secure accessibility_enabled 0; settings put secure enabled_accessibility_services ''")
-    time.sleep(2)
-    esperar(lambda s: s.get("acc"), 60, 0.5)
-    ataduras("con la accesibilidad recién prendida")
-    for otra in ("com.android.calculator2", "com.google.android.calculator", "com.google.android.deskclock", "com.android.deskclock"):
-        antes = pid_vivo()
+    time.sleep(13)   # Android avisa del cambio a los 10 s
+    despues, antes, desde = actividad(), pid_vivo(), hora_del_celular()
+    ok("KosherLauncher" in abierta and "KosherLauncher" not in despues, "al apagar su pantalla de inicio queda la de fábrica", (abierta, despues))
+    for otra in ("com.android.settings", "com.android.calculator2", "com.google.android.calculator"):
         sh(f"am force-stop {otra}")
-        time.sleep(1)
-        dato(f"detener {otra}", (antes, pid_vivo()))
+    time.sleep(1)
+    if not ok(pid_vivo() == antes, "y cerrar otra app no cierra a LockSuite", (antes, pid_vivo())):
+        print("\n".join("        " + l for l in por_que_murio(desde)))
 
 
-def gracia_varias_veces():
-    """Aplicar la gracia no puede cerrar a LockSuite: se repite con el proceso recién nacido, ya andando, y con la accesibilidad recién prendida."""
-    sh(f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS")
-    time.sleep(12)
+def perfil_interrumpido():
+    """LockSuite se cierra a la mitad de un perfil: al volver lo termina sola, y una gracia a medias igual tiene vencimiento."""
     dato("mantener ADB", control("keepadb"))
-    for vuelta, (edad, tocar) in enumerate([(0, True), (25, True), (25, False), (8, True), (25, True), (45, False)]):
-        if vuelta:
-            dato("volver a la base", control("profile", "base_minima", espera=120))
-            time.sleep(3)
-            if edad:
-                sh(f"su 0 kill -9 {pid_vivo()}")
-                esperar(lambda s: s.get("tunnel") and s.get("acc"), 90, 0.5)
-                time.sleep(edad)
-        if tocar:
-            sh("settings put secure accessibility_enabled 0; settings put secure enabled_accessibility_services ''")
-            time.sleep(1)
-            esperar(lambda s: s.get("acc"), 60, 0.5)
-        ataduras("antes de la gracia")
-        antes, desde = pid_vivo(), hora_del_celular()
-        r = control("grace", "600", espera=60)
-        time.sleep(6)
-        adb("wait-for-device", timeout=40)
-        despues = pid_vivo()
-        s = estado()
-        if not ok(antes == despues and s.get("grace"), f"gracia aplicada sin cerrar a LockSuite (proceso de {edad} s, accesibilidad recién prendida: {tocar})",
-                  (antes, despues, s.get("grace"), r[:60])):
-            print("\n".join("        " + l for l in por_que_murio(desde)))
+    for perfil in ("gracia", "kosher_estricto"):
+        aviso, corte = "", 0
+        for corte in (150, 60, 400):   # ms: tiene que caer en el medio
+            viejo = pid_vivo()
+            control("cutprofile", perfil, corte)
+            esperar(lambda s: s.get("pid") not in (None, viejo) and s.get("tunnel"), 120, 0.5)
+            if perfil == "gracia":
+                gracia = estado().get("grace")
+            fin = time.time() + 40
+            while not aviso and time.time() < fin:
+                time.sleep(2)
+                aviso = next((x for x in reversed(control("diag", "40").splitlines()) if f"mientras aplicaba el perfil «{perfil}»" in x), "")
+            if aviso:
+                break
+            control("profile", "base_minima", espera=120)
+        ok("Ya lo terminó" in aviso and control("pref", "master_profile_id") == perfil, f"un perfil cortado por la mitad se termina solo ({perfil})",
+           (f"{corte} ms", aviso[-150:], control("pref", "master_profile_id")))
+        if perfil == "gracia":
+            ok(gracia, "y si es el de gracia, ya tiene vencimiento", gracia)
 
 
 def perfil_estricto():
@@ -1460,16 +1429,13 @@ if __name__ == "__main__":
     ]
     equipo = [
         ("App no permitida", app_no_permitida), ("Reinicio", reinicio), ("Reinicio con clave", reinicio_con_clave),
-        ("Se cura sola", se_cura_sola), ("Proceso mal nacido", mal_nacido),
-        ("Gracia que vence apagado", gracia_que_vence_apagado), ("Perfil estricto", perfil_estricto),
+        ("Se cura sola", se_cura_sola), ("Apagar su pantalla de inicio", apagar_su_inicio), ("Proceso mal nacido", mal_nacido),
+        ("Perfil interrumpido", perfil_interrumpido), ("Gracia que vence apagado", gracia_que_vence_apagado), ("Perfil estricto", perfil_estricto),
         ("Instalar con todo cerrado", instalar_con_todo_cerrado),
     ]
     pasos = [("Sin LockSuite", sin_locksuite), ("Alta", alta)]
     azar = [("Toques al azar", lambda: dedos_locos(3 if PARTE == "dedos" else 1))]
-    gracia = [("Quién ata", quien_ata), ("Se cura sola", se_cura_sola), ("Gracia, varias veces", gracia_varias_veces)]
-    pasos += {"red": red, "pantallas": pantalla, "equipo": equipo, "dedos": azar, "gracia": gracia}.get(PARTE, red + pantalla + equipo) + [("Cierre", cierre)]
-    if PARTE == "gracia":
-        pasos = pasos[1:]
+    pasos += {"red": red, "pantallas": pantalla, "equipo": equipo, "dedos": azar}.get(PARTE, red + pantalla + equipo) + [("Cierre", cierre)]
     if PARTE in ("pantallas", "todo"):
         pasos += azar
     for titulo, f in pasos:

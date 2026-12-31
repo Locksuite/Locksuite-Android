@@ -5,7 +5,7 @@ name: Revisión de Android (lint)
 on:
   push:
     branches: [claude/gracious-edison-mu7x0e]
-    paths: [".github/workflows/lint.yml"]
+    paths: [".github/workflows/lint.yml", "app/src/main/**"]
   workflow_dispatch:
 
 permissions:
