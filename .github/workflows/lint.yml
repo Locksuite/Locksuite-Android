@@ -1,0 +1,46 @@
+name: Revisión de Android (lint)
+
+# Busca lo que el compilador no ve: llamadas que no existen en los Android viejos (y ahí cierran la
+# app), permisos que faltan, avisos mal registrados. No usa secretos, no publica nada.
+on:
+  push:
+    branches: [claude/gracious-edison-mu7x0e]
+    paths: [".github/workflows/lint.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Revisar
+        run: |
+          yes 2> /dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          tools/emulador/preparar.sh   # claves de mentira
+          sh ./gradlew --no-configuration-cache --continue :app:lintDebug :admin-app:lintDebug
+      - name: Resumen
+        if: always()
+        shell: python
+        run: |
+          import collections, glob, os, xml.etree.ElementTree as ET
+          raiz = os.getcwd() + "/"
+          for f in sorted(glob.glob("*/build/reports/lint-results-debug.xml")):
+              print(f"######## {f}")
+              cuenta = collections.Counter()
+              for i in ET.parse(f).getroot().iter("issue"):
+                  cuenta[(i.get("severity"), i.get("id"))] += 1
+                  sitio = [l.get("file", "").replace(raiz, "") + ":" + (l.get("line") or "") for l in i.iter("location")][:2]
+                  if i.get("severity") in ("Error", "Fatal") or i.get("category") in ("Correctness", "Security", "Performance"):
+                      print(f"{i.get('severity')} {i.get('id')} {' '.join(sitio)} :: {i.get('message')[:300]}")
+              for (sev, nombre), n in cuenta.most_common():
+                  print(f"TOTAL {n:5} {sev} {nombre}")
