@@ -30,7 +30,7 @@ Estos son los errores que más daño hacían. El detalle de cada uno está más 
 
 | N.º | Qué pasaba |
 |---|---|
-| 3.1 | Al pasar de Wi-Fi a datos (o al revés) el filtro se apagaba unos 2 segundos y se cortaban las conexiones de todas las apps. |
+| 3.1 | En Android 7 y 8, al pasar de Wi-Fi a datos (o al revés) el filtro se apagaba unos 2 segundos y se cortaban las conexiones de todas las apps. |
 | 3.2 | En los celulares sin IPv6 el filtro no levantaba nunca. |
 | 3.4 | Algunos sitios no abrían nunca, sin ningún motivo a la vista. |
 | 3.12 | «Bloquear Todo el Internet» no cortaba a todas las apps. |
@@ -39,8 +39,9 @@ Estos son los errores que más daño hacían. El detalle de cada uno está más 
 | 4.8 | Si otra app se colgaba, LockSuite se colgaba con ella y podía aparecer «LockSuite no responde». |
 | 5.1 | Una app instalada mientras Android había cerrado LockSuite se quedaba para siempre. |
 | 6.1 | Un PIN de 4 números se podía adivinar probando, en menos de una semana. |
-| 6.3 | Si el celular se apagaba justo cuando terminaba el período de gracia, quedaba abierto. |
+| 6.3 y 6.6 | Si el celular se apagaba justo cuando empezaba o terminaba el período de gracia, quedaba abierto y no se cerraba más. |
 | 6.4 | El rescate SOS dictado por teléfono no funcionaba nunca. |
+| 8.7 | Cualquier falla en la ventana de Verificación Google cerraba LockSuite entero, con el filtro incluido. En Android 11 pasaba a veces con solo abrirla. |
 | 9.1 | Quien controlara un celular podía ejecutar código en el panel web con la sesión del administrador. |
 | 10.1 | Alguien haciéndose pasar por un celular podía lograr que la Tienda le ofreciera a toda la flota una app con otra firma. |
 | 10.3 | El problema de un solo celular dejaba sin descargas de la Tienda a todos los demás. |
@@ -59,9 +60,9 @@ Estos son los errores que más daño hacían. El detalle de cada uno está más 
 
 Archivos principales: `service/KosherVpnService.kt`, `util/NetworkForwarder.kt`, `util/DnsUpstreamExchange.kt`, `util/TunnelPacketResponder.kt`, `util/AdBlocker.kt`.
 
-**3.1 — Cambiar de red apagaba el filtro.**
-*Qué pasaba:* al pasar de Wi-Fi a datos, LockSuite bajaba la VPN, esperaba 2 segundos y la volvía a subir. En ese rato no había filtro y todas las apps perdían la conexión que tenían abierta (llamadas, descargas, mensajes).
-*Corrección:* la VPN ya no se baja. Solo se vuelve a averiguar a qué servidor hay que mandar las consultas. A los 45 segundos se comprueba que siga recibiendo tráfico, y se rehace únicamente si no recibe nada.
+**3.1 — Cambiar de red apagaba el filtro (Android 7 y 8), o LockSuite no se enteraba (Android 9 o más).**
+*Qué pasaba:* en Android 7 y 8, al pasar de Wi-Fi a datos LockSuite bajaba la VPN, esperaba 2 segundos y la volvía a subir. En ese rato no había filtro y todas las apps perdían la conexión que tenían abierta (llamadas, descargas, mensajes). Desde Android 9 no pasaba eso sino otra cosa: el aviso de «cambió la red» le llegaba hablando de su propia VPN, así que les seguía preguntando a los servidores de la red anterior hasta que fallaran, o hasta 5 minutos.
+*Corrección:* la VPN ya no se baja, y LockSuite sigue las redes de verdad. Al cambiar, vuelve a averiguar en el momento a qué servidor mandar las consultas.
 
 **3.2 — Celulares sin IPv6: el filtro no levantaba nunca.**
 *Qué pasaba:* se pedía una dirección IPv6 y Android rechazaba la VPN entera.
@@ -196,6 +197,10 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **6.5 — En teléfonos con teclas, la tecla del medio no confirmaba el PIN y el botón Atrás no hacía nada.** Corregido.
 
+**6.6 — Un perfil podía quedar puesto por la mitad.**
+*Qué pasaba:* aplicar un perfil son unos 50 cambios, y en un celular lento tarda hasta 20 segundos. Si en ese rato el celular se apagaba o Android cerraba LockSuite, quedaba la mitad, y nadie se enteraba. Con el período de gracia era peor: quedaba abierto y sin vencimiento.
+*Corrección:* al volver, LockSuite termina sola lo que faltaba (`mdm/UnfinishedProfile.kt`), y el vencimiento de la gracia se guarda antes de abrir el celular.
+
 ---
 
 ## 7. Panel del celular, pantalla de inicio y activación
@@ -232,6 +237,12 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **7.16 — En Android 7, LockSuite se cerraba al activarse desde el propio celular.** Usaba una función que esa versión no tiene. Corregido.
 
+**7.17 — En la pantalla de inicio, el ícono de Bluetooth prendido no aparecía nunca en Android 7 a 11.** Faltaba declarar un permiso. Corregido.
+
+**7.18 — En Android 7, 8 y 9, sacar la pantalla de inicio de LockSuite hacía que Android la cerrara al rato.**
+*Qué pasaba:* la próxima vez que cualquier otra app se ocultaba, se actualizaba o se cerraba, Android cerraba también a LockSuite, con el filtro incluido. Volvía sola en segundos, pero podía pasar justo mientras se aplicaba un perfil (6.6).
+*Corrección:* esa pantalla ahora se cierra en el mismo momento en que se la saca, y Android ya no se confunde.
+
 ---
 
 ## 8. Compras seguras y Verificación Google
@@ -247,6 +258,10 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 **8.5 — Abrir Verificación Google mientras Android actualizaba un componente cerraba LockSuite entero, con el filtro incluido.** Ahora avisa y vuelve al menú.
 
 **8.6 — Un historial largo en Verificación Google también podía cerrar la app.** Ahora tiene un tope.
+
+**8.7 — Verificación Google podía llevarse puesto al filtro.**
+*Qué pasaba:* esa ventana usa el motor de Chrome, y corría dentro del mismo proceso que la VPN y las protecciones. Si el motor se caía, se cerraba todo. En Android 11 pasaba a veces con solo abrirla, por un error del propio Android que aparece cuando LockSuite recién arrancó.
+*Corrección:* ahora corre aparte, como ya lo hacían las Compras seguras (`util/AppProcess.kt`). Si falla, se cierra esa ventana y nada más.
 
 ---
 
@@ -274,6 +289,8 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **9.11 — El diagnóstico mostraba el detalle de una falla vieja** al lado de cualquier cierre, aunque no tuviera nada que ver. Ahora aparece solo si el cierre fue por esa falla.
 
+**9.12 — El registro podía decir «LockSuite estuvo CAÍDO» sin que fuera cierto** (Android 11 o más). Contaba como cierres de LockSuite los de las ventanas que abren páginas, que se cierran solas al terminar. Ahora distingue cada uno.
+
 ---
 
 ## 10. Servidor y base de datos
@@ -296,11 +313,11 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 | Manera | Estado |
 |---|---|
-| Cambiar de red para aprovechar el hueco | **Cerrada ahora** (3.1) |
+| Cambiar de red para aprovechar el hueco | **Cerrada ahora** en Android 7 y 8 (3.1); en 9 o más no servía |
 | Poner un proxy en el Wi-Fi | **Cerrada ahora** en Android 7–9 (3.13); en 10 o más no servía |
 | Usar otro servidor DNS o DNS cifrado | Ya estaba cerrada; **ampliada** (3.10, 3.11) |
 | Instalar una app mientras LockSuite no corre | **Cerrada ahora** (5.1) |
-| Apagar el celular al terminar la gracia | **Cerrada ahora** (6.3) |
+| Apagar el celular al empezar o al terminar la gracia | **Cerrada ahora** (6.3, 6.6) |
 | Probar PIN hasta acertar | **Cerrada ahora** (6.1, 6.2) |
 | Dejar algo moviéndose en pantalla para que no se revise | **Cerrada ahora** (4.3, 4.4) |
 | Fotos o videos disfrazados en Compras seguras | **Cerrada ahora** (8.1, 8.2) |
@@ -374,7 +391,7 @@ Si algo sale mal, en el panel, ficha del celular → Diagnóstico → «Registro
 ## 15. Cómo se verificó
 
 - Compilación completa de la app y de la app de administración, firmadas y optimizadas igual que las que se publican, en GitHub y sin publicar.
-- 924 pruebas automáticas de la app. Antes eran 816, y dos fallaban por errores verdaderos (5.2 y 7.9).
+- 933 pruebas automáticas de la app. Antes eran 816, y dos fallaban por errores verdaderos (5.2 y 7.9).
 - Las pruebas del servidor, las 5 del panel web en un navegador real y las 137 de las reglas de la base, estas últimas en el simulador oficial de Firebase. Ahí solo habían corrido 44, en septiembre; las otras 93, nunca.
 - Para los arreglos de seguridad y del panel se comprobó que las pruebas nuevas **fallan** con el código anterior.
 - Una revisión de Android que busca funciones que no existen en los celulares viejos. Encontró 7.16.
