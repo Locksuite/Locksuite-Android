@@ -150,8 +150,8 @@ object GracePeriodManager {
     }
 
     /**
-     * Arranca el período de gracia. Lo llama `PolicyManager.applyMasterProfile()` cuando el
-     * perfil aplicado es el de gracia.
+     * Arranca el período de gracia. Lo llama `PolicyManager.applyMasterProfile()` justo antes de
+     * aplicar el perfil de gracia; por eso queda en disco antes de volver.
      *
      * @param durationMs cuánto dura.
      * @param targetProfile qué perfil se aplica al cerrar (por omisión, Kosher estricto).
@@ -162,6 +162,18 @@ object GracePeriodManager {
     private const val NTP_JUMP_THRESHOLD_MS = 10L * 60 * 1000L
     private val lock = Any()
     @Volatile private var lastDiskSaveRealtime = 0L
+
+    /**
+     * `true` mientras [checkAndHarden] está aplicando el perfil de cierre. 30/12/2026 (B.173).
+     * Lo leen y lo escriben solo funciones que ya tienen tomado [lock]. Sirve para que el
+     * `cancel()` que hace `applyMasterProfile()` al empezar no borre el período ANTES de que el
+     * perfil de cierre haya quedado aplicado del todo.
+     */
+    private var closingNow = false
+
+    /** Cuándo falló el último intento de cierre (`elapsedRealtime`), para no reintentar en cada vuelta de 20 s. */
+    private var lastFailedCloseRealtime = 0L
+    private const val CLOSE_RETRY_MS = 2L * 60 * 1000L
 
     private fun currentBootCount(context: Context): Int = try {
         android.provider.Settings.Global.getInt(
@@ -215,12 +227,16 @@ object GracePeriodManager {
             .putLong(KEY_STARTED_AT, ahora)
             .putString(KEY_TARGET_PROFILE, targetProfile)
             .remove(KEY_LAST_CLOSE_REASON)
-            .apply()
+            .commit()
         Log.i(TAG, "Período de gracia iniciado: ${durationMs / 60000} min, cierra con '$targetProfile'.")
     }
 
     /** Cancela el período sin aplicar el perfil destino. Lo usa el comando del panel. */
     fun cancel(context: Context, reason: String) = synchronized(lock) {
+        // Durante el cierre automático el que llama es `applyMasterProfile()`, desde este mismo
+        // hilo (otro hilo estaría esperando el candado): el período lo borra `checkAndHarden()`
+        // cuando el perfil ya quedó aplicado, no antes.
+        if (closingNow) return@synchronized
         if (!isActive(context)) return@synchronized
         clear(context, reason)
         Log.i(TAG, "Período de gracia cancelado: $reason")
@@ -323,35 +339,58 @@ object GracePeriodManager {
             else -> "vencido (tiempo de uso; el reloj del equipo no llegó — puede estar atrasado)"
         }
 
-        val destino = targetProfile(ctx)
-        val startedAtPrev = p.getLong(KEY_STARTED_AT, 0L)
-        // Se limpia ANTES de aplicar, y el orden importa: el perfil destino pasa por
-        // `applyMasterProfile()`, y si esa función viera el período todavía activo lo
-        // volvería a arrancar. Quedaría un equipo que se "cierra" y vuelve a abrirse solo,
-        // para siempre — el mismo vaivén que B.15 punto 3 costó una sesión entera.
-        clear(ctx, motivo)
+        // Un cierre que acaba de fallar no se reintenta en cada vuelta de 20 s: aplicar el
+        // perfil entero cuesta 15-20 s en los equipos lentos.
+        if (lastFailedCloseRealtime > 0L && realtimeAhora >= lastFailedCloseRealtime &&
+            realtimeAhora - lastFailedCloseRealtime < CLOSE_RETRY_MS
+        ) {
+            return@synchronized false
+        }
 
+        // Un destino que esta versión no conoce —o la gracia misma, que se "cerraría" dejando
+        // todo abierto y sin vencimiento— no puede dejar el equipo abierto para siempre: se
+        // cierra con el más estricto.
+        val destino = targetProfile(ctx).let {
+            if (it != EnrollmentProfiles.LEVEL_GRACE && EnrollmentProfiles.buildData(it) != null) it
+            else EnrollmentProfiles.LEVEL_STRICT
+        }
+
+        // 30/12/2026 (B.173) — EL PERÍODO SE BORRA DESPUÉS DE APLICAR, NO ANTES.
+        //
+        // Antes se borraba primero, para que `applyMasterProfile()` no viera un período activo.
+        // Pero aplicar el perfil tarda 15-20 s en los equipos lentos, y si en ese rato el
+        // proceso moría (poca memoria, reinicio, batería) el equipo quedaba con el perfil a
+        // medio cerrar y SIN período pendiente: nadie lo volvía a cerrar nunca más. Ahora las
+        // claves siguen puestas hasta que el perfil quedó aplicado, así que el próximo arranque
+        // o la próxima vuelta del Watchdog lo terminan.
+        //
+        // No puede reabrirse solo: `applyMasterProfile()` únicamente arranca un período con el
+        // perfil de gracia Y una duración, y acá no se manda ninguna de las dos cosas. Y el
+        // `cancel()` que hace al empezar no toca nada mientras `closingNow` está en `true`.
+        p.edit()
+            .putLong(KEY_ELAPSED_ACCUM, acumulado)
+            .putLong(KEY_LAST_REALTIME, realtimeAhora)
+            .putLong(KEY_LAST_WALL, wallAhora)
+            .putInt(KEY_LAST_BOOT_COUNT, bootActual)
+            .commit()
+        lastDiskSaveRealtime = realtimeAhora
+
+        closingNow = true
         val aplicado = try {
             PolicyManager(ctx).applyMasterProfile(destino)
         } catch (e: Exception) {
             Log.e(TAG, "No se pudo aplicar el perfil de cierre '$destino': ${e.message}", e)
             false
+        } finally {
+            closingNow = false
         }
         if (!aplicado) {
-            // Si falló aplicar el perfil destino, restaurar el período vencido para que el
-            // próximo ciclo del Watchdog lo vuelva a intentar en vez de dejar el equipo abierto.
-            p.edit()
-                .putLong(KEY_DEADLINE_WALL, deadline)
-                .putLong(KEY_DURATION_MS, duracion)
-                .putLong(KEY_ELAPSED_ACCUM, acumulado)
-                .putLong(KEY_LAST_REALTIME, realtimeAhora)
-                .putLong(KEY_LAST_WALL, wallAhora)
-                .putInt(KEY_LAST_BOOT_COUNT, bootActual)
-                .putLong(KEY_STARTED_AT, startedAtPrev)
-                .putString(KEY_TARGET_PROFILE, destino)
-                .apply()
+            // Sigue vencido y guardado: el próximo ciclo lo vuelve a intentar.
+            lastFailedCloseRealtime = realtimeAhora
             return@synchronized false
         }
+        lastFailedCloseRealtime = 0L
+        clear(ctx, motivo)
         Log.i(TAG, "Período de gracia cerrado ($motivo). Perfil '$destino' aplicado: $aplicado")
 
         try {

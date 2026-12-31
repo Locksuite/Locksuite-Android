@@ -224,6 +224,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     'último resultado: versión nueva, de → a y camino → ' + ult.replace(/\s+/g, ' ').slice(0, 200));
   ok(await p.evaluate(() => document.getElementById('c-upd-chip').classList.contains('hidden')), 'cabecera: el chip se va al terminar');
 
+  // B.173: la lista «Actualizar apps» se dibuja (llamaba a una función que no existía: quedaba SIEMPRE
+  // vacía y, de paso, cortaba el dibujo de todo lo que venía detrás).
+  const listaUpd = await p.evaluate(() => [...document.querySelectorAll('#c-upd-lista .ls-updrow')].map((x) => x.dataset.pkg + '|' + /en la Tienda/.test(x.textContent)));
+  ok(listaUpd.length === 3 && listaUpd.includes('com.waze|true') && listaUpd.includes('com.whatsapp|false'),
+    'B.173 «Actualizar apps»: están las apps del usuario y solo Waze figura «en la Tienda» → ' + JSON.stringify(listaUpd));
+
   // Elegir el camino: «Solo Google Play» viaja como route=play; «Automático» no viaja.
   await p.click('#c-upd-ruta button[data-ruta="play"]');
   n = await p.evaluate(() => __calls.length);
@@ -350,6 +356,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const baCmds = await p.evaluate((n) => __calls.slice(n).map(c => c.command), nBa0);
   ok(baCmds.includes('BLOCK_COOKIDOO_IMAGES'), 'B.171 Bloqueo de apps: Aplicar manda BLOCK_COOKIDOO_IMAGES → ' + JSON.stringify(baCmds));
 
+  // B.173: sin el PIN no se insiste con cada cambio del carrito (antes lo pedía una vez por cambio), y lo
+  // que no se mandó queda en el carrito para el próximo intento.
+  await p.evaluate(() => { __pinAuto([null]); window.__fnMode = 'pin_requerido'; delete LS.pins['dev1']; });
+  await p.click('#c-rail button[data-sec="bloqapps"]');   // «Aplicar» lleva a Acciones (ahí está el detalle)
+  for (const id of ['spotifyImagesBlocked', 'zonapropImagesBlocked', 'myheritageImagesBlocked']) await p.click('span.ls-sw:has(#ba-pol-' + id + ')');
+  await sleep(100);
+  const nCar0 = await p.evaluate(() => __calls.length);
+  await p.click('#c-cart-aplicar');
+  await sleep(500);
+  const car = await p.evaluate((n) => ({ pedidos: __pinPedidos.length, mandados: __calls.length - n, cart: document.getElementById('c-cart-n').textContent,
+    trabado: document.getElementById('c-cart-aplicar').disabled, avisos: [...document.querySelectorAll('.ls-toast.error')].map((t) => t.textContent) }), nCar0);
+  ok(car.pedidos === 1 && car.mandados === 1 && /3 cambio/.test(car.cart) && !car.trabado && car.avisos.some((t) => /Hace falta el PIN/.test(t)),
+    'B.173 carrito: si se cancela el PIN se pide UNA vez, no se manda el resto, los 3 cambios siguen ahí y el botón queda libre → ' + JSON.stringify(car).slice(0, 260));
+  await p.evaluate(() => { __pinAuto(['1234']); });
+  await p.evaluate(() => { window.__auto = setInterval(() => { const a = __fakeDb.getAt('devices/dev1/commandAcks') || {}; for (const c of Object.keys(a)) if (a[c].status === 'sent') __deviceApplies('dev1', c, null); }, 50); });
+  await p.click('#c-cart-aplicar');
+  await p.waitForFunction(() => !document.getElementById('c-cart').classList.contains('show'), null, { timeout: 15000 }).catch(() => {});
+  const car2 = await p.evaluate((n) => ({ pedidos: __pinPedidos.length, cmds: [...new Set(__calls.slice(n).filter((c) => c.devicePin === '1234').map((c) => c.command))] }), nCar0);
+  ok(car2.pedidos === 1 && ['BLOCK_SPOTIFY_IMAGES', 'BLOCK_ZONAPROP_IMAGES', 'BLOCK_MYHERITAGE_IMAGES'].every((c) => car2.cmds.includes(c)),
+    'B.173 carrito: con el PIN bueno se mandan los tres con un solo pedido de PIN → ' + JSON.stringify(car2));
+  await p.evaluate(() => { clearInterval(window.__auto); __pinAuto(null); window.__fnMode = 'fcm_new'; });
+
   // ── Teléfono: ninguna sección se sale de la pantalla (incluida Lista blanca y Bloqueo de apps) ──
   await p.setViewportSize({ width: 390, height: 844 });
   const seccionesFinal = await p.evaluate(() => [...document.querySelectorAll('#c-rail button:not(.hidden)')].map(x => x.dataset.sec));
@@ -365,11 +393,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await p.setViewportSize({ width: 1300, height: 900 });
 
   // ── Archivar: copia a archivedDevices y la ficha lo dice ──
+  // Como publica el celular hoy: la lista de apps va aparte, en `deviceApps/<id>` (B.173: la ficha la perdía
+  // al archivar y dejaba el nodo huérfano).
+  await p.evaluate(() => { const apps = __fakeDb.getAt('devices/dev1/apps'); __fakeDb.setAt('deviceApps/dev1', apps); __fakeDb.setAt('devices/dev1/apps', null); });
   await p.click('#c-rail button[data-sec="acciones"]');
   await p.click('#c-archivar');
   await sleep(300);
-  const arch = await p.evaluate(() => ({ a: !!__fakeDb.getAt('archivedDevices/dev1/deviceName'), d: __fakeDb.getAt('devices/dev1'), t: document.body.textContent }));
+  const arch = await p.evaluate(() => ({ a: !!__fakeDb.getAt('archivedDevices/dev1/deviceName'), d: __fakeDb.getAt('devices/dev1'), t: document.body.textContent,
+    apps: Object.keys(__fakeDb.getAt('archivedDevices/dev1/apps') || {}).length, suelto: __fakeDb.getAt('deviceApps/dev1') }));
   ok(arch.a && arch.d === null && /archivado/.test(arch.t), 'Archivar: copia en archivedDevices, borra de devices y la ficha lo dice');
+  ok(arch.apps === 5 && arch.suelto === null, 'B.173 Archivar: la lista de apps va con el archivado y deviceApps/<id> no queda huérfano (' + arch.apps + ' apps)');
 
   // ══ 3. Equipo con LockSuite anterior a B.97 ══════════════════════════════════════
   await p.goto('file://' + path.resolve('celular.html') + '?id=dev4#actualizaciones');
@@ -396,13 +429,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(/La nube todavía no tiene el PIN/.test(estadoPin) && !/Último intento fallido/.test(estadoPin),
     'B.104 ficha: sin error anotado no inventa uno, y se redibuja al cambiar');
 
-  await p.evaluate(() => { window.__prompts = 0; window.prompt = () => { window.__prompts++; return null; }; window.__fnMode = 'pin_no_publicado'; });
+  await p.evaluate(() => { __pinAuto([]); window.__fnMode = 'pin_no_publicado'; });
   const nPin0 = await p.evaluate(() => __calls.length);
   const rNo = await p.evaluate(async () => await LS.sendCommand('dev5', 'BLOCK_WIFI', null, null, { nombre: 'Shuli' }));
   const callsNo = await p.evaluate((n) => __calls.slice(n).map(c => c.command + ':' + (c.devicePin || '-')), nPin0);
   ok(!rNo.ok && rNo.status === 'pin_no_publicado' && /todavía no le avisó a la nube/.test(rNo.reason) && !/NOT_ENROLLED/.test(rNo.reason),
     'B.104 sendCommand: DEVICE_PIN_NOT_ENROLLED vuelve como pin_no_publicado con texto claro → ' + JSON.stringify(rNo).slice(0, 140));
-  ok((await p.evaluate(() => __prompts)) === 0, 'B.104 sendCommand: NO pide un PIN que no serviría de nada');
+  ok((await p.evaluate(() => __pinPedidos.length)) === 0, 'B.104 sendCommand: NO pide un PIN que no serviría de nada');
   ok(callsNo.length === 1, 'B.104 sendCommand: un solo pedido, sin reintento inútil → ' + JSON.stringify(callsNo));
 
   await p.click('#c-acciones button[data-cmd="LOCK_DEVICE"]');
@@ -410,7 +443,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const avisosPin = await p.evaluate(() => [...document.querySelectorAll('.ls-toast')].map(t => t.className + ' | ' + t.textContent));
   ok(avisosPin.some(t => /error/.test(t.split('|')[0]) && /No se pudo: Este celular todavía no le avisó a la nube su PIN/.test(t)) && !avisosPin.some(t => /NOT_ENROLLED/.test(t)),
     'B.104 ficha: el botón muestra el aviso claro, no «No se pudo: DEVICE_PIN_NOT_ENROLLED» → ' + JSON.stringify(avisosPin).slice(0, 200));
-  ok((await p.evaluate(() => __prompts)) === 0, 'B.104 ficha: tampoco desde el botón se pide PIN');
+  ok((await p.evaluate(() => __pinPedidos.length)) === 0, 'B.104 ficha: tampoco desde el botón se pide PIN');
 
   // Lo único que sigue funcionando sin verificador es lo que la Function exceptúa: la actualización de LockSuite.
   const rUpd = await p.evaluate(async () => { setTimeout(() => __deviceApplies('dev5', __lastCid, null), 400); return await LS.sendCommand('dev5', 'UPDATE_LOCKSUITE', null, null, { nombre: 'Shuli', timeoutMs: 5000 }); });
@@ -419,33 +452,63 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 9/11/2026 (auditoría): la Function contesta 401 si la sesión venció o fue revocada y 429 si hubo demasiados
   // PIN incorrectos desde esta cuenta. Con ninguno de los dos sirve pedir el PIN del celular: se muestra el
   // motivo, sin el código interno, y no se reintenta.
-  await p.evaluate(() => { window.__prompts = 0; window.__fnMode = 'sesion_revocada'; });
+  await p.evaluate(() => { __pinAuto([]); window.__fnMode = 'sesion_revocada'; });
   const nSes0 = await p.evaluate(() => __calls.length);
   const rSes = await p.evaluate(async () => await LS.sendCommand('dev1', 'BLOCK_WIFI', null, null, { nombre: 'itzi' }));
   ok(!rSes.ok && rSes.status === 'sesion' && /sesión fue revocada/.test(rSes.reason) && !/SESSION_/.test(rSes.reason),
     '401: sendCommand devuelve status «sesion» con el motivo legible → ' + JSON.stringify(rSes).slice(0, 150));
-  ok((await p.evaluate(() => __prompts)) === 0 && (await p.evaluate((n) => __calls.length - n, nSes0)) === 1,
+  ok((await p.evaluate(() => __pinPedidos.length)) === 0 && (await p.evaluate((n) => __calls.length - n, nSes0)) === 1,
     '401: no pide PIN y manda un solo pedido, sin reintento');
-  await p.evaluate(() => { window.__fnMode = 'pin_bloqueado'; });
+  await p.evaluate(() => { window.__fnMode = 'pin_bloqueado'; LS.pins['dev1'] = '9999'; });
   const nBlq0 = await p.evaluate(() => __calls.length);
   const rBlq = await p.evaluate(async () => await LS.sendCommand('dev1', 'BLOCK_WIFI', null, null, { nombre: 'itzi' }));
   ok(!rBlq.ok && rBlq.status === 'pin_bloqueado' && /demasiados PIN incorrectos/.test(rBlq.reason) && /5 min/.test(rBlq.reason) && !/PIN_LOCKED/.test(rBlq.reason),
     '429: sendCommand devuelve status «pin_bloqueado» con cuánto esperar → ' + JSON.stringify(rBlq).slice(0, 170));
-  ok((await p.evaluate(() => __prompts)) === 0 && (await p.evaluate((n) => __calls.length - n, nBlq0)) === 1,
+  ok((await p.evaluate(() => __pinPedidos.length)) === 0 && (await p.evaluate((n) => __calls.length - n, nBlq0)) === 1,
     '429: no pide PIN y manda un solo pedido, sin reintento');
+  ok(await p.evaluate(() => LS.pins['dev1'] === undefined), 'B.173 429: el PIN que estaba recordado se olvida (si no, cada botón lo vuelve a mandar)');
   const txtBlq = await p.evaluate((r) => LS.resultado(r)[0], rBlq);
   ok(/^No se pudo: demasiados PIN incorrectos/.test(txtBlq), '429: el texto que ve el administrador es claro → ' + txtBlq.slice(0, 80));
   await p.evaluate(() => { window.__fnMode = 'pin_no_publicado'; });
 
   // Controles: con el verificador en la nube todo sigue como antes (se pide el PIN, una sola vez, y se manda).
-  await p.evaluate(() => { window.__prompts = 0; window.prompt = () => { window.__prompts++; return '1234'; }; window.__fnMode = 'pin_requerido'; delete LS.pins['dev5']; });
-  const rOk = await p.evaluate(async () => { setTimeout(() => __deviceApplies('dev5', __lastCid, null), 500); return await LS.sendCommand('dev5', 'BLOCK_WIFI', null, null, { nombre: 'Shuli' }); });
-  ok(rOk.ok && rOk.status === 'applied' && (await p.evaluate(() => __prompts)) === 1,
+  const mandar = (id) => p.evaluate(async (id) => {
+    const t = setInterval(() => { const a = __fakeDb.getAt('devices/' + id + '/commandAcks') || {}; for (const c of Object.keys(a)) if (a[c].status === 'sent') __deviceApplies(id, c, null); }, 50);
+    const n = __calls.length;
+    try { const r = await LS.sendCommand(id, 'BLOCK_WIFI', null, null, { nombre: 'Shuli' }); return { r, pins: __calls.slice(n).map((c) => c.devicePin || '-'), avisos: __pinPedidos.slice(), guardado: LS.pins[id] || null }; }
+    finally { clearInterval(t); }
+  }, id);
+  await p.evaluate(() => { __pinAuto(['1234']); window.__fnMode = 'pin_requerido'; delete LS.pins['dev5']; });
+  const rOk = await mandar('dev5');
+  ok(rOk.r.ok && rOk.r.status === 'applied' && rOk.avisos.length === 1 && rOk.avisos[0] === '' && rOk.guardado === '1234',
     'control: con el PIN en la nube, PIN_REQUIRED sigue pidiendo el PIN (1 vez) y manda el comando ' + JSON.stringify(rOk));
-  await p.evaluate(() => { window.__prompts = 0; window.prompt = () => { window.__prompts++; return '0000'; }; delete LS.pins['dev5']; });
-  const rMal = await p.evaluate(async () => await LS.sendCommand('dev5', 'BLOCK_WIFI', null, null, { nombre: 'Shuli' }));
-  ok(!rMal.ok && rMal.status === 'rechazado' && rMal.reason === 'PIN_INCORRECT' && (await p.evaluate(() => __prompts)) === 1,
-    'control: un PIN equivocado sigue siendo PIN_INCORRECT (no se confunde con «no publicado») ' + JSON.stringify(rMal));
+
+  // ── B.173: un PIN equivocado no queda recordado ──
+  // Antes quedaba guardado aunque el servidor lo hubiera rechazado: cada botón siguiente lo volvía a mandar
+  // y gastaba otro intento, hasta bloquear al administrador sin que hubiera escrito nada más.
+  await p.evaluate(() => { __pinAuto(['0000', '1234']); delete LS.pins['dev5']; });
+  const rDos = await mandar('dev5');
+  ok(rDos.r.ok && rDos.avisos.length === 2 && rDos.avisos[0] === '' && /PIN incorrecto/.test(rDos.avisos[1]) && /Quedan 2 intentos/.test(rDos.avisos[1]) && rDos.guardado === '1234',
+    'B.173 PIN malo y después bueno: vuelve a pedirlo diciendo cuántos intentos quedan, y recuerda solo el bueno ' + JSON.stringify(rDos));
+  await p.evaluate(() => { __pinAuto(['0000', null]); delete LS.pins['dev5']; });
+  const rCan = await mandar('dev5');
+  ok(!rCan.r.ok && rCan.r.status === 'sin_pin' && rCan.guardado === null, 'B.173 PIN malo y cancelar: el malo NO queda recordado ' + JSON.stringify(rCan));
+  await p.evaluate(() => { __pinAuto([null]); });
+  const rSig = await mandar('dev5');
+  ok(rSig.pins.length === 1 && rSig.pins[0] === '-', 'B.173 …y el comando siguiente no gasta otro intento con el PIN malo ' + JSON.stringify(rSig.pins));
+  await p.evaluate(() => { __pinAuto(['0000', '1111', '2222', '3333']); });
+  const rMal = await mandar('dev5');
+  ok(!rMal.r.ok && rMal.r.status === 'pin_incorrecto' && !/PIN_INCORRECT/.test(rMal.r.reason) && rMal.avisos.length === 3 && rMal.guardado === null,
+    'B.173 tres PIN malos seguidos: corta, con texto claro y sin recordar ninguno (no se confunde con «no publicado») ' + JSON.stringify(rMal));
+
+  // ── B.173: respuestas rotas y sesión cerrada no dejan el botón trabado ni un texto críptico ──
+  await p.evaluate(() => { window.__fnMode = 'ilegible'; });
+  const rRoto = await mandar('dev5');
+  ok(!rRoto.r.ok && rRoto.r.status === 'respuesta' && /Fijate si el cambio se aplicó/.test(rRoto.r.reason), 'B.173 un 200 ilegible devuelve un aviso (antes lanzaba y el botón quedaba trabado) ' + JSON.stringify(rRoto.r));
+  await p.evaluate(() => { window.__fnMode = 'fcm_new'; window.__usuario = LS.auth.currentUser; LS.auth.currentUser = null; });
+  const rSin = await mandar('dev5');
+  ok(!rSin.r.ok && rSin.r.status === 'sesion' && /Volvé a entrar/.test(rSin.r.reason) && rSin.pins.length === 0, 'B.173 sin sesión: lo dice y no manda nada ' + JSON.stringify(rSin.r));
+  await p.evaluate(() => { LS.auth.currentUser = window.__usuario; });
 
   ok(errores.length === 0, 'sin errores de consola/página: ' + JSON.stringify(errores.slice(0, 5)));
   await b.close(); console.log(fallas ? fallas + ' FALLAS' : 'TODO VERDE'); process.exit(fallas ? 1 : 0);

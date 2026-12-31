@@ -409,6 +409,17 @@ object AuroraStoreCatalog {
     }
 
     /**
+     * ¿[v] es la MISMA copia que acaba de fallar? Con [failedSha256] (la descarga llegó entera pero con otra
+     * huella) solo es la misma si también coincide la huella: el espejo reescribe el archivo en la misma
+     * dirección, y ahí la huella nueva es la copia ya corregida. Sin huella (por ejemplo, un 404) alcanza
+     * con la dirección.
+     */
+    fun isSameFailedCopy(v: AuroraVariant, failedUrl: String?, failedSha256: String?): Boolean {
+        if (failedUrl.isNullOrBlank() || v.apkUrl != failedUrl) return false
+        return failedSha256.isNullOrBlank() || v.sha256.equals(failedSha256.trim(), ignoreCase = true)
+    }
+
+    /**
      * Si existen variantes para la arquitectura del equipo pero todas requieren un nivel de API
      * mayor que el soportado, devuelve el `minSdk` mínimo necesario entre ellas.
      */

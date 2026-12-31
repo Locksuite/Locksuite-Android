@@ -57,6 +57,9 @@ class WatchdogForegroundService : Service() {
          */
         private const val ENFORCER_FAST_MS = 5_000L
 
+        /** Espera hasta poder confirmar una lectura nueva (el antirrebote del Enforcer es de 1,2 s). */
+        private const val ENFORCER_CONFIRM_MS = 1_500L
+
         /**
          * Cada cuánto se reintenta arrancar la VPN y la marca de agua IGNORANDO los
          * espejos de estado en memoria. Cubre el caso raro de "el servicio está vivo pero
@@ -116,6 +119,8 @@ class WatchdogForegroundService : Service() {
     }
 
     private var lastBlockLaunchTime = 0L
+    /** Desde cuándo suena una llamada, mientras la accesibilidad está caída. Ver RedScreenPolicy. */
+    private var ringingSince: Long? = null
     private var lastSyncTime = 0L
     private var lastPrivateDnsEnforceTime = 0L
     private var lastPrivateDnsCheckAt = 0L
@@ -136,6 +141,7 @@ class WatchdogForegroundService : Service() {
     @Volatile private var promotedByFallback = false
     private var screenReceiverRegistered = false
     private var accessibilityObserver: android.database.ContentObserver? = null
+    private var privateDnsObserver: android.database.ContentObserver? = null
     private val bgLock = Any()
     private var bgThread: android.os.HandlerThread? = null
     @Volatile private var bgHandler: android.os.Handler? = null
@@ -306,6 +312,12 @@ class WatchdogForegroundService : Service() {
             com.ejemplo.locksuite.util.AccessibilityZombieHealer.tick(applicationContext, runningHint)
             val violada = effectiveVerdict == com.ejemplo.locksuite.util.AccessibilityEnforcer.Verdict.VIOLATED
             val delay = when {
+                // 30/12/2026 (B.173): hay una lectura nueva sin confirmar (recién arrancó el
+                // proceso, o la accesibilidad acaba de caerse). Se vuelve a mirar apenas pasa el
+                // antirrebote, en vez de esperar un ciclo normal entero (60 o 180 s). Con la protección
+                // desactivada no se lee nada, así que esa lectura no se confirmaría nunca.
+                verdict != com.ejemplo.locksuite.util.AccessibilityEnforcer.Verdict.NOT_APPLICABLE &&
+                    com.ejemplo.locksuite.util.AccessibilityEnforcer.hasUnconfirmedReading() -> ENFORCER_CONFIRM_MS
                 violada -> ENFORCER_FAST_MS
                 isScreenInteractive -> ENFORCER_IDLE_MS
                 else -> ENFORCER_SLEEP_MS
@@ -331,9 +343,9 @@ class WatchdogForegroundService : Service() {
         }
 
         private fun runCycle() {
-            // 19/11/2026 (B.125, T3.2): alarma de rescate, siempre 20 min hacia adelante (como
-            // mucho una vez cada 5 min: casi siempre es una comparación en memoria). Si el
-            // proceso muere y nadie lo revive, suena y lo levanta. Ver util/ProcessHealth.kt.
+            // 19/11/2026 (B.125, T3.2): alarma de rescate, siempre hacia adelante (casi siempre es una
+            // comparación en memoria). Si el proceso muere y nadie lo revive, suena y lo levanta.
+            // Ver util/ProcessHealth.kt.
             com.ejemplo.locksuite.util.ProcessHealth.scheduleRescueIfDue(applicationContext)
 
             // Arranque protegido: liberar la red si el filtro ya está listo, o si venció
@@ -343,6 +355,9 @@ class WatchdogForegroundService : Service() {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+            // Un proxy puesto a mano en el Wi-Fi no puede saltear el filtro (Android 7 a 9). La VPN
+            // lo mira en cada cambio de red; esto es la red de seguridad.
+            com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(applicationContext)
 
             // Período de gracia: acá se chequea para que el cierre se sienta puntual
             // (hasta 20 s de retraso en vez de hasta 15 min). Quien lo GARANTIZA es el
@@ -636,6 +651,26 @@ class WatchdogForegroundService : Service() {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        // El DNS privado deja ciego al filtro. Si alguien lo prende se apaga en el momento: con solo la vuelta
+        // de 60 s quedaba un minuto sin filtrar cada vez (30/12/2026, B.173). Importa sobre todo en Android 9,
+        // donde no existe la restricción que impide tocarlo.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val observer = object : android.database.ContentObserver(handler) {
+                override fun onChange(selfChange: Boolean) {
+                    com.ejemplo.locksuite.util.Safe.guard("Watchdog.privateDns") {
+                        if (com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(applicationContext)) {
+                            com.ejemplo.locksuite.mdm.PolicyManager(applicationContext).disablePrivateDns()
+                        }
+                    }
+                }
+            }
+            try {
+                contentResolver.registerContentObserver(Settings.Global.getUriFor("private_dns_mode"), false, observer)
+                privateDnsObserver = observer
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
 
         // Marcar en línea y sincronizar estado en segundo plano (sin bloquear onCreate)
         if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
@@ -749,17 +784,43 @@ class WatchdogForegroundService : Service() {
         }
 
         // La pantalla roja a pantalla completa SÍ se calla con sesión de administrador
-        // abierta o mientras dure la pausa temporal para ir a Ajustes.
-        val adminSession = com.ejemplo.locksuite.security.SessionManager.isActive()
-        val isTemporarilyPaused = now < temporaryPauseUntil
-        if (!adminSession && !isTemporarilyPaused && now - lastBlockLaunchTime > 3000) {
+        // abierta o mientras dure la pausa temporal para ir a Ajustes. Ver RedScreenPolicy.
+        ringingSince = if (isRingingNow()) ringingSince ?: now else null
+        val roja = com.ejemplo.locksuite.util.RedScreenPolicy.decide(
+            adminSession = com.ejemplo.locksuite.security.SessionManager.isActive(),
+            paused = now < temporaryPauseUntil,
+            sinceLastMs = now - lastBlockLaunchTime,
+            screenOn = isScreenOnNow(),
+            ringingForMs = ringingSince?.let { now - it },
+            visible = com.ejemplo.locksuite.ui.emergency.BlockAccessibilityActivity.inFront,
+        )
+        if (roja != com.ejemplo.locksuite.util.RedScreenPolicy.Action.NONE) {
             lastBlockLaunchTime = now
             val blockIntent = Intent(context, com.ejemplo.locksuite.ui.emergency.BlockAccessibilityActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (roja == com.ejemplo.locksuite.util.RedScreenPolicy.Action.OPEN) addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
             context.startActivity(blockIntent)
         }
         return verdict
+    }
+
+    /** Se pregunta en el momento: [isScreenInteractive] depende de un aviso, y si se perdiera la pantalla roja no saldría más. */
+    private fun isScreenOnNow(): Boolean = try {
+        (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+    } catch (_: Throwable) {
+        true
+    }
+
+    /** ¿Está sonando una llamada? Sin permisos: por el modo de audio y, hasta Android 11, también si suena en silencio. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun isRingingNow(): Boolean = try {
+        (getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)?.mode == android.media.AudioManager.MODE_RINGTONE ||
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+                (getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager)?.callState ==
+                android.telephony.TelephonyManager.CALL_STATE_RINGING)
+    } catch (_: Throwable) {
+        false
     }
 
     // ──────────────────────────────────────────────
@@ -1017,6 +1078,10 @@ class WatchdogForegroundService : Service() {
             try { contentResolver.unregisterContentObserver(it) } catch (e: Exception) { }
         }
         accessibilityObserver = null
+        privateDnsObserver?.let {
+            try { contentResolver.unregisterContentObserver(it) } catch (e: Exception) { }
+        }
+        privateDnsObserver = null
         if (screenReceiverRegistered) {
             try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
             screenReceiverRegistered = false

@@ -568,11 +568,6 @@ const aceptarComandos = (p) => p.evaluate(() => {
   await p.goto('file://' + path.resolve('index.html'));
   await p.waitForSelector('.device-card', { timeout: 10000 });
   await aceptarComandos(p);
-  await p.evaluate(() => {
-    window.__wl = [];
-    // La lista blanca se reemplaza por un espía: lo que importa es SI se la llama y con qué.
-    window.setWhitelistDecision = async (...a) => { window.__wl.push(a); };
-  });
   await p.click('#main-tab-requests');
   await sleep(300);
   const tarjetas = await p.evaluate(() => Array.from(document.querySelectorAll('#app-requests-list .group-card')).map((c) => c.textContent.replace(/\s+/g, ' ').trim()));
@@ -587,11 +582,14 @@ const aceptarComandos = (p) => p.evaluate(() => {
   const g1 = await p.evaluate(() => ({
     extra: __fakeDb.getAt('devices/dev1/playStoreExtras/com_tranzmate'),
     pedido: __fakeDb.getAt('devices/dev1/appRequests/com_tranzmate/status'),
-    wl: window.__wl, cmds: window.__calls.map((c) => c.command),
+    permitidas: __fakeDb.getAt('globalSettings/allowedPackages') || [],
+    politica: __fakeDb.getAt('devices/dev1/appPolicy/com_tranzmate'),
+    cmds: window.__calls.map((c) => c.command),
   }));
   ok(g1.extra && g1.extra.status === 'enabled' && g1.extra.access === 'noweb' && g1.pedido === 'approved',
     'G2) aprobar un pedido de la Tienda Play lo guarda como extra HABILITADO del equipo (con su acceso del catálogo) → ' + JSON.stringify(g1.extra));
-  ok(g1.wl.length === 0, 'G2) y NO llama a la lista blanca (no la permite en toda la flota) → ' + JSON.stringify(g1.wl));
+  ok(!g1.permitidas.includes('com.tranzmate') && g1.politica === null,
+    'G2) y NO la agrega a las permitidas de toda la flota ni a la lista blanca → ' + JSON.stringify(g1.permitidas));
   ok(g1.cmds.includes('SYNC_PLAY_STORE') && g1.cmds.includes('SYNC_APP_REQUESTS') && !g1.cmds.includes('SYNC_WHITELIST') && !g1.cmds.includes('UNSUSPEND_APP'),
     'G2) manda SYNC_PLAY_STORE + SYNC_APP_REQUESTS (y nada de SYNC_WHITELIST / UNSUSPEND_APP) → ' + g1.cmds.join(', '));
   await p.evaluate(() => { window.__calls = []; });
@@ -600,9 +598,18 @@ const aceptarComandos = (p) => p.evaluate(() => {
     Array.from(c.querySelectorAll('button')).find((x) => /Aprobar/.test(x.textContent)).click();
   });
   await p.waitForFunction(() => window.__calls.some((c) => c.command === 'SYNC_APP_REQUESTS'), null, { timeout: 15000 });
-  const g2 = await p.evaluate(() => ({ wl: window.__wl, cmds: window.__calls.map((c) => c.command), extra: __fakeDb.getAt('devices/dev1/playStoreExtras/com_old_app') }));
-  ok(g2.wl.length === 1 && g2.wl[0][0] === 'com.old.app' && g2.wl[0][1] === 'allow' && g2.cmds.includes('SYNC_WHITELIST') && g2.extra === null,
-    'G3) CONTROL: un pedido común sigue como siempre (lista blanca + SYNC_WHITELIST) y no toca los extras de la Tienda Play → ' + JSON.stringify(g2.wl));
+  // Un pedido común (B.59): la app entra a la tienda administrada y a la política de ESE equipo, y se le
+  // avisa con SYNC_WHITELIST. (Hasta el 30/12/2026 esta prueba espiaba `setWhitelistDecision`, una función
+  // que ya no existe: por eso daba rojo aunque el panel anduviera bien.)
+  const g2 = await p.evaluate(() => ({
+    permitidas: __fakeDb.getAt('globalSettings/allowedPackages') || [],
+    politica: __fakeDb.getAt('devices/dev1/appPolicy/com_old_app'),
+    pedido: __fakeDb.getAt('devices/dev1/appRequests/com_old_app/status'),
+    cmds: window.__calls.map((c) => c.command),
+    extra: __fakeDb.getAt('devices/dev1/playStoreExtras/com_old_app'),
+  }));
+  ok(g2.permitidas.includes('com.old.app') && g2.politica === 'allow' && g2.pedido === 'approved' && g2.cmds.includes('SYNC_WHITELIST') && g2.extra === null,
+    'G3) CONTROL: un pedido común sigue como siempre (tienda administrada + política del equipo + SYNC_WHITELIST) y no toca los extras de la Tienda Play → ' + JSON.stringify(g2));
   ok(p.errores.length === 0, 'G4) sin errores de consola/página: ' + JSON.stringify(p.errores.slice(0, 4)));
   await p.close();
 

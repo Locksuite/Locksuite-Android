@@ -283,6 +283,13 @@
     if (cuentaCarrito() && !S.aplicando) { e.preventDefault(); e.returnValue = ""; }
   });
 
+  /**
+   * Motivos por los que NINGÚN otro cambio del carrito puede salir bien (30/12/2026, B.173): falta el
+   * PIN, el panel está bloqueado por PIN incorrectos, venció la sesión, la nube no tiene el PIN del
+   * celular. Hasta hoy se seguía igual con el siguiente, y con diez cambios pedía el PIN diez veces.
+   */
+  const SIN_REMEDIO = new Set(["sin_pin", "pin_incorrecto", "pin_bloqueado", "pin_no_publicado", "sesion"]);
+
   async function aplicarCarrito() {
     if (S.aplicando || !cuentaCarrito()) return;
     S.aplicando = true;
@@ -302,7 +309,9 @@
 
     let fallaron = 0;
     let enCola = 0;   // 26/10/2026 (B.95): mandados pero sin confirmar (en el buzón)
+    let corte = "";   // 30/12/2026 (B.173): por qué se dejó de mandar (ver SIN_REMEDIO)
 
+    try {
     // ── POLÍTICAS: un comando cada una, en fila ───────────────────────
     const pols = LS.politicas().policies || [];
     for (const campoNombre of Object.keys(S.pendPol)) {
@@ -330,10 +339,14 @@
         l.textContent = "✗ " + def.label + " — " + (r.reason || r.status);
         // Se DEJA en el carrito a propósito: lo que no se aplicó tiene que
         // seguir viéndose como pendiente, no desaparecer como si hubiera salido.
+        if (SIN_REMEDIO.has(r.status)) { corte = r.reason || r.status; break; }
       }
     }
 
-    if (!fallaron && enCola) {
+    if (corte) {
+      linea("No se mandó nada más: " + corte + " Lo que falta sigue marcado abajo.", "bad");
+      LS.toast("No se aplicó todo: " + corte, "error");
+    } else if (!fallaron && enCola) {
       S.pendPol = {};
       linea("⏳ " + enCola + " cambio(s) quedaron en el buzón del celular sin confirmar todavía. " +
         "No hace falta mandarlos de nuevo: se aplican solos cuando el celular los levante.", "wait");
@@ -346,10 +359,15 @@
       linea("Quedaron " + fallaron + " sin aplicar. Lo que falló sigue marcado abajo.", "bad");
       LS.toast("Quedaron " + fallaron + " cambios sin aplicar. Mirá la lista de arriba.", "error");
     }
-
-    S.aplicando = false;
-    btn.disabled = false;
-    pintarTodo();
+    } catch (e) {
+      linea("Se cortó: " + e.message + ". Lo que falta sigue marcado abajo.", "bad");
+      LS.toast("No se pudo terminar de aplicar: " + e.message, "error");
+    } finally {
+      // Pase lo que pase, el botón vuelve: si no, el carrito quedaba «aplicando» hasta recargar.
+      S.aplicando = false;
+      btn.disabled = false;
+      pintarTodo();
+    }
   }
 
   /**
@@ -1023,7 +1041,7 @@
         ? '<span class="ls-chip ok">activa</span>'
         : accActiva === false
           ? (campo("accessibilityZombie", false)
-              ? '<span class="ls-chip bad" title="Detenida por Android tras reinicio/crash: el switch figura ON pero el sistema no la ejecuta. Desactivar y volver a activar en Ajustes">detenida por sistema (zombie)</span>'
+              ? '<span class="ls-chip bad" title="Detenida por Android tras reinicio/crash: el switch figura ON pero el sistema no la ejecuta. Desactivar y volver a activar en Ajustes, o reiniciar el celular">detenida por sistema (zombie)</span>'
               : '<span class="ls-chip bad">caída</span>')
           : "—") +
       (campo("a11yHealCount", 0) > 0
@@ -1062,7 +1080,10 @@
     }
     if (accActiva === false) {
       if (campo("accessibilityZombie", false)) {
-        avisos.push(["bad", "El servicio de Accesibilidad fue detenido por Android tras un reinicio/crash (estado zombi). LockSuite lo está reparando solo; si en 10 min sigue, apagar y prender en Ajustes."]);
+        avisos.push(["bad", "El servicio de Accesibilidad fue detenido por Android tras un reinicio/crash (estado zombi). " +
+          (Number(campo("androidSdkInt", 99)) <= 28
+            ? "En Android 7 a 9 se arregla reiniciando el celular: la pantalla roja trae el botón."
+            : "LockSuite lo está reparando solo; si en 10 min sigue, apagar y prender en Ajustes, o reiniciar el celular.")]);
       } else {
         avisos.push(["bad", "El servicio de Accesibilidad está caído: el filtro visual (Capa 3) no está funcionando."]);
       }
@@ -2110,7 +2131,7 @@
           '<div class="ls-stage">' + esc(textoResultado(f)) + "</div>" +
           (f.lastResultReason && !ok ? '<p class="ls-hint" style="margin:8px 0 0"><b>Motivo:</b> ' + esc(f.lastResultReason) + "</p>" : "") +
           '<p class="ls-hint" style="margin:8px 0 0">' +
-            (f.lastResultAt ? LS.fecha(f.lastResultAt) : "") +
+            (f.lastResultAt ? esc(LS.fecha(f.lastResultAt)) : "") +
             (f.route ? " · camino: " + esc((ETIQUETA_CAMINO[f.route] || [f.route])[0]) : "") +
             (f.versionBefore && f.versionAfter && f.lastResult === "UPDATED" ? " · " + esc(f.versionBefore) + " → " + esc(f.versionAfter) : "") +
             (typeof f.freeSpaceMb === "number" && f.freeSpaceMb >= 0 ? " · espacio libre: " + esc(String(f.freeSpaceMb)) + " MB" : "") +
@@ -2161,6 +2182,11 @@
     pintarListaActualizar();
     pintarInstaladas();
   });
+
+  /** La entrada de la Tienda de LockSuite para ese paquete, o null si no está cargada. */
+  function enTienda(pkg) {
+    return (S.storeApps || {})[LS.pkgKey(pkg)] || null;
+  }
 
   function pintarListaActualizar() {
     const q = ($("c-upd-buscar").value || "").trim().toLowerCase();
@@ -3003,14 +3029,21 @@
       "conservan en la base (archivedDevices) y se puede restaurar.")) return;
     boton.disabled = true;
     try {
-      const snap = await LS.db.ref("devices/" + deviceId).once("value");
+      const [snap, appsSnap] = await Promise.all([
+        LS.db.ref("devices/" + deviceId).once("value"),
+        LS.db.ref("deviceApps/" + deviceId).once("value"),
+      ]);
       const data = snap.val();
       if (data) {
+        // La lista de apps vive aparte (`deviceApps/<id>`): se guarda con el archivado, que es de donde
+        // la toma «Restaurar», y se borra de ahí. Igual que en la vista rápida (app.js).
+        if (!data.apps && appsSnap.val()) data.apps = appsSnap.val();
         data._archivedAt = new Date().toISOString();
         await LS.db.ref("archivedDevices/" + deviceId).set(data);
       }
       S.ui.cerrado = true;
       await LS.db.ref("devices/" + deviceId).remove();
+      await LS.db.ref("deviceApps/" + deviceId).remove().catch(() => {});
       cerrarFicha("📦 «" + nombreDispositivo() + "» quedó archivado.");
     } catch (err) {
       S.ui.cerrado = false;
@@ -3029,6 +3062,7 @@
     try {
       S.ui.cerrado = true;
       await LS.db.ref("devices/" + deviceId).remove();
+      await LS.db.ref("deviceApps/" + deviceId).remove().catch(() => {});
       await LS.db.ref("deviceSecrets/" + deviceId).remove().catch(() => {});
       await LS.db.ref("deviceDiag/" + deviceId).remove().catch(() => {});
       await LS.db.ref("deviceClaims/" + deviceId).remove().catch(() => {});
@@ -3183,34 +3217,35 @@
   /* ═════════════════════════════════════════════════════════════════════════
    * PINTAR TODO / SUSCRIPCIONES
    * ═══════════════════════════════════════════════════════════════════════ */
+  /**
+   * Dibuja una parte de la ficha sin dejar que su error frene a las demás (30/12/2026, B.173).
+   *
+   * Los pintores se llaman en fila: hasta hoy, una excepción en uno cortaba todos los que venían
+   * detrás. Fue lo que pasó con «Actualizar apps» (llamaba a una función que no existía): además de
+   * quedar vacía esa lista, DNS, Tienda, Pedidos, Acciones y Diagnóstico no se dibujaban hasta el
+   * latido siguiente. El error se escribe en la consola, y las pruebas de tools/panel_render fallan
+   * con cualquier error de consola: no queda tapado.
+   */
+  function dibujar(pintor) {
+    try { pintor(); }
+    catch (e) { console.error("ficha: no se pudo dibujar " + (pintor.name || "una parte") + ":", e); }
+  }
+
+  const PINTORES = [
+    pintarResumen,
+    pintarSwitchListaBlanca,
+    function pintarListaBlancaPropia() {
+      if (window.LSWhitelistUI) window.LSWhitelistUI.updateDevice(S.device, S.instaladas, nombreDispositivo());
+    },
+    pintarIab, pintarPoliticas, pintarEspeciales, pintarPerfiles, pintarGracia, pintarTempInstall,
+    pintarPresets, pintarPlayStore, pintarInstalacionRemota, pintarInstaladas, pintarBloqApps,
+    pintarAllowlist, pintarActualizaciones, pintarListaActualizar, pintarDns, pintarTienda,
+    pintarPedidos, pintarTiendaPlay, pintarAcciones, pintarDiagnostico, pintarCarrito
+  ];
+
   function pintarTodo() {
     if (S.ui.cerrado) return;
-    pintarResumen();
-    pintarSwitchListaBlanca();
-    if (window.LSWhitelistUI) {
-      window.LSWhitelistUI.updateDevice(S.device, S.instaladas, nombreDispositivo());
-    }
-    pintarIab();
-    pintarPoliticas();
-    pintarEspeciales();
-    pintarPerfiles();
-    pintarGracia();
-    pintarTempInstall();
-    pintarPresets();
-    pintarPlayStore();
-    pintarInstalacionRemota();
-    pintarInstaladas();
-    pintarBloqApps();
-    pintarAllowlist();
-    pintarActualizaciones();
-    pintarListaActualizar();
-    pintarDns();
-    pintarTienda();
-    pintarPedidos();
-    pintarTiendaPlay();
-    pintarAcciones();
-    pintarDiagnostico();
-    pintarCarrito();
+    PINTORES.forEach(dibujar);
   }
 
   pintarRutaElegida();
@@ -3246,7 +3281,7 @@
 
     LS.db.ref("storeApps").on("value", (snap) => {
       S.storeApps = snap.val() || {};
-      pintarTienda(); pintarListaActualizar(); pintarInstalacionRemota();
+      [pintarTienda, pintarListaActualizar, pintarInstalacionRemota].forEach(dibujar);
     });
     LS.db.ref("auroraStore/packages").on("value", (snap) => {
       S.auroraPackages = snap.val() || {};
@@ -3259,8 +3294,7 @@
     // Tienda Play (B.101): el catálogo global, para calcular qué ve este celular y aprobar pedidos.
     LS.db.ref("globalSettings/playStore/apps").on("value", (snap) => {
       S.tpGlobal = TL.rowsFromSaved(snap.val());
-      pintarTiendaPlay();
-      pintarBloqApps();
+      [pintarTiendaPlay, pintarBloqApps].forEach(dibujar);
     });
   });
 })();

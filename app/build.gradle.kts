@@ -155,5 +155,8 @@ dependencies {
     implementation(libs.bouncycastle.bcprov)
     implementation(libs.bouncycastle.bcpkix)
     implementation(libs.bouncycastle.bctls)
+    // Fijada a mano: las dos de arriba la piden como «1.80 o lo que haya», y averiguar qué hay era un pedido
+    // más a Maven Central en cada despliegue, que falla cuando Maven rechaza por demasiados pedidos (429).
+    implementation(libs.bouncycastle.bcutil)
     implementation(libs.litert)
 }

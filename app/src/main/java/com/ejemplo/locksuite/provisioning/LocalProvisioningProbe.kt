@@ -117,14 +117,31 @@ object LocalProvisioningProbe {
             isDaemon = true
             start()
         }
-        val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        if (!finished) {
-            proc.destroyForcibly()
+        if (!waitForExit(proc, timeoutMs)) {
+            proc.destroy()
             reader.join(2_000L)
             return null
         }
         reader.join(2_000L)
         return output.toString(Charsets.UTF_8.name())
+    }
+
+    /**
+     * Espera a que [proc] termine, como mucho [timeoutMs]. No usa `Process.waitFor(tiempo)` ni
+     * `destroyForcibly()` porque recién existen en Android 8: en 7.0 y 7.1 lanzaban `NoSuchMethodError`, que
+     * ningún `catch (Exception)` atrapa, y LockSuite se cerraba al activarse desde el propio celular (B.173).
+     */
+    private fun waitForExit(proc: Process, timeoutMs: Long): Boolean {
+        val start = System.nanoTime()
+        while (true) {
+            try {
+                proc.exitValue()
+                return true
+            } catch (_: IllegalThreadStateException) {
+                if (System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(timeoutMs)) return false
+                Thread.sleep(20L)
+            }
+        }
     }
 
     private fun testRootId(): Boolean {

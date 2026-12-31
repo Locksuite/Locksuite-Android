@@ -30,6 +30,15 @@ class DiagExitsAndLogcatTest {
     }
 
     @Test
+    fun unaExcepcionNoSeConfundeConUnaSenal() {
+        val caidas = listOf(1_000_000L, 5_000_000L)
+        assertEquals(4, DiagExits.realReason(2, 1_000_300L, caidas))    // murió enseguida de la excepción
+        assertEquals(2, DiagExits.realReason(2, 1_060_000L, caidas))    // un minuto después: fue otra cosa
+        assertEquals(2, DiagExits.realReason(2, 1_000_300L, emptyList()))
+        assertEquals(3, DiagExits.realReason(3, 5_000_100L, caidas))    // lo que Android sí sabe no se toca
+    }
+
+    @Test
     fun describe_traeElNombreExacto_lasMemoriasYSanitiza() {
         val r = DiagExits.describe(exit(1, 3, desc = "killed by lmkd para luis@example.com"))
         assertTrue(r, r.contains("LOW_MEMORY"))
@@ -44,6 +53,32 @@ class DiagExitsAndLogcatTest {
         val r = DiagExits.describe(exit(1, 6, trace = "\"main\" prio=5 tid=1 Blocked\n  at com.ejemplo.X.y(X.kt:1)"))
         assertTrue(r, r.contains("ANR"))
         assertTrue(r, r.lines().size >= 3)
+    }
+
+    /** Android junta en un solo historial los cierres de LockSuite y los del motor de Chrome que usan sus ventanas. */
+    @Test
+    fun processOf_separaElPrincipalDeLosDemas() {
+        val pkg = "com.ejemplo.locksuite"
+        assertEquals("", DiagExits.processOf(pkg, pkg))
+        assertEquals("", DiagExits.processOf(null, pkg))
+        assertEquals(":shopping", DiagExits.processOf("$pkg:shopping", pkg))
+        assertEquals(":verificacion", DiagExits.processOf("$pkg:verificacion", pkg))
+        assertNull(DiagExits.processOf("com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0", pkg))
+        assertNull(DiagExits.processOf("$pkg:sandboxed_process0", pkg))
+    }
+
+    @Test
+    fun deUnProcesoAparteSoloSeAnotanLasFallas() {
+        assertTrue(DiagExits.isWorthKeeping("", 3))               // el principal: todo
+        assertTrue(DiagExits.isWorthKeeping(":verificacion", 5))  // se rompió
+        assertFalse(DiagExits.isWorthKeeping(":verificacion", 3)) // Android la cerró para hacer lugar
+        assertFalse(DiagExits.isWorthKeeping(":shopping", 10))    // la cerró el usuario
+    }
+
+    @Test
+    fun describe_deUnProcesoAparteAclaraQueElFiltroSiguio() {
+        val r = DiagExits.describe(DiagExits.Record(1, 5, 100, 11, 0, 0, null, null, ":verificacion"))
+        assertTrue(r, r.startsWith("Se cerró Verificación Google (el filtro siguió en pie): CRASH_NATIVE"))
     }
 
     @Test

@@ -83,16 +83,6 @@ object AccessibilityEnforcer {
 
     private const val TAG = "LockSuite_AccEnforce"
 
-    /**
-     * Cuánto tiene que sostenerse una lectura antes de creerle.
-     *
-     * Es el antirrebote que mata el vaivén. Activar o desactivar un servicio de
-     * accesibilidad pasa por estados intermedios de decenas o cientos de milisegundos;
-     * sin esto, cada uno de esos estados disparaba una suspensión o una des-suspensión
-     * de todas las apps del equipo.
-     */
-    private const val CONFIRM_MS = 1_200L
-
     /** Clave que registra que la suspensión de emergencia está puesta por nosotros. */
     const val KEY_EMERGENCY_ACTIVE = "acc_emergency_suspend_active"
 
@@ -108,9 +98,7 @@ object AccessibilityEnforcer {
     // ── Sincronización y antirrebote ──
     private val stateLock = Any()
     private val reconcileLock = Any()
-    @Volatile private var rawReading: Boolean? = null
-    @Volatile private var rawSince = 0L
-    @Volatile private var confirmedReading: Boolean? = null
+    private val debounce = AccessibilityDebounce()
 
     /** Último veredicto entregado, para que el Watchdog sepa a qué ritmo mirar. */
     @Volatile var lastVerdict: Verdict = Verdict.NOT_APPLICABLE
@@ -222,23 +210,40 @@ object AccessibilityEnforcer {
      */
     private fun stableReading(context: Context): Boolean? {
         val raw = isServiceRunning(context)
+        val enabled = !raw && isEnabledInSettings(context)
         synchronized(stateLock) {
-            val now = SystemClock.elapsedRealtime()
-            if (rawReading != raw) {
-                rawReading = raw
-                rawSince = now
-                // Cambió recién: todavía no se le cree.
-                return confirmedReading
+            val antes = debounce.confirmed
+            val ahora = debounce.read(raw, enabled, SystemClock.elapsedRealtime())
+            if (ahora != antes) {
+                android.util.Log.i(TAG, "Estado de accesibilidad confirmado: ${if (ahora == true) "ACTIVA" else "APAGADA"}")
             }
-            if (now - rawSince >= CONFIRM_MS) {
-                if (confirmedReading != raw) {
-                    android.util.Log.i(TAG, "Estado de accesibilidad confirmado: ${if (raw) "ACTIVA" else "APAGADA"}")
-                }
-                confirmedReading = raw
-            }
-            return confirmedReading
+            return ahora
         }
     }
+
+    /** ¿Figura «Activado» en Ajustes? Si además no corre, es un zombi o Android todavía la está enlazando. */
+    private fun isEnabledInSettings(context: Context): Boolean = try {
+        ZombieHealPolicy.isZombieState(
+            enabledServices = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+            masterEnabled = Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0),
+            serviceRunning = false,
+            pkg = context.packageName,
+            cls = com.ejemplo.locksuite.service.LockSuiteAccessibilityService::class.java.name
+        )
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * 30/12/2026 (B.173) — ¿La última lectura todavía no se confirmó?
+     *
+     * Quien vigila tiene que volver a mirar ENSEGUIDA, no en el próximo ciclo normal. Sin
+     * esto, el antirrebote de 1,2 s se convertía en un ciclo entero de espera (60 s con la
+     * pantalla prendida, 180 s apagada) cada vez que la accesibilidad se caía sin que
+     * Ajustes cambiara: en particular, después de que el proceso muriera y volviera, que es
+     * cuando Android la deja "habilitada" pero sin enlazar.
+     */
+    fun hasUnconfirmedReading(): Boolean = synchronized(stateLock) { debounce.unconfirmed }
 
     /**
      * Evalúa la situación. Devuelve null si todavía no hay una lectura confirmada
@@ -362,11 +367,10 @@ object AccessibilityEnforcer {
         // El antirrebote solo se "pisa" cuando la lectura dice algo del servicio. Con
         // NOT_APPLICABLE no hay lectura que guardar: la protección está desactivada, no
         // es que la accesibilidad esté caída.
+        val enabled = verdict == Verdict.VIOLATED && isEnabledInSettings(context)
         synchronized(stateLock) {
             if (verdict != Verdict.NOT_APPLICABLE) {
-                confirmedReading = verdict == Verdict.OK
-                rawReading = confirmedReading
-                rawSince = SystemClock.elapsedRealtime()
+                debounce.certain(verdict == Verdict.OK, enabled, SystemClock.elapsedRealtime())
             }
             lastVerdict = verdict
         }
@@ -375,9 +379,6 @@ object AccessibilityEnforcer {
 
     /** Reinicia el antirrebote. Útil cuando algo avisa de un cambio con certeza. */
     fun resetDebounce() {
-        synchronized(stateLock) {
-            rawReading = null
-            rawSince = 0L
-        }
+        synchronized(stateLock) { debounce.reset() }
     }
 }

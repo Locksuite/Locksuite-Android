@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ResolveInfo
+import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -41,8 +42,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import com.ejemplo.locksuite.mdm.AppController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -51,10 +60,61 @@ data class AppItem(
     val label: String,
     val launchIntent: Intent,
     val kosherIcon: KosherAppIcon,
-    val resolveInfo: ResolveInfo?
+    val resolveInfo: ResolveInfo?,
+    /** Ícono propio de la app, ya leído y a tamaño chico. Solo para las que no tienen uno kosher. */
+    val nativeIcon: Bitmap? = null
 )
 
 class KosherLauncherActivity : ComponentActivity() {
+
+    companion object {
+        @Volatile private var current = java.lang.ref.WeakReference<KosherLauncherActivity>(null)
+
+        /** Con la pantalla apagada Android no avisa que la de fábrica la tapó: pasado este tiempo se cierra igual. */
+        private const val CLOSE_ANYWAY_MS = 8_000L
+
+        /** Marca si esta pantalla estaba en frente antes de una actualización de LockSuite. */
+        const val PREF_LAUNCHER_IN_FRONT = "kosher_launcher_was_in_front"
+
+        private fun onMain(block: () -> Unit) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { block() }
+        }
+
+        fun isCurrentlyInFront(): Boolean = current.get()?.isInFront() == true
+
+        fun markInFront(context: Context, inFront: Boolean, synchronous: Boolean = false) {
+            try {
+                val editor = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(context)
+                    .edit()
+                    .putBoolean(PREF_LAUNCHER_IN_FRONT, inFront)
+                if (synchronous) editor.commit() else editor.apply()
+            } catch (_: Exception) {}
+        }
+
+        /**
+         * Cierra esta pantalla si está abierta: va junto con deshabilitarla (31/12/2026, B.173). Si no, seguía a la
+         * vista hasta 10 segundos (es lo que tarda Android en avisar del cambio) o hasta que el usuario saliera.
+         * Ver también `PolicyReconciler.estadoParaApagarLauncher`.
+         */
+        fun closeOpen() = onMain { current.get()?.close() }
+
+        /** Se acaba de encender el kiosco: si esta pantalla está a la vista, se ancla ya, sin esperar a volver a ella. */
+        fun pinIfInFront() = onMain { current.get()?.takeIf { it.isInFront() }?.pinIfKiosk() }
+
+        /**
+         * Suelta el anclaje del kiosco sin cerrar esta pantalla. Va ANTES de vaciar la lista de apps permitidas: Android
+         * cierra las pantallas ancladas que se quedan sin permiso, y acá eso es quedarse sin la de inicio.
+         */
+        fun unpin() {
+            val open = current.get() ?: return
+            try {
+                if (open.isPinned()) open.stopLockTask()
+            } catch (e: Exception) {
+                // Hasta Android 8.1 no deja si lo que está adelante es otra app anclada: esa la cierra Android.
+                android.util.Log.w("KosherLauncher", "No se pudo soltar el anclaje: ${e.message}")
+            }
+        }
+    }
 
     private var batteryPercent by mutableIntStateOf(100)
     private var isBluetoothEnabled by mutableStateOf(false)
@@ -80,8 +140,24 @@ class KosherLauncherActivity : ComponentActivity() {
     private var nokiaKeypadMode by mutableStateOf(false)
     private var nokiaTouchEnabled by mutableStateOf(true)
 
-    /** Versión del conjunto de paquetes instalados/desinstalados. */
-    private var launcherPackagesVersion by mutableStateOf(0L)
+    /** Lista de apps del lanzador normal. `null` = todavía no se leyó ninguna vez. */
+    private var launcherApps by mutableStateOf<List<AppItem>?>(null)
+
+    /** Lectura de apps en curso; si llega otro pedido, reemplaza al anterior. */
+    private var appsLoad: Job? = null
+
+    /**
+     * Avisa que cambió qué apps se pueden usar mientras la pantalla de inicio está a la vista.
+     *
+     * 30/12/2026 (B.173): suspender y liberar apps no cuenta como «instalar», así que no movía
+     * `launcher_packages_version`. Con la suspensión de emergencia encendida, un equipo recién
+     * reiniciado armaba esta lista justo mientras la accesibilidad levantaba y TODAS las apps
+     * estaban suspendidas: quedaba la pantalla de inicio vacía, y vacía seguía después de que se
+     * liberaran, hasta instalar algo o reiniciar.
+     */
+    private val appsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = reloadApps(debounceMs = 400L)
+    }
 
     private var nokiaFecha by mutableStateOf("")
 
@@ -141,49 +217,63 @@ class KosherLauncherActivity : ComponentActivity() {
 
     private var clockTimer: Timer? = null
 
+    /** Ya se pidió cerrarla y falta que la de fábrica la tape. */
+    private var closing = false
+    private val closeHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun isInFront(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+    /** ¿Tiene que estar esta pantalla? No, si está apagada o si LockSuite está suspendida o borrada. */
+    private fun isAllowed(): Boolean {
+        val prefs = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(this)
+        return prefs.getBoolean("kosher_launcher_enabled", false) &&
+            !prefs.getBoolean("locksuite_suspended", false) &&
+            !prefs.getBoolean("locksuite_purged", false)
+    }
+
+    private fun close() {
+        if (isFinishing) return
+        markInFront(this, false, synchronous = true)
+        // Anclada por el kiosco, Android no la deja cerrarse.
+        unpin()
+        val openFirst = com.ejemplo.locksuite.mdm.PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(Build.VERSION.SDK_INT, isInFront())
+        if (!openFirst || !com.ejemplo.locksuite.mdm.PolicyManager(this).openFactoryHome()) {
+            finish()
+            return
+        }
+        closing = true
+        closeHandler.removeCallbacksAndMessages(null)
+        closeHandler.postDelayed({ closeIfCovered() }, CLOSE_ANYWAY_MS)
+    }
+
+    /** Termina lo que empezó [close], salvo que en el medio la hayan vuelto a encender. */
+    private fun closeIfCovered() {
+        if (!closing) return
+        closing = false
+        if (!isAllowed()) finish()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        closeIfCovered()
+    }
+
     @SuppressLint("MissingPermission")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        current = java.lang.ref.WeakReference(this)
 
         // Guarda defensiva: si el launcher kosher no debe estar activo (p. ej. apagado,
         // suspendido o purgado tras actualizar desde una versión anterior con priority="1000"),
         // deshabilitar el componente sin borrar la preferencia de suspensión y salir al HOME real.
-        if (com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(this)) {
-            val prefsCheck = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(this)
-            val launcherAllowed = prefsCheck.getBoolean("kosher_launcher_enabled", false) &&
-                !prefsCheck.getBoolean("locksuite_suspended", false) &&
-                !prefsCheck.getBoolean("locksuite_purged", false)
-            if (!launcherAllowed) {
-                try {
-                    com.ejemplo.locksuite.mdm.PolicyManager(this).disableKosherLauncherIfInactive()
-                } catch (_: Throwable) {}
-                try {
-                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                        addCategory(Intent.CATEGORY_HOME)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        packageManager.resolveActivity(
-                            homeIntent,
-                            android.content.pm.PackageManager.ResolveInfoFlags.of(
-                                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY.toLong()
-                            )
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        packageManager.resolveActivity(
-                            homeIntent,
-                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
-                        )
-                    }
-                    val targetPkg = resolved?.activityInfo?.packageName
-                    if (targetPkg != null && targetPkg != packageName) {
-                        startActivity(homeIntent)
-                    }
-                } catch (_: Throwable) {}
-                finish()
-                return
-            }
+        if (com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(this) && !isAllowed()) {
+            val policy = com.ejemplo.locksuite.mdm.PolicyManager(this)
+            try {
+                policy.disableKosherLauncherIfInactive()
+            } catch (_: Throwable) {}
+            policy.openFactoryHome()
+            finish()
+            return
         }
 
         // Ocultar la barra de estado únicamente en la ventana del launcher (la barra inferior de navegación queda 100% funcional)
@@ -214,13 +304,9 @@ class KosherLauncherActivity : ComponentActivity() {
 
         // Modo teléfono de teclas: pantalla completamente distinta, mismo launcher.
         val prefsLauncher = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(this)
-        launcherPackagesVersion = prefsLauncher.getLong("launcher_packages_version", 0L)
         nokiaKeypadMode = prefsLauncher.getBoolean("nokia_keypad_mode", false)
         nokiaTouchEnabled = prefsLauncher.getBoolean("nokia_touch_enabled", true)
-        if (nokiaKeypadMode) {
-            actualizarFechaNokia()
-            nokiaApps = cargarAppsNokia()
-        }
+        if (nokiaKeypadMode) actualizarFechaNokia()
         setContent {
             if (nokiaKeypadMode) {
                 NokiaKeypadScreen(
@@ -252,7 +338,7 @@ class KosherLauncherActivity : ComponentActivity() {
                     batteryPercent = batteryPercent,
                     isBluetoothEnabled = isBluetoothEnabled,
                     currentTime = currentTime,
-                    packagesVersion = launcherPackagesVersion
+                    appsList = launcherApps.orEmpty()
                 )
             }
         }
@@ -263,6 +349,46 @@ class KosherLauncherActivity : ComponentActivity() {
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
+     * Vuelve a leer las apps fuera del hilo de la pantalla y cambia la lista solo si es distinta.
+     *
+     * Se lee en cada vuelta a la pantalla de inicio (y ante cada aviso de [appsReceiver]) en vez de
+     * confiar en un número de versión: así no importa por qué camino cambió una app. Mientras se
+     * lee queda a la vista la lista anterior, y si la lectura falla también.
+     */
+    private fun reloadApps(debounceMs: Long = 0L) {
+        appsLoad?.cancel()
+        val keypadMode = nokiaKeypadMode
+        val appContext = applicationContext
+        appsLoad = lifecycleScope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            val fresh = withContext(Dispatchers.IO) {
+                try {
+                    if (keypadMode) cargarAppsNokia() else loadLauncherApps(appContext)
+                } catch (e: Throwable) {
+                    android.util.Log.w("KosherLauncher", "No se pudo leer la lista de apps: ${e.message}")
+                    null
+                }
+            } ?: return@launch
+            if (keypadMode) showKeypadApps(fresh)
+            else if (!sameApps(launcherApps, fresh)) launcherApps = fresh
+        }
+    }
+
+    /** Cambia la lista del modo teclas sin mover la selección de la app en la que estaba. */
+    private fun showKeypadApps(fresh: List<AppItem>) {
+        if (sameApps(nokiaApps, fresh)) return
+        val selected = nokiaApps.getOrNull(nokiaSeleccion)?.packageName
+        val keptIndex = fresh.indexOfFirst { it.packageName == selected }
+        nokiaApps = fresh
+        nokiaSeleccion = if (keptIndex >= 0) keptIndex
+            else nokiaSeleccion.coerceIn(0, (fresh.size - 1).coerceAtLeast(0))
+    }
+
+    private fun sameApps(old: List<AppItem>?, new: List<AppItem>): Boolean =
+        old != null && old.size == new.size &&
+            old.indices.all { old[it].packageName == new[it].packageName && old[it].label == new[it].label }
+
+    /**
      * Apps visibles en el modo teclas.
      *
      * Se apoya en la MISMA regla que el launcher normal (apps con actividad de lanzador,
@@ -270,7 +396,7 @@ class KosherLauncherActivity : ComponentActivity() {
      * criterio con otra lógica habría hecho que un equipo mostrara cosas distintas en cada
      * modo, que es el tipo de diferencia que después nadie entiende de dónde sale.
      */
-    private fun cargarAppsNokia(): List<AppItem> {
+    private fun cargarAppsNokia(): List<AppItem>? {
         return try {
             val pm = packageManager
             val appController = AppController(this)
@@ -324,7 +450,7 @@ class KosherLauncherActivity : ComponentActivity() {
             lista.sortedBy { NokiaIconSet.para(it.packageName, it.label).label.lowercase() }
         } catch (e: Exception) {
             e.printStackTrace()
-            emptyList()
+            null
         }
     }
 
@@ -510,23 +636,12 @@ class KosherLauncherActivity : ComponentActivity() {
         val prefsLauncher = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(this)
         val nuevoModoNokia = prefsLauncher.getBoolean("nokia_keypad_mode", false)
         val nuevoTouchNokia = prefsLauncher.getBoolean("nokia_touch_enabled", true)
-        val currentPkgVer = prefsLauncher.getLong("launcher_packages_version", 0L)
-        val cambioModo = nuevoModoNokia != nokiaKeypadMode
         nokiaKeypadMode = nuevoModoNokia
         nokiaTouchEnabled = nuevoTouchNokia
         if (nuevoModoNokia) {
             actualizarFechaNokia()
         }
-        if (currentPkgVer != launcherPackagesVersion || cambioModo || (nuevoModoNokia && nokiaApps.isEmpty())) {
-            launcherPackagesVersion = currentPkgVer
-            if (nuevoModoNokia) {
-                actualizarFechaNokia()
-                nokiaApps = cargarAppsNokia()
-                if (nokiaSeleccion >= nokiaApps.size) {
-                    nokiaSeleccion = (nokiaApps.size - 1).coerceAtLeast(0)
-                }
-            }
-        }
+        reloadApps()
     }
 
     override fun onResume() {
@@ -550,32 +665,40 @@ class KosherLauncherActivity : ComponentActivity() {
         //
         // Se comprueba `lockTaskModeState` antes de llamar: `startLockTask()` estando ya
         // anclado tira excepción en algunas versiones.
+        if (isAllowed()) {
+            markInFront(this, true)
+        }
+        pinIfKiosk()
+
+        // Registrar receivers
+        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        registerReceiver(bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+        registerAppsReceiver()
+
+        // Iniciar actualizaciones del reloj
+        startClockUpdates()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // El usuario salió a otra app voluntariamente; si en cambio `installPackageLI`
+        // mata el proceso durante una actualización, este callback NO corre.
+        markInFront(this, false)
+    }
+
+    private fun isPinned(): Boolean =
+        (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState !=
+            android.app.ActivityManager.LOCK_TASK_MODE_NONE
+
+    private fun pinIfKiosk() {
         try {
-            val pm = com.ejemplo.locksuite.mdm.PolicyManager(this)
-            if (pm.isKioskLockTaskEnabled() && !pm.isLockSuiteSuspended()) {
-                val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                val yaAnclada = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
-                } else {
-                    @Suppress("DEPRECATION")
-                    am.isInLockTaskMode
-                }
-                if (!yaAnclada) {
-                    startLockTask()
-                }
-            }
+            val kiosk = com.ejemplo.locksuite.mdm.PolicyManager(this).isKioskLockTaskEnabled()
+            if (kiosk && isAllowed() && !isPinned()) startLockTask()
         } catch (e: Exception) {
             // Nunca dejar que esto impida que la pantalla de inicio se muestre: un launcher
             // que no arranca es un equipo inutilizable.
             e.printStackTrace()
         }
-
-        // Registrar receivers
-        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        registerReceiver(bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
-
-        // Iniciar actualizaciones del reloj
-        startClockUpdates()
     }
 
     override fun onPause() {
@@ -592,6 +715,29 @@ class KosherLauncherActivity : ComponentActivity() {
         try {
             unregisterReceiver(bluetoothReceiver)
         } catch (_: Exception) {}
+        try {
+            unregisterReceiver(appsReceiver)
+        } catch (_: Exception) {}
+    }
+
+    private fun registerAppsReceiver() {
+        try {
+            val suspension = IntentFilter().apply {
+                // Las constantes de Intent son de Android 9; el aviso existe desde Android 7.
+                addAction("android.intent.action.PACKAGES_SUSPENDED")
+                addAction("android.intent.action.PACKAGES_UNSUSPENDED")
+            }
+            val packages = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            ContextCompat.registerReceiver(this, appsReceiver, suspension, ContextCompat.RECEIVER_NOT_EXPORTED)
+            ContextCompat.registerReceiver(this, appsReceiver, packages, ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (e: Exception) {
+            android.util.Log.w("KosherLauncher", "Sin aviso de cambios de apps: ${e.message}")
+        }
     }
 
     private fun updateTime() {
@@ -616,130 +762,147 @@ class KosherLauncherActivity : ComponentActivity() {
     }
 }
 
+/** Íconos propios de las apps, a tamaño chico. Se vuelven a leer solo si la app se actualizó. */
+private object LauncherIconCache {
+    /** Se muestran a 38 dp. */
+    private const val SIZE_PX = 128
+    private val icons = android.util.LruCache<String, Bitmap>(60)
+
+    fun load(pm: android.content.pm.PackageManager, info: ResolveInfo): Bitmap? {
+        // La ruta del APK cambia con cada actualización: sirve de versión sin preguntar nada.
+        val key = info.activityInfo.applicationInfo?.sourceDir ?: info.activityInfo.packageName
+        icons.get(key)?.let { return it }
+        // `Throwable`: hay apps con un ícono gigante, y quedarse sin memoria no es una `Exception`.
+        return try {
+            info.loadIcon(pm)?.toBitmap(SIZE_PX, SIZE_PX)?.also { icons.put(key, it) }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
+
+/** Apps del lanzador normal, ya filtradas y ordenadas. Hace muchas consultas al sistema: nunca en el hilo de la pantalla. */
+private fun loadLauncherApps(context: Context): List<AppItem> {
+    val pm = context.packageManager
+    val appController = AppController(context)
+    val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+        addCategory(Intent.CATEGORY_LAUNCHER)
+    }
+    @Suppress("DEPRECATION")
+    val resolved = pm.queryIntentActivities(mainIntent, 0)
+
+    // Set de paquetes del sistema que no deben mostrarse en el launcher
+    val systemHiddenPackages = setOf(
+        context.packageName,          // LockSuite mismo
+        "com.android.settings",       // Ajustes nativos
+        "com.android.systemui",
+        "com.android.providers.telephony",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.android.phone",
+        "com.google.android.gms",     // Google Play Services
+        "com.google.android.gsf"      // Google Services Framework
+    )
+
+    val list = resolved.mapNotNull { resolveInfo ->
+        val pkg = resolveInfo.activityInfo.packageName
+        // Excluir paquetes del sistema que no sirven al usuario
+        if (pkg in systemHiddenPackages) {
+            return@mapNotNull null
+        }
+        // Excluir apps ocultas/suspendidas por el MDM
+        try {
+            if (appController.isAppHidden(pkg) || appController.isAppSuspended(pkg)) {
+                return@mapNotNull null
+            }
+        } catch (_: Exception) {}
+
+        val label = resolveInfo.loadLabel(pm).toString()
+        val kosherIcon = AppIconMapper.getMapping(pkg, label)
+        val launchIntent = pm.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
+
+        // Excluir lectores de PDF del escritorio (solo se abrirán al pulsar un .pdf en Archivos)
+        val pkgLower = pkg.lowercase()
+        val labelLower = label.lowercase()
+        if (kosherIcon.label == "Lector PDF" || pkgLower.contains("pdf") || labelLower.contains("pdf")) {
+            return@mapNotNull null
+        }
+
+        val nativeIcon = if (kosherIcon.isCustom) null else LauncherIconCache.load(pm, resolveInfo)
+        AppItem(pkg, kosherIcon.label, launchIntent, kosherIcon, resolveInfo, nativeIcon)
+    }.distinctBy { it.packageName }.toMutableList()
+
+    // Añadir nuestros propios Ajustes Kosher al final
+    val settingsIcon = AppIconMapper.getMapping("com.ejemplo.locksuite.settings", "Ajustes")
+    val customSettingsIntent = Intent(context, KosherSettingsActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+    }
+    list.add(
+        AppItem(
+            "com.ejemplo.locksuite.settings",
+            "Ajustes",
+            customSettingsIntent,
+            settingsIcon,
+            null
+        )
+    )
+
+    // Tienda única (B.101 / B.134) en la grilla del lanzador kosher.
+    if (com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowPlayStoreIcon(context)) {
+        list.add(PlayStoreTile.item(context))
+    }
+
+    // Verificación Google confinada como ícono propio en la grilla del lanzador kosher (B.147).
+    if (com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowGoogleVerifyIcon(context)) {
+        list.add(GoogleVerifyTile.item(context))
+    }
+    // Tiendas Seguras con IA (solo las que el administrador habilitó).
+    list.addAll(SafeShoppingTiles.enabledItems(context))
+
+    // Ordenar según prioridad solicitada por el usuario:
+    // Grupo 1: Galería, Archivos, Música, Grabadora
+    // Grupo 2: Calendario, Calculadora, Reloj, Notas
+    // Grupo 3: Resto de las aplicaciones
+    // Grupo 4: Ajustes y Bluetooth (al final de todo)
+    fun getAppSortingWeight(item: AppItem): Int {
+        val lbl = item.label
+        val pkg = item.packageName.lowercase()
+        if (pkg == "com.ejemplo.locksuite.settings" || lbl == "Ajustes" || 
+            pkg.contains("bluetooth") || lbl.lowercase().contains("bluetooth")) {
+            return 4
+        }
+        if (item.packageName == PlayStoreTile.PACKAGE || item.packageName == GoogleVerifyTile.PACKAGE) {
+            return 2
+        }
+        if (lbl == "Galería" || lbl == "Archivos" || lbl == "Música" || lbl == "Grabadora") {
+            return 1
+        }
+        if (lbl == "Calendario" || lbl == "Calculadora" || lbl == "Reloj" || lbl == "Notas") {
+            return 2
+        }
+        return 3
+    }
+
+    list.sortWith(Comparator { a, b ->
+        val wA = getAppSortingWeight(a)
+        val wB = getAppSortingWeight(b)
+        if (wA != wB) {
+            wA.compareTo(wB)
+        } else {
+            a.label.compareTo(b.label, ignoreCase = true)
+        }
+    })
+    return list
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherScreen(
     batteryPercent: Int,
     isBluetoothEnabled: Boolean,
     currentTime: String,
-    packagesVersion: Long = 0L
+    appsList: List<AppItem>
 ) {
-    val context = LocalContext.current
-    val pm = context.packageManager
-    val appController = remember { AppController(context) }
-
-    // Cargar lista de apps visibles (se invalida ante cambios de paquetes)
-    val appsList = remember(packagesVersion) {
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        @Suppress("DEPRECATION")
-        val resolved = pm.queryIntentActivities(mainIntent, 0)
-
-        // Set de paquetes del sistema que no deben mostrarse en el launcher
-        val systemHiddenPackages = setOf(
-            context.packageName,          // LockSuite mismo
-            "com.android.settings",       // Ajustes nativos
-            "com.android.systemui",
-            "com.android.providers.telephony",
-            "com.android.packageinstaller",
-            "com.google.android.packageinstaller",
-            "com.android.phone",
-            "com.google.android.gms",     // Google Play Services
-            "com.google.android.gsf"      // Google Services Framework
-        )
-
-        val list = resolved.mapNotNull { resolveInfo ->
-            val pkg = resolveInfo.activityInfo.packageName
-            // Excluir paquetes del sistema que no sirven al usuario
-            if (pkg in systemHiddenPackages) {
-                return@mapNotNull null
-            }
-            // Excluir apps ocultas/suspendidas por el MDM
-            try {
-                if (appController.isAppHidden(pkg) || appController.isAppSuspended(pkg)) {
-                    return@mapNotNull null
-                }
-            } catch (_: Exception) {}
-
-            val label = resolveInfo.loadLabel(pm).toString()
-            val kosherIcon = AppIconMapper.getMapping(pkg, label)
-            val launchIntent = pm.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
-
-            // Excluir lectores de PDF del escritorio (solo se abrirán al pulsar un .pdf en Archivos)
-            val pkgLower = pkg.lowercase()
-            val labelLower = label.lowercase()
-            if (kosherIcon.label == "Lector PDF" || pkgLower.contains("pdf") || labelLower.contains("pdf")) {
-                return@mapNotNull null
-            }
-
-            AppItem(pkg, kosherIcon.label, launchIntent, kosherIcon, resolveInfo)
-        }.distinctBy { it.packageName }.toMutableList()
-
-        // Añadir nuestros propios Ajustes Kosher al final
-        val settingsIcon = AppIconMapper.getMapping("com.ejemplo.locksuite.settings", "Ajustes")
-        val customSettingsIntent = Intent(context, KosherSettingsActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        list.add(
-            AppItem(
-                "com.ejemplo.locksuite.settings",
-                "Ajustes",
-                customSettingsIntent,
-                settingsIcon,
-                null
-            )
-        )
-
-        // Tienda única (B.101 / B.134) en la grilla del lanzador kosher.
-        if (com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowPlayStoreIcon(context)) {
-            list.add(PlayStoreTile.item(context))
-        }
-
-        // Verificación Google confinada como ícono propio en la grilla del lanzador kosher (B.147).
-        if (com.ejemplo.locksuite.mdm.LauncherIconsManager.shouldShowGoogleVerifyIcon(context)) {
-            list.add(GoogleVerifyTile.item(context))
-        }
-        // Tiendas Seguras con IA (solo las que el administrador habilitó).
-        list.addAll(SafeShoppingTiles.enabledItems(context))
-
-        // Ordenar según prioridad solicitada por el usuario:
-        // Grupo 1: Galería, Archivos, Música, Grabadora
-        // Grupo 2: Calendario, Calculadora, Reloj, Notas
-        // Grupo 3: Resto de las aplicaciones
-        // Grupo 4: Ajustes y Bluetooth (al final de todo)
-        fun getAppSortingWeight(item: AppItem): Int {
-            val lbl = item.label
-            val pkg = item.packageName.lowercase()
-            if (pkg == "com.ejemplo.locksuite.settings" || lbl == "Ajustes" || 
-                pkg.contains("bluetooth") || lbl.lowercase().contains("bluetooth")) {
-                return 4
-            }
-            if (item.packageName == PlayStoreTile.PACKAGE || item.packageName == GoogleVerifyTile.PACKAGE) {
-                return 2
-            }
-            if (lbl == "Galería" || lbl == "Archivos" || lbl == "Música" || lbl == "Grabadora") {
-                return 1
-            }
-            if (lbl == "Calendario" || lbl == "Calculadora" || lbl == "Reloj" || lbl == "Notas") {
-                return 2
-            }
-            return 3
-        }
-
-        list.sortWith(Comparator { a, b ->
-            val wA = getAppSortingWeight(a)
-            val wB = getAppSortingWeight(b)
-            if (wA != wB) {
-                wA.compareTo(wB)
-            } else {
-                a.label.compareTo(b.label, ignoreCase = true)
-            }
-        })
-        list
-
-    }
-
     val itemsPerPage = 4
     val pagesCount = remember(appsList) {
         maxOf(1, (appsList.size + itemsPerPage - 1) / itemsPerPage)
@@ -940,14 +1103,7 @@ fun AppLauncherItem(app: AppItem) {
                     )
                 } else {
                     // Icono nativo de la app (apps no mapeadas)
-                    val pm = context.packageManager
-                    val iconBitmap = remember(app.packageName) {
-                        try {
-                            app.resolveInfo?.loadIcon(pm)?.toBitmap()
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
+                    val iconBitmap = app.nativeIcon
                     if (iconBitmap != null) {
                         Image(
                             bitmap = iconBitmap.asImageBitmap(),

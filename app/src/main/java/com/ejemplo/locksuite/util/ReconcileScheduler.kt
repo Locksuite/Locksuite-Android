@@ -100,6 +100,11 @@ object ReconcileScheduler {
         if (ms > SLOW_PASS_MS) {
             DiagLog.w("reapply", "reapplyAllRestrictions tardó ${ms / 1000} s (motivo: $reason)")
         }
+        try {
+            PolicyManager(app).resumeInterruptedProfile()
+        } catch (t: Throwable) {
+            android.util.Log.e("ReconcileScheduler", "resumeInterruptedProfile: ${t.message}")
+        }
         drainExtras(app)
     }
 

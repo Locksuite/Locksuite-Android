@@ -46,7 +46,15 @@ class StoreInstallCore(private val scope: CoroutineScope) {
         val work: suspend ((Int) -> Unit, (Phase) -> Unit, () -> Boolean) -> String?,
         val onCancel: (() -> Unit)?,
         val onFinished: (String?, Boolean) -> Unit
-    )
+    ) {
+        /**
+         * ¿Ya empezó a correr su corrutina? (protegido por [lock]). Una corrutina que se cancela
+         * ANTES de empezar no ejecuta ni su `finally`: nadie liberaba el turno y la tienda
+         * quedaba "ocupada" hasta reiniciar el proceso. Por eso, si todavía no empezó, solo se
+         * levanta la bandera y ella misma se da de baja al arrancar.
+         */
+        var started = false
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -89,6 +97,11 @@ class StoreInstallCore(private val scope: CoroutineScope) {
             var error: String? = null
             var cancelled = false
             try {
+                val cancelledBeforeStart = synchronized(lock) {
+                    task.started = true
+                    cancelFlag.get()
+                }
+                if (cancelledBeforeStart) throw CancellationException()
                 error = task.work(
                     { p ->
                         synchronized(lock) {
@@ -142,7 +155,7 @@ class StoreInstallCore(private val scope: CoroutineScope) {
             }
         }
         currentJob = job
-        if (cancelFlag.get()) {
+        if (cancelFlag.get() && task.started) {
             job.cancel()
         }
     }
@@ -217,7 +230,7 @@ class StoreInstallCore(private val scope: CoroutineScope) {
             if (removedQueued == null && currentTask?.key == key) {
                 currentCancelFlag?.set(true)
                 activeToCancel = currentTask
-                jobToCancel = currentJob
+                jobToCancel = currentJob.takeIf { currentTask?.started == true }
             }
         }
 
@@ -256,7 +269,7 @@ class StoreInstallCore(private val scope: CoroutineScope) {
             if (currentTask != null) {
                 currentCancelFlag?.set(true)
                 activeToCancel = currentTask
-                jobToCancel = currentJob
+                jobToCancel = currentJob.takeIf { currentTask?.started == true }
             }
             publishStateLocked()
         }

@@ -26,6 +26,12 @@ package com.ejemplo.locksuite.util
  *         Es más liviano (no reinicia el proceso) pero solo limpia `mCrashedServices`, no
  *         `mBindingServices`. → acción TOGGLE_SETTING, y si no alcanza, REINSTALL.
  *
+ * ANDROID 7 A 9 (31/12/2026, B.173): ahí el servicio también queda anotado en `mBindingServices` mientras se
+ * lo enlaza, y si el proceso muere justo en ese momento —puede pasar al actualizar LockSuite— no lo saca nadie:
+ * ni una reinstalación (`onPackageUpdateFinished()` solo mira los ya enlazados, y en 7.0 ni existe) ni el ajuste
+ * (`updateServicesLocked()` saltea lo que esté en esa lista). Solo se arregla REINICIANDO el celular, así que
+ * después del ciclo del ajuste no se reinstala: la pantalla roja lo dice y trae el botón (`needsReboot`).
+ *
  * ─────────────────────────────────────────────────────────────────────────────────────────────
  * LÍMITES (lo que impide un bucle de reinstalaciones)
  * ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -48,6 +54,10 @@ object ZombieHealPolicy {
     const val DAY_MS = 24 * 60 * 60_000L
     /** Cuántos intentos se guardan en el historial persistido. */
     const val HISTORY_KEEP = 10
+    /** Último Android (9) en el que un zombi puede necesitar que se reinicie el celular. */
+    const val LAST_SDK_NEEDING_REBOOT = 28
+    /** Desde cuándo se ofrece reiniciar. Al actualizar, si va a volver sola vuelve en segundos. */
+    const val OFFER_REBOOT_MS = 60_000L
 
     enum class Action { NONE, TOGGLE_SETTING, REINSTALL }
 
@@ -65,6 +75,7 @@ object ZombieHealPolicy {
         val lastToggleElapsed: Long?,
         /** No null = no tocar nada (suspendido, purgado, instalación en curso…). */
         val blockedReason: String?,
+        val sdk: Int,
     )
 
     fun decide(i: Input): Decision {
@@ -85,6 +96,9 @@ object ZombieHealPolicy {
             if (i.nowElapsed - toggle < TOGGLE_SETTLE_MS) {
                 return Decision(Action.NONE, "esperando que el ciclo del ajuste haga efecto")
             }
+            if (i.sdk <= LAST_SDK_NEEDING_REBOOT) {
+                return Decision(Action.NONE, "en Android 7 a 9, si el ajuste no alcanzó, solo la arregla reiniciar el celular")
+            }
         }
         val recientes = recentAttempts(i.reinstallAttemptsWall, i.nowWall)
         if (recientes.size >= MAX_REINSTALLS_PER_DAY) {
@@ -96,6 +110,11 @@ object ZombieHealPolicy {
         }
         return Decision(Action.REINSTALL, "reinstalar el propio APK (limpia la cuarentena de Android)")
     }
+
+    /** ¿Corresponde pedirle al usuario que reinicie? Recién encendido no: Android tarda en enlazar y eso no es un zombi. */
+    fun needsReboot(sdk: Int, zombieSinceElapsed: Long?, nowElapsed: Long): Boolean =
+        sdk <= LAST_SDK_NEEDING_REBOOT && zombieSinceElapsed != null &&
+            nowElapsed >= MIN_UPTIME_MS && nowElapsed - zombieSinceElapsed >= OFFER_REBOOT_MS
 
     /** Intentos que cuentan para los límites: últimas 24 h, más los «del futuro» de hasta un día. */
     fun recentAttempts(attemptsWall: List<Long>, nowWall: Long): List<Long> =

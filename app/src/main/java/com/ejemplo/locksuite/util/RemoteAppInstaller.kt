@@ -74,6 +74,17 @@ object RemoteAppInstaller {
             FirebaseDeviceSync.writeCommandAck(ctx, commandId, "INSTALL_APP", "failed", reason)
         }
 
+        try {
+            install(ctx, packageName, commandId, ::fail)
+        } catch (e: Exception) {
+            // Si algo se rompe en el medio, el panel tiene que enterarse: se quedaba en «instalando…»
+            // y el celular rechazaba la próxima instalación como si esta siguiera en curso.
+            activeRemotePkg = null
+            fail("Error inesperado al instalar: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun install(ctx: Context, packageName: String, commandId: String?, fail: (String) -> Unit) {
         val appController = AppController(ctx)
         RemoteInstallPolicy.validatePackageName(packageName, appController.isCritical(packageName))?.let {
             fail(it)

@@ -1,7 +1,7 @@
 # Pruebas de las reglas de Realtime Database
 
 `test_rules.mjs` prueba `admin-backend/database.rules.json` contra el **emulador real**
-de Realtime Database (no es una simulación a mano). Son 90 comprobaciones:
+de Realtime Database (no es una simulación a mano). Son 137 comprobaciones:
 
 - lo que el celular legítimo TIENE que poder hacer (leer su `appPolicy`, su nombre,
   sus pedidos, su buzón `pendingCommands`, escribir el latido y los acks, etc.);
@@ -27,6 +27,10 @@ de Realtime Database (no es una simulación a mano). Son 90 comprobaciones:
   `devices/<id>/ownerUid` con el uid de una sesión anónima suya y, desde esa sesión, reemplazar
   `pinHash`/`pinSalt`; ninguna regla actual lo impide (B.113, final del punto 2). Es la causa de fondo de
   B.3; cuando se cierre, ese rodeo tiene que pasar a la lista de ataques que fallan.
+- **(30/12/2026, B.173) `auroraStore`** (9 comprobaciones): la lista de paquetes de la Tienda se sigue
+  leyendo sin sesión, pero **ya no el nodo entero**, que tenía adentro los topes por equipo
+  (`deviceSyncLimits/<id>`, `deviceMissingSyncLimits/<id>`): con eso cualquiera sacaba el identificador de
+  todos los celulares. `auroraStore/meta` lo lee solo el panel.
 
 ## Cómo correrlas
 
@@ -38,16 +42,25 @@ npm install
 npm test
 ```
 
-Tiene que terminar con `TODAS VERDES (90)` y código 0. Cualquier `✗ ROJO` es un
+Tiene que terminar con `TODAS VERDES (137)` y código 0. Cualquier `✗ ROJO` es un
 cambio de reglas que rompe algo: no se despliega hasta entender por qué.
 
-> ⚠️ **Estado al 9/11/2026:** las 90 comprobaciones corrieron SOLO en el evaluador sin emulador
-> (abajo), no en el emulador real. Hasta que alguien corra `npm test` con el emulador, las
-> reglas de B.113 están verificadas contra la documentación de RTDB, no contra la base.
+Lo mismo sin instalar `firebase-tools` (baja el emulador oficial y lo corre directo; anda en el contenedor de
+las sesiones de IA y tarda unos 10 segundos):
+
+```bash
+bash tools/rules_tests/directo.sh
+```
+
+> **Estado al 31/12/2026: 137 verdes en el emulador oficial** (4.11.2), que es el que manda. Ahí solo consta
+> que hubieran corrido las primeras 44 (22/9, B.73): las de `diag:` (B.110), B.113, B.131, B.132, B.135 y
+> B.173 habían pasado nada más que por el evaluador hecho a mano (`offline/`, abajo), que dio lo mismo.
+> Contraprueba en el mismo emulador: con las reglas publicadas antes (`24bfa7d`) salen 5 en rojo, las de
+> B.173; con las de `cbdaa32`, 42; con las de `fd76ccc`, 59.
 >
-> ⚠️ Las 11 comprobaciones `diag:` (B.110) se escribieron en un contenedor **sin emulador**:
-> nunca corrieron de verdad. Si alguna sale en rojo, el que manda es el emulador, no esta
-> nota: corregí la regla (`deviceDiag` en `database.rules.json`) o la comprobación, y avisá.
+> En la misma fecha se corrigieron 3 comprobaciones que daban rojo sin que fuera culpa de las reglas (las de
+> B.135 usaban la sesión `devA` después de que la misma prueba re-vincula D1 a `devA2`) y las de B.131, que
+> tenían el mismo descuido y daban verde sin probar nada.
 
 `emulator_start.rules.json` solo sirve para que el emulador arranque (niega todo); la
 prueba carga las reglas de verdad sola, desde `admin-backend/database.rules.json`.
@@ -69,7 +82,7 @@ verificador del PIN y podía ponerse a sí mismo en `trustedAdmins`. Con las reg
 
 ## Sin emulador: `offline/` (9/11/2026)
 
-Si no hay Java ni red para instalar `firebase-tools` (como en el contenedor de las sesiones de IA):
+Solo si no hay Java o no hay red (`directo.sh` es mejor):
 
 ```bash
 cd tools/rules_tests

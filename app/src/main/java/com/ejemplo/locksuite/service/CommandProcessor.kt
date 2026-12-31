@@ -128,6 +128,35 @@ class CommandProcessor(private val context: Context) {
             }
             return null
         }
+
+        /**
+         * Aplica [action] a TODAS las apps y devuelve las que fallaron.
+         *
+         * 30/12/2026 (B.173): antes era `packagesList.all { … }`, que CORTA en la primera falla. Al bloquear
+         * diez apps juntas desde el panel, si la segunda ya no estaba instalada las otras ocho quedaban sin
+         * bloquear, y el panel solo decía "falló".
+         */
+        internal inline fun failedPackages(
+            packages: List<String>,
+            onError: (String, Exception) -> Unit = { pkg, e ->
+                android.util.Log.w("LockSuiteFCM", "No se pudo aplicar el comando a $pkg", e)
+            },
+            action: (String) -> Boolean
+        ): List<String> =
+            packages.filterNot { pkg ->
+                try {
+                    action(pkg)
+                } catch (e: Exception) {
+                    onError(pkg, e)
+                    false
+                }
+            }
+
+        internal fun failedPackagesReason(failed: List<String>, total: Int): String? = when {
+            failed.isEmpty() -> null
+            total == 1 -> "No se pudo aplicar a ${failed.first()} (no está instalada o el sistema la protege)."
+            else -> "Aplicado a ${total - failed.size} de $total apps. No se pudo: ${failed.joinToString(", ")}"
+        }
     }
 
     fun process(data: Map<String, String>, source: Source) {
@@ -332,14 +361,8 @@ class CommandProcessor(private val context: Context) {
                 "UNBLOCK_BLUETOOTH" -> policyManager.setBluetoothBlocked(false)
                 "BLOCK_VPN" -> policyManager.setVpnConfigBlocked(true)
                 "UNBLOCK_VPN" -> policyManager.setVpnConfigBlocked(false)
-                "ENABLE_STEALTH" -> {
-                    setStealthMode(true)
-                    true
-                }
-                "DISABLE_STEALTH" -> {
-                    setStealthMode(false)
-                    true
-                }
+                "ENABLE_STEALTH" -> setStealthMode(true)
+                "DISABLE_STEALTH" -> setStealthMode(false)
                 
                 "DISABLE_CAMERA" -> policyManager.setCameraDisabled(true)
                 "ENABLE_CAMERA" -> policyManager.setCameraDisabled(false)
@@ -497,19 +520,27 @@ class CommandProcessor(private val context: Context) {
 
                 "HIDE_APP" -> {
                     val appController = com.ejemplo.locksuite.mdm.AppController(context)
-                    packagesList.all { appController.hideApp(it, true) }
+                    val failed = failedPackages(packagesList) { appController.hideApp(it, true) }
+                    commandErrorReason = failedPackagesReason(failed, packagesList.size)
+                    failed.isEmpty()
                 }
                 "UNHIDE_APP" -> {
                     val appController = com.ejemplo.locksuite.mdm.AppController(context)
-                    packagesList.all { appController.hideApp(it, false) }
+                    val failed = failedPackages(packagesList) { appController.hideApp(it, false) }
+                    commandErrorReason = failedPackagesReason(failed, packagesList.size)
+                    failed.isEmpty()
                 }
                 "SUSPEND_APP" -> {
                     val appController = com.ejemplo.locksuite.mdm.AppController(context)
-                    packagesList.all { appController.suspendApp(it, true) }
+                    val failed = failedPackages(packagesList) { appController.suspendApp(it, true) }
+                    commandErrorReason = failedPackagesReason(failed, packagesList.size)
+                    failed.isEmpty()
                 }
                 "UNSUSPEND_APP" -> {
                     val appController = com.ejemplo.locksuite.mdm.AppController(context)
-                    packagesList.all { appController.suspendApp(it, false) }
+                    val failed = failedPackages(packagesList) { appController.suspendApp(it, false) }
+                    commandErrorReason = failedPackagesReason(failed, packagesList.size)
+                    failed.isEmpty()
                 }
                 "UNSUSPEND_ALL_APPS" -> {
                     val appController = com.ejemplo.locksuite.mdm.AppController(context)
@@ -549,7 +580,9 @@ class CommandProcessor(private val context: Context) {
                         commandErrorReason = "Modo WebView por app desconocido: $rawMode"
                         false
                     } else {
-                        packagesList.all { pkg -> policyManager.setAppWebViewMode(pkg, normalized) }
+                        val failed = failedPackages(packagesList) { policyManager.setAppWebViewMode(it, normalized) }
+                        commandErrorReason = failedPackagesReason(failed, packagesList.size)
+                        failed.isEmpty()
                     }
                 }
                 "UNBLOCK_WEBVIEW" -> {
@@ -913,8 +946,13 @@ class CommandProcessor(private val context: Context) {
                         else -> com.ejemplo.locksuite.dns.RuleType.FORCE_ALLOW
                     }
                     val manager = com.ejemplo.locksuite.dns.DomainRuleManager(context)
-                    packagesList.forEach { manager.setRule(it, tipo) }
-                    true
+                    // 30/12/2026 (B.173): el resultado se contesta. Antes el panel mostraba «Regla
+                    // aplicada» también cuando el dominio no servía y la regla no hacía nada.
+                    val rejected = packagesList.mapNotNull {
+                        (manager.setRule(it, tipo) as? com.ejemplo.locksuite.dns.DomainRuleManager.RuleResult.Rejected)?.reason
+                    }
+                    if (rejected.isNotEmpty()) commandErrorReason = rejected.first()
+                    rejected.isEmpty()
                 }
                 "REMOVE_DOMAIN_RULE" -> {
                     val manager = com.ejemplo.locksuite.dns.DomainRuleManager(context)
@@ -1187,7 +1225,10 @@ class CommandProcessor(private val context: Context) {
                     }
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Throwable y no Exception: un método que no existe en la ROM (NoSuchMethodError) o falta de
+            // memoria tiraban abajo el proceso entero, y el panel se quedaba sin respuesta para siempre,
+            // porque el comando ya había quedado anotado como procesado.
             e.printStackTrace()
             commandErrorReason = e.message ?: e.toString()
             success = false
@@ -1296,25 +1337,9 @@ class CommandProcessor(private val context: Context) {
         )
     }
 
-    private fun timestampOutOfWindow(timestamp: String): Boolean {
-        val timeMs = timestamp.toLongOrNull() ?: return true
-        val prefs = com.ejemplo.locksuite.util.PrefsHelper.getEncryptedPrefs(context)
-        val lastAccepted = prefs.getLong(KEY_LAST_CMD_TIMESTAMP, 0L)
-        val pinChangedAt = prefs.getLong(KEY_PIN_CHANGED_AT, 0L)
-        return checkCommandTemporalValidity(
-            source = Source.FCM,
-            timeMs = timeMs,
-            expiresAtMs = null,
-            expiresAtMalformed = false,
-            nowMs = System.currentTimeMillis(),
-            lastAcceptedMs = lastAccepted,
-            pinChangedAtMs = pinChangedAt
-        ) != null
-    }
-
     private fun verifyFcmSignature(data: Map<String, String>, timestamp: String, signature: String): Boolean {
         return try {
-            // La ventana temporal ya la validó timestampOutOfWindow() antes de llegar acá.
+            // La ventana temporal se mira DESPUÉS de la firma, en temporalRejection().
             val secret = com.ejemplo.locksuite.util.FirebaseDeviceSync.getOrCreateCommandSecret(context)
             val mac = Mac.getInstance("HmacSHA256")
             val secretKey = SecretKeySpec(secret.toByteArray(), "HmacSHA256")
@@ -1379,21 +1404,23 @@ class CommandProcessor(private val context: Context) {
         editor.commit()
     }
 
-    private fun setStealthMode(enabled: Boolean) {
+    private fun setStealthMode(enabled: Boolean): Boolean {
         val aliasComponent = ComponentName(context, "com.ejemplo.locksuite.LauncherAlias")
         val state = if (enabled) {
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         } else {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         }
-        try {
+        return try {
             packageManager.setComponentEnabledSetting(
                 aliasComponent,
                 state,
                 PackageManager.DONT_KILL_APP
             )
+            true
         } catch (e: Exception) {
             e.printStackTrace()
+            false
         }
     }
 }

@@ -19,6 +19,39 @@ class WhitelistBackupStore(context: Context) {
         private const val INDEX_FILE = "index.json"
         private val storeLock = Any()
         private val SAFE_ID_RE = Regex("^[A-Za-z0-9_-]{1,80}$")
+
+        /**
+         * El motivo de una copia, dicho para una persona. Internamente son códigos
+         * (`toggle_com.waze`, `import_txt_docx`), y así se veían en la lista de respaldos: no se
+         * podía saber cuál restaurar (30/12/2026, B.173).
+         *
+         * @param labelOf nombre visible de un paquete, o `null` si no se conoce.
+         */
+        fun describeReason(reason: String, labelOf: (String) -> String? = { null }): String {
+            fun app(prefix: String): String {
+                val pkg = reason.removePrefix(prefix)
+                return labelOf(pkg)?.takeIf { it.isNotBlank() } ?: pkg
+            }
+            return when {
+                reason == "manual" -> "Copia hecha a mano"
+                reason == "manual_edit" || reason.isBlank() -> "Antes de un cambio"
+                reason == "reset_default" -> "Antes de volver al catálogo de fábrica"
+                reason == "remote_sync" -> "Antes de un cambio hecho desde el panel web"
+                reason == "import_txt_docx" -> "Antes de importar un archivo"
+                reason == "import_global_allow" -> "Antes de reemplazar los permitidos del celular"
+                reason == "import_global_block" -> "Antes de reemplazar los prohibidos del celular"
+                reason == "add_global_allow" || reason == "audit_global_allow" -> "Antes de permitir dominios"
+                reason == "add_global_block" || reason == "audit_global_block" -> "Antes de prohibir dominios"
+                reason == "remove_global_allow" -> "Antes de quitar un permitido"
+                reason == "remove_global_block" -> "Antes de quitar un prohibido"
+                reason.startsWith("toggle_") -> "Antes de encender o apagar ${app("toggle_")}"
+                reason.startsWith("edit_app_") -> "Antes de editar ${app("edit_app_")}"
+                reason.startsWith("delete_app_") -> "Antes de quitar ${app("delete_app_")}"
+                reason.startsWith("audit_add_") -> "Antes de agregar un dominio a ${app("audit_add_")}"
+                reason.startsWith("restore_") -> "Antes de restaurar otra copia"
+                else -> reason
+            }
+        }
     }
 
     data class BackupMeta(

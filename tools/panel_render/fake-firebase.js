@@ -95,8 +95,11 @@
           setAt(path + "/" + k, v);
           notify(path);
         }
+        // Como el Firebase real: lo que devuelve push() se puede esperar, y resuelve a una referencia
+        // COMÚN. Si resolviera a sí misma, un `await ref.push(...)` daría vueltas para siempre y colgaría
+        // la página (pasaba acá con el respaldo de la lista blanca; con el Firebase de verdad, no).
         const p = Promise.resolve(childRef);
-        return Object.assign(childRef, { then: p.then.bind(p), catch: p.catch.bind(p) });
+        return Object.assign(ref(path + "/" + k), { then: p.then.bind(p), catch: p.catch.bind(p) });
       },
       orderByChild: () => r, limitToLast: () => r, equalTo: () => r
     };

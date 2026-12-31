@@ -25,6 +25,12 @@ object MultimediaDeviceOwnerActivator {
     private const val KEY_PENDING_RESTORE = "pending_restore_packages"
     private const val SETUP_HELPER_ASSET = "setup-helper.dex"
 
+    /**
+     * Pausar y reactivar las cuentas son varias órdenes por app: en una multimedia lenta con muchas
+     * cuentas pasa de los 25 s, y cortarlo por la mitad deja las cuentas en pausa.
+     */
+    private const val ROOT_ACTIVATION_TIMEOUT_MS = 120_000L
+
     sealed class Outcome {
         data class Activated(
             val channel: String,
@@ -111,26 +117,58 @@ object MultimediaDeviceOwnerActivator {
         var level3Started = false
         var restorationDone = false
 
+        /** Falla contada en pantalla, después de reactivar las cuentas si habían quedado en pausa. */
+        suspend fun failedAfterRestoring(reason: String, e: Exception, port: Int?): Outcome.Failed {
+            val stillPending = if (level3Started) {
+                try {
+                    restoreAccounts(appCtx, port)
+                } catch (_: Exception) {
+                    getPendingRestorePackages(appCtx).toList()
+                }
+            } else {
+                getPendingRestorePackages(appCtx).toList()
+            }
+            restorationDone = true
+            return Outcome.Failed(
+                reason = reason,
+                technicalDetail = e.message ?: e.javaClass.simpleName,
+                failedToReenablePackages = stillPending
+            )
+        }
+
         try {
             // 1. Intentar por Root (su) si está disponible
             if (probe.rootAvailable) {
-                val rootOutcome = runThreeLevelCascade(
-                    appCtx = appCtx,
-                    pkg = pkg,
-                    adminComponent = adminComponent,
-                    dpm = dpm,
-                    channelBase = "Root (su)",
-                    portForCleanup = portForCleanup,
-                    preferRoot = true,
-                    useTlsShutdown = false,
-                    tlsHostForCleanup = null,
-                    execShell = { cmd ->
-                        runRootShell(cmd) ?: throw IllegalStateException("su devolvió null")
-                    },
-                    onLevel3Started = { level3Started = true },
-                    onRestorationDone = { restorationDone = true }
-                )
-                return@withContext rootOutcome
+                try {
+                    return@withContext runThreeLevelCascade(
+                        appCtx = appCtx,
+                        pkg = pkg,
+                        adminComponent = adminComponent,
+                        dpm = dpm,
+                        channelBase = "Root (su)",
+                        portForCleanup = portForCleanup,
+                        preferRoot = true,
+                        useTlsShutdown = false,
+                        tlsHostForCleanup = null,
+                        execShell = { cmd ->
+                            runRootShell(cmd, ROOT_ACTIVATION_TIMEOUT_MS)
+                                ?: throw IllegalStateException("su no respondió a tiempo")
+                        },
+                        onLevel3Started = { level3Started = true },
+                        onRestorationDone = { restorationDone = true }
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Sin esto la falla se escapaba y el cartel quedaba en «Activando…» para
+                    // siempre, sin botón para cerrarlo (30/12/2026, B.173).
+                    DiagLog.w(TAG, "Activación por Root falló: ${e.message}", e)
+                    return@withContext failedAfterRestoring(
+                        reason = "El acceso Root no respondió. Volvé a intentarlo.",
+                        e = e,
+                        port = portForCleanup
+                    )
+                }
             }
 
             // 2. Intentar por ADB Local (127.0.0.1:puerto)
@@ -169,20 +207,10 @@ object MultimediaDeviceOwnerActivator {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val pendingAfterFail = if (level3Started) {
-                    try {
-                        restoreAccounts(appCtx, port)
-                    } catch (_: Exception) {
-                        getPendingRestorePackages(appCtx).toList()
-                    }
-                } else {
-                    getPendingRestorePackages(appCtx).toList()
-                }
-                restorationDone = true
-                return@withContext Outcome.Failed(
+                return@withContext failedAfterRestoring(
                     reason = "No se pudo conectar al canal ADB local en el puerto $port.",
-                    technicalDetail = e.message ?: e.javaClass.simpleName,
-                    failedToReenablePackages = pendingAfterFail
+                    e = e,
+                    port = port
                 )
             }
         } finally {
@@ -845,12 +873,12 @@ object MultimediaDeviceOwnerActivator {
         }
     }
 
-    private fun runRootShell(script: String): String? {
+    private fun runRootShell(script: String, timeoutMs: Long = 25_000L): String? {
         return try {
             val proc = ProcessBuilder("su", "-c", script)
                 .redirectErrorStream(true)
                 .start()
-            LocalProvisioningProbe.readProcessOutputBounded(proc, 25_000L)
+            LocalProvisioningProbe.readProcessOutputBounded(proc, timeoutMs)
         } catch (_: Exception) {
             null
         }

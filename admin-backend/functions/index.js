@@ -1373,6 +1373,7 @@ exports.auroraStore = onRequest(
           userAgent: out.userAgent,
           locale: out.locale,
           expiresAt: out.expiresAt,
+          serverNow: Date.now(), // para que el celular cuente el tiempo que queda y no compare relojes
           accountSlot: out.accountSlot,
         });
         return;
@@ -1437,6 +1438,7 @@ exports.auroraStore = onRequest(
         const extraStatus = String((devExtra && devExtra.status) || "").trim().toLowerCase();
         const isBlocked =
           gAppStatus === "blocked" ||
+          extraStatus === "blocked" ||
           (gWl && gWl.state === "block") ||
           (devWl && devWl.state === "block") ||
           (devApp && (devApp.isCritical || devApp.isHidden || devApp.isSuspended));
@@ -1472,6 +1474,14 @@ exports.auroraStore = onRequest(
           res.json({ success: true, result: { packageName: pkg, ok: true, upToDate: true, source: "custom" }, packageData: existing });
           return;
         }
+        // B.173: lo que manda el celular solo cuenta si es la dirección de una copia que existe. Antes
+        // CUALQUIER texto acá encendía `force`, que saltea la comprobación de firma: un celular (o alguien
+        // haciéndose pasar por uno) podía hacer que el servidor aceptara para toda la flota una app con
+        // otra firma, bajada de un sitio espejo.
+        const brokenUrl =
+          failedUrl && Object.values((existing && existing.variants) || {}).some((v) => auroraSync.variantUsesUrl(v, failedUrl))
+            ? failedUrl
+            : "";
 
         const hasMatchNow =
           existing &&
@@ -1522,7 +1532,7 @@ exports.auroraStore = onRequest(
         recentStamps.push(now);
         await rateRef.set(recentStamps);
 
-        const flightKey = `${key}:${deviceSdk}:${failedUrl ? 1 : 0}`;
+        const flightKey = `${key}:${deviceSdk}:${brokenUrl}`;
         let workPromise = inFlightDeviceSyncs.get(flightKey);
         if (!workPromise) {
           workPromise = (async () => {
@@ -1547,7 +1557,8 @@ exports.auroraStore = onRequest(
               getSessions,
               db,
               bucket,
-              force: !!failedUrl,
+              force: false,
+              brokenUrl,
               markDemand: true,
             });
           })().finally(() => {
@@ -2052,6 +2063,7 @@ exports.auroraSyncCatalogScheduled = onSchedule(
       const [sweepRes, checkinPrune] = await Promise.all([
         auroraSync.purgeExpiredObsoleteAuroraObjects({ db, bucket }),
         auroraDispenser.pruneExpiredCheckinCache(db),
+        auroraDispenser.pruneDispenserBookkeeping(db),
       ]);
       await db.ref(AURORA_META_PATH).update({
         lastScheduledRunAt: Date.now(),
@@ -2203,8 +2215,10 @@ exports.auroraSyncCatalogScheduled = onSchedule(
         sourcesUsed,
       },
     };
-    if (sessionError) metaUpdate.lastAutoError = "Aurora respaldo: " + sessionError;
-    await db.ref(AURORA_META_PATH).set(metaUpdate);
+    metaUpdate.lastAutoError = sessionError ? "Aurora respaldo: " + sessionError : null;
+    // `update` y no `set` (B.173): en este mismo nodo viven los interruptores `disableLegacyDeviceSync` y
+    // `enableScheduledMirrorSync` y el estado de la cuenta de Google. Con `set` se borraban en cada corrida.
+    await db.ref(AURORA_META_PATH).update(metaUpdate);
     console.log(
       `auroraSyncCatalogScheduled: total=${orderedPkgs.length} skipped=${skippedBackoff} processed=${processed} synced=${synced} upToDate=${upToDate} failed=${failed} auroraUsed=${auroraUsedCount} removed=${removed} purgedFiles=${sweepRes.deleted || 0}`
     );
@@ -2217,7 +2231,11 @@ exports.auroraSyncCatalogScheduled = onSchedule(
 exports.usageMetrics = onRequest(
   { ...FUNCTION_OPTIONS, timeoutSeconds: 60, memory: "512MiB" },
   async (req, res) => {
-    if (applyAdminCors(req, res)) return;
+    applyAdminCors(req, res);
+    if (req.method === "OPTIONS") {
+      res.status(204).send("");
+      return;
+    }
     if (req.method !== "POST" && req.method !== "GET") {
       return res.status(405).json({ error: "Método no permitido." });
     }

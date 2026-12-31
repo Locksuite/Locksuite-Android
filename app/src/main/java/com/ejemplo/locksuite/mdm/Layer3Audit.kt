@@ -1,6 +1,8 @@
 package com.ejemplo.locksuite.mdm
 
 import android.content.Context
+import com.ejemplo.locksuite.receiver.VerificationBridgeReceiver
+import com.ejemplo.locksuite.util.AppProcess
 import com.ejemplo.locksuite.util.PrefsHelper
 
 /**
@@ -115,6 +117,10 @@ object Layer3Audit {
         bloqueado: Boolean
     ) {
         try {
+            if (!AppProcess.isMain) {
+                VerificationBridgeReceiver.sendAudit(context, origen, paquete, detalle, motivo, bloqueado)
+                return
+            }
             synchronized(candado) {
                 val previas = leerCrudo(readRawWithLegacyFallback(context))
 

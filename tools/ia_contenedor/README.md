@@ -54,7 +54,8 @@ pkill -f "[G]radleDaemon"; pkill -f "[K]otlinCompileDaemon"
 
 ## Las reglas de la base
 
-Ver `tools/rules_tests/README.md` (emulador real de Realtime Database; necesita Java).
+`bash tools/rules_tests/directo.sh`: las corre en el emulador oficial de Realtime Database en unos 10 segundos
+(necesita Java y red). Detalle en `tools/rules_tests/README.md`.
 
 ## Si el contenedor NO llega a Maven ni al SDK
 

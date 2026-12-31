@@ -1,0 +1,122 @@
+name: Prueba en Android emulado
+
+# Compila la app con claves DE MENTIRA (tools/emulador/preparar.sh) y la prueba en Android de verdad,
+# emulado: alta como dueño del equipo, actualización desde la versión publicada, VPN, DNS, cambios de
+# red, reinicio y pantallas. No usa secretos, no publica nada y no toca producción.
+on:
+  push:
+    branches: [main, claude/gracious-edison-mu7x0e]
+    paths: ["tools/emulador/**", ".github/workflows/prueba-emulador.yml"]
+  workflow_dispatch:
+    inputs:
+      pasos:
+        description: "Solo los pasos con este nombre (vacío = todos). Por ejemplo: Se cura sola|Pantalla roja"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prueba-emulada-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        cual: [nueva, vieja]
+    name: compilar ${{ matrix.cual }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Si solo cambiaron las comprobaciones, se usa la app ya compilada.
+      - id: clave
+        env:
+          COMUN: ${{ hashFiles('tools/emulador/gancho/**', 'tools/emulador/sonda/**', 'tools/emulador/preparar.sh', 'tools/emulador/compilar.sh') }}
+          CODIGO: ${{ hashFiles('app/**', 'gradle/**', '*.kts', 'gradle.properties') }}
+        run: |
+          # «vieja» = la última BETA publicada: es la que tienen los celulares y desde la que se actualiza.
+          PUBLICADA="$(git describe --tags --abbrev=0 --match 'v*-beta' HEAD)"
+          echo "PUBLICADA=$PUBLICADA" >> "$GITHUB_ENV"
+          if [ "${{ matrix.cual }}" = vieja ]; then CODIGO="$PUBLICADA"; fi
+          echo "clave=prueba-${{ matrix.cual }}-$COMUN-$CODIGO" >> "$GITHUB_OUTPUT"
+      - id: hecha
+        uses: actions/cache@v4
+        with:
+          path: salida
+          key: ${{ steps.clave.outputs.clave }}
+      - uses: actions/setup-java@v5
+        if: steps.hecha.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.hecha.outputs.cache-hit != 'true'
+      - name: Compilar (release, con R8)
+        if: steps.hecha.outputs.cache-hit != 'true'
+        run: tools/emulador/compilar.sh ${{ matrix.cual }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prueba-${{ matrix.cual }}
+          path: salida
+          retention-days: 3
+
+  # Tarda unos minutos y corre mientras se compila: si el emulador no prende, se sabe enseguida.
+  encender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 28, 29, 30, 33, 36]
+    name: prende API ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Permitir la virtualización
+        run: tools/emulador/virtualizar.sh
+      - name: Encender
+        env:
+          IMAGEN: system-images;android-${{ matrix.api }};google_apis;x86_64
+        run: tools/emulador/encender.sh solo
+
+  probar:
+    needs: compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 28, 29, 30, 33, 36]
+        modo: [nueva]
+        parte: [red, pantallas, equipo]
+        include:
+          # La versión publicada, con las mismas comprobaciones, para comparar.
+          - { api: 30, modo: vieja, parte: red }
+          - { api: 30, modo: vieja, parte: pantallas }
+          - { api: 30, modo: vieja, parte: equipo }
+          # Más vueltas de toques al azar: buscan pantallas que se cierren o se traben.
+          - { api: 28, modo: nueva, parte: dedos }
+          - { api: 30, modo: nueva, parte: dedos }
+          - { api: 33, modo: nueva, parte: dedos }
+          - { api: 30, modo: vieja, parte: dedos }
+    name: API ${{ matrix.api }} ${{ matrix.modo }} ${{ matrix.parte }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: prueba-*
+          path: salida
+          merge-multiple: true
+      - name: Permitir la virtualización
+        run: tools/emulador/virtualizar.sh
+      - name: Encender y probar
+        env:
+          IMAGEN: system-images;android-${{ matrix.api }};google_apis;x86_64
+          PASOS: ${{ inputs.pasos }}
+        run: |
+          pip install --quiet --user pillow || true
+          tools/emulador/encender.sh salida ${{ matrix.modo }} ${{ matrix.parte }}

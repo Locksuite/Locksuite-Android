@@ -30,13 +30,26 @@ for f in ("index.html", "celular.html", "dominios.html", "tienda.html"):
     open(p, "w", encoding="utf-8").write(s)
 PY
 cd "$DEST"
-echo "== Barra lateral (index.html + app.js)"
-node test_panel.js
-echo "== Ficha completa (celular.html + comun.js + celular.js)"
-node test_ficha.js
-echo "== Tienda Play (tienda.html + tienda_logic.js + tienda.js)"
-node test_tienda.js
-echo "== Registro de errores (celular.html + diag_logic.js + diag_remoto.js)"
-node test_diag.js
-echo "== Eliminar / archivar borra (o conserva) el registro de errores (index.html + app.js)"
-node test_diag_borrado.js
+# 30/12/2026 (B.173) — las cinco corren SIEMPRE y a la vez. Antes iban en fila con `set -e`: la primera que
+# fallaba cortaba el resto, y así «Barra lateral» en rojo (una prueba mal armada) estuvo tapando que la lista
+# «Actualizar apps» de la ficha no se dibujaba.
+correr() { node "$1.js" > "$1.log" 2>&1; echo $? > "$1.salida"; }
+PRUEBAS="test_panel test_ficha test_tienda test_diag test_diag_borrado"
+for t in $PRUEBAS; do correr "$t" & done
+wait
+titulo() {
+  case "$1" in
+    test_panel) echo "== Barra lateral (index.html + app.js)" ;;
+    test_ficha) echo "== Ficha completa (celular.html + comun.js + celular.js)" ;;
+    test_tienda) echo "== Tienda Play (tienda.html + tienda_logic.js + tienda.js)" ;;
+    test_diag) echo "== Registro de errores (celular.html + diag_logic.js + diag_remoto.js)" ;;
+    test_diag_borrado) echo "== Eliminar / archivar borra (o conserva) el registro de errores (index.html + app.js)" ;;
+  esac
+}
+MAL=0
+for t in $PRUEBAS; do
+  titulo "$t"
+  cat "$t.log"
+  [ "$(cat "$t.salida")" = 0 ] || { MAL=1; echo ">>> $t: CON FALLAS"; }
+done
+[ $MAL = 0 ] && echo "== TODO EL PANEL EN VERDE" || { echo "== HAY FALLAS EN EL PANEL"; exit 1; }

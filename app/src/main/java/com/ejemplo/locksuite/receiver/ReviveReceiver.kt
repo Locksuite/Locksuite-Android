@@ -12,8 +12,8 @@ import com.ejemplo.locksuite.util.ProcessHealth
  * 19/11/2026 (B.125, T3.2) — ALARMA DE RESCATE. Ver `util/ProcessHealth.kt`.
  *
  * Mientras LockSuite vive, el Watchdog corre esta alarma siempre hacia adelante y NUNCA suena.
- * Si el proceso murió (un ANR con «Cerrar app», falta de memoria…) suena a los 20 min o antes y
- * este receptor vuelve a levantar el Watchdog y la VPN.
+ * Si el proceso murió (un ANR con «Cerrar app», falta de memoria…) suena a las 2 horas o antes, y a
+ * los 20 s si murió por una falla: este receptor vuelve a levantar el Watchdog y la VPN.
  *
  * `ACTION_SENTINEL` es la alarma de 365 días que solo existe para detectar una detención
  * forzada: si alguna vez suena, no hace nada.

@@ -70,6 +70,10 @@ object AccessibilityZombieHealer {
         Safe.guard("ZombieHealer.tick") { tickInternal(context.applicationContext, serviceRunningHint) }
     }
 
+    /** Android 7 a 9: ¿la única salida que queda es reiniciar el celular? Lo muestra la pantalla roja. */
+    fun needsReboot(): Boolean =
+        ZombieHealPolicy.needsReboot(Build.VERSION.SDK_INT, zombieSinceElapsed, SystemClock.elapsedRealtime())
+
     fun onProcessStart(context: Context) {
         Safe.guard("ZombieHealer.onProcessStart") {
             val ctx = context.applicationContext
@@ -135,6 +139,7 @@ object AccessibilityZombieHealer {
                 canWriteSecureSettings = canWriteSecureSettings(ctx),
                 lastToggleElapsed = lastToggleElapsed,
                 blockedReason = blockedReason(ctx, now),
+                sdk = Build.VERSION.SDK_INT,
             )
         )
         when (decision.action) {

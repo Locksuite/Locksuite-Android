@@ -217,6 +217,82 @@ test("per-device rate limit enforces 20/h", async () => {
   assert.ok(blocked.retryAfterSec > 0);
 });
 
+// ── B.173: un solo celular no puede dejar a toda la flota sin descargas ──
+const poolDb = () => makeFakeDb({
+  serverSecrets: { auroraPool: { a1: { email: "one@gmail.com", aasToken: "aas_et/1", enabled: true } } },
+});
+const ask = (db, deviceId, now, extra = {}) => dispenser.dispenseToken({ db, deviceId, now, GPlayClientClass: FakeGPlayClient, ...extra });
+
+test("B.173: el aviso de UN equipo no frena la cuenta; el de dos equipos distintos, sí", async () => {
+  const db = poolDb();
+  const t0 = 50_000_000;
+  const acct = () => db.root.serverSecrets.auroraPool.a1;
+  const report = (deviceId, now) => dispenser.reportDispenserFailure({ db, deviceId, accountSlot: "a1", httpStatus: 429, reason: "FDFE 429", now });
+
+  await ask(db, "devA", t0);
+  const r1 = await report("devA", t0 + 1000);
+  assert.deepStrictEqual(r1, { ok: true, cooled: false });
+  assert.ok(!(acct().cooldownUntil > 0), "un solo equipo no puede dejar la cuenta en descanso");
+  assert.ok(/HTTP 429/.test(acct().lastError), "el error queda anotado para el panel");
+  assert.strictEqual((await ask(db, "devB", t0 + 2000)).ok, true, "los demás siguen descargando");
+
+  // El mismo equipo insistiendo sigue contando como uno.
+  for (let i = 0; i < 5; i++) { await ask(db, "devA", t0 + 3000 + i * 10); await report("devA", t0 + 3005 + i * 10); }
+  assert.ok(!(acct().cooldownUntil > 0));
+
+  await ask(db, "devB", t0 + 5000);
+  assert.strictEqual((await report("devB", t0 + 6000)).cooled, true);
+  assert.ok(acct().cooldownUntil > t0 + 6000);
+  assert.strictEqual((await ask(db, "devC", t0 + 7000)).code, "ALL_COOLDOWN");
+});
+
+test("B.173: avisos inventados se ignoran (cuenta que no se le entregó, repetidos o viejos)", async () => {
+  const db = poolDb();
+  const t0 = 60_000_000;
+  const acct = () => db.root.serverSecrets.auroraPool.a1;
+  // Equipos que nunca pidieron nada:
+  for (const id of ["x1", "x2", "x3"]) {
+    assert.strictEqual((await dispenser.reportDispenserFailure({ db, deviceId: id, accountSlot: "a1", httpStatus: 401, now: t0 })).ignored, true);
+  }
+  assert.strictEqual(acct().cooldownUntil, undefined);
+  // Una entrega sirve para un solo aviso, y no para otra cuenta ni después de vencida.
+  await ask(db, "devA", t0);
+  assert.strictEqual((await dispenser.reportDispenserFailure({ db, deviceId: "devA", accountSlot: "otra", httpStatus: 429, now: t0 + 1 })).ignored, true);
+  assert.strictEqual((await dispenser.reportDispenserFailure({ db, deviceId: "devA", accountSlot: "a1", httpStatus: 429, now: t0 + 2 })).cooled, false);
+  assert.strictEqual((await dispenser.reportDispenserFailure({ db, deviceId: "devA", accountSlot: "a1", httpStatus: 429, now: t0 + 3 })).ignored, true);
+  await ask(db, "devB", t0);
+  assert.strictEqual((await dispenser.reportDispenserFailure({ db, deviceId: "devB", accountSlot: "a1", httpStatus: 429, now: t0 + 3 * 3600_000 })).ignored, true);
+});
+
+test("B.173: un corte de red del servidor no castiga la cuenta; una credencial rechazada, sí", async () => {
+  const db = poolDb();
+  const acct = () => db.root.serverSecrets.auroraPool.a1;
+  FakeGPlayClient.failEmails.set("one@gmail.com", "fetch failed: ETIMEDOUT");
+  const r1 = await ask(db, "devA", 70_000_000);
+  assert.strictEqual(r1.code, "DISPENSER_FAILED");
+  assert.ok(!(acct().cooldownUntil > 0));
+  FakeGPlayClient.failEmails.clear();
+  assert.strictEqual((await ask(db, "devA", 70_001_000)).ok, true, "al volver la red, vuelve a andar en el acto");
+
+  FakeGPlayClient.failEmails.set("one@gmail.com", "Autenticación Play rechazada: BadAuthentication");
+  await ask(db, "devA", 70_002_000, { forceRefresh: true });
+  assert.ok(acct().cooldownUntil > 70_002_000);
+});
+
+test("B.173: avisar una falla no le gasta el cupo de descargas al equipo, y lo vencido se limpia", async () => {
+  const db = poolDb();
+  let t = 80_000_000;
+  for (let i = 0; i < dispenser.DEVICE_MAX_PER_HOUR; i++) {
+    assert.strictEqual((await ask(db, "devA", ++t)).ok, true, "pedido " + i);
+    await dispenser.reportDispenserFailure({ db, deviceId: "devA", accountSlot: "a1", httpStatus: 403, now: ++t });
+  }
+  await ask(db, "devB", t + 25 * 3600_000);
+  const out = await dispenser.pruneDispenserBookkeeping(db, t + 25 * 3600_000 + 1);
+  assert.ok(out.deleted >= 2);
+  assert.deepStrictEqual(Object.keys(db.root.serverSecrets.dispenserLimits), ["devB"]);
+  assert.deepStrictEqual(Object.keys(db.root.serverSecrets.dispenserGrants), ["devB"]);
+});
+
 (async () => {
   for (const fn of tests) await fn();
   if (!process.exitCode) console.log(`OK (${pass} pruebas)`);

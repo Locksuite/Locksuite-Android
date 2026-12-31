@@ -21,6 +21,7 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.os.UserManager
 import androidx.annotation.RequiresApi
+import com.ejemplo.locksuite.util.NetworkFacts
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,7 +91,7 @@ internal object DiagCollector {
         }
         DiagStore.putLong("exit_cursor", fresh.maxOf { it.at })
         // 19/11/2026 (B.125, T2.4): ¿cuánto estuvo LockSuite sin proceso desde esa muerte?
-        try { recordOutage(fresh.maxByOrNull { it.at }) } catch (_: Throwable) { }
+        try { recordOutage(fresh.filter { it.process.isEmpty() }.maxByOrNull { it.at }) } catch (_: Throwable) { }
     }
 
     /**
@@ -133,14 +134,19 @@ internal object DiagCollector {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun readExits(ctx: Context, max: Int): List<DiagExits.Record> {
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
-        val infos = am.getHistoricalProcessExitReasons(ctx.packageName, 0, max) ?: return emptyList()
-        return infos.map { info ->
+        // Todos (Android guarda 16) y recién después el tope: en el historial hay cierres que no son nuestros.
+        val infos = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 0) ?: return emptyList()
+        val crashes = DiagLog.crashTimes()
+        return infos.asSequence().mapNotNull { info ->
+            val process = DiagExits.processOf(info.processName, ctx.packageName) ?: return@mapNotNull null
+            if (!DiagExits.isWorthKeeping(process, info.reason)) return@mapNotNull null
+            val reason = if (process.isEmpty()) DiagExits.realReason(info.reason, info.timestamp, crashes) else info.reason
             val trace = if (info.reason == ApplicationExitInfo.REASON_ANR) readAnrHead(info) else null
             DiagExits.Record(
-                info.timestamp, info.reason, info.importance, info.status,
-                info.pss, info.rss, info.description, trace
+                info.timestamp, reason, info.importance, info.status,
+                info.pss, info.rss, info.description, trace, process
             )
-        }
+        }.take(max).toList()
     }
 
     /**
@@ -377,7 +383,12 @@ internal object DiagCollector {
     private fun networkState(ctx: Context): String {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val net = cm.activeNetwork ?: return "sin red activa"
-        val caps = cm.getNetworkCapabilities(net) ?: return "red activa sin datos"
+        val caps = try {
+            cm.getNetworkCapabilities(net)
+        } catch (e: SecurityException) {
+            val facts = NetworkFacts.of(cm, net)
+            return "${facts?.transport?.label ?: "red activa sin datos"} · Android no deja ver el resto: ${e.message}"
+        } ?: return "red activa sin datos"
         val transports = buildList {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("Wi-Fi")
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("datos móviles")
@@ -403,7 +414,8 @@ internal object DiagCollector {
     private fun exitsSectionApi30(ctx: Context): String {
         val list = readExits(ctx, 10).sortedByDescending { it.at }
         if (list.isEmpty()) return "El sistema no registra cierres recientes del proceso de LockSuite."
-        val sb = StringBuilder("Resumen: ").append(DiagExits.summary(list)).append('\n')
+        val own = DiagExits.summary(list.filter { it.process.isEmpty() }).ifEmpty { "el proceso principal no se cerró" }
+        val sb = StringBuilder("Resumen: ").append(own).append('\n')
         for (r in list) {
             sb.append("• ").append(fmtTime(r.at)).append(" · ").append(DiagExits.describe(r)).append('\n')
         }

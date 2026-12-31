@@ -12,7 +12,12 @@ object IpPacketParser {
         val destIp: InetAddress,
         val destPort: Int,
         val payload: ByteArray,
-        val isIpv6: Boolean = false
+        val isIpv6: Boolean = false,
+        /**
+         * Por dónde contestar cuando la consulta no llegó por UDP (DNS por TCP, ver
+         * [TunnelPacketResponder]). `null` = lo normal: un datagrama UDP de vuelta al túnel.
+         */
+        val reply: ((ByteArray) -> Unit)? = null
     )
 
     /**

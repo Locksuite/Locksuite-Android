@@ -97,6 +97,10 @@ object WirelessDebugLocator {
             when {
                 msg.contains("eaddrinuse") || msg.contains("already in use") -> true
                 msg.contains("eaddrnotavail") || msg.contains("cannot assign") -> false
+                // Equipo sin IPv6: que no se pueda usar `::1` no dice nada del puerto. Sin esto,
+                // ahí figuraban ocupados todos.
+                msg.contains("eafnosupport") || msg.contains("not supported") ||
+                    msg.contains("protocol family unavailable") -> false
                 msg.contains("eacces") || msg.contains("permission denied") -> true
                 else -> true
             }

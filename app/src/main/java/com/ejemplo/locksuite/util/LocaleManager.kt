@@ -25,7 +25,6 @@ object LocaleManager {
         "active_protection" to mapOf("es" to "Protección Activa", "en" to "Active Protection", "he" to "הגנה פעילה"),
         "enter_pin" to mapOf("es" to "Ingrese PIN de Administrador", "en" to "Enter Administrator PIN", "he" to "נא להזין קוד מנהל"),
         "incorrect_pin" to mapOf("es" to "PIN incorrecto. Intentos restantes: ", "en" to "Incorrect PIN. Remaining attempts: ", "he" to "קוד שגוי. ניסיונות נותרים: "),
-        "device_locked_5m" to mapOf("es" to "Dispositivo bloqueado por 5 minutos", "en" to "Device blocked for 5 minutes", "he" to "המכשיר חסום ל-5 דקות"),
         "try_again_in" to mapOf("es" to "Intente nuevamente en ", "en" to "Try again in ", "he" to "נא לנסות שוב בעוד "),
         "entry_blocked" to mapOf("es" to "Entrada bloqueada por seguridad", "en" to "Entry blocked for security", "he" to "הכניסה חסומה מטעמי אבטחה"),
         "settings" to mapOf("es" to "Configuración", "en" to "Settings", "he" to "הגדרות"),
@@ -103,9 +102,21 @@ object LocaleManager {
         "block_acc_zombie_title" to mapOf("es" to "Servicio detenido por el sistema", "en" to "Service halted by system", "he" to "שירות הופסק על ידי המערכת"),
         // 7/11/2026 (B.112): primero avisa que se repara solo (util/AccessibilityZombieHealer.kt).
         "block_acc_zombie_desc" to mapOf(
-            "es" to "Android detuvo el servicio tras reiniciar el celular (en Ajustes figura como 'Activado', pero el sistema no lo está ejecutando).\n\nLockSuite lo está reparando solo: puede tardar unos 5 minutos y la app se reinicia sola. No hace falta hacer nada.\n\nSi a los 10 minutos esta pantalla sigue:\n1. Toque 'Ir a Ajustes' abajo.\n2. Busque LockSuite MDM y apague el interruptor.\n3. Vuelva a encenderlo.",
-            "en" to "Android halted the service after restarting the phone (it appears 'On' in Settings, but the system is not running it).\n\nLockSuite is repairing it automatically: it may take about 5 minutes and the app restarts by itself. You do not need to do anything.\n\nIf this screen is still here after 10 minutes:\n1. Tap 'Go to Settings' below.\n2. Find LockSuite MDM and turn the switch OFF.\n3. Turn it back ON.",
-            "he" to "מערכת אנדרואיד עצרה את השירות לאחר הפעלה מחדש (בהגדרות מופיע כ'מופעל', אך המערכת אינה מריצה אותו).\n\nLockSuite מתקן זאת באופן אוטומטי: זה עשוי לקחת כ-5 דקות והאפליקציה תופעל מחדש מעצמה. אין צורך לעשות דבר.\n\nאם המסך הזה עדיין מופיע אחרי 10 דקות:\n1. לחץ על 'עבור להגדרות' למטה.\n2. מצא את LockSuite MDM וכבה את המתג.\n3. הפעל אותו שוב."
+            "es" to "Android detuvo el servicio tras reiniciar el celular (en Ajustes figura como 'Activado', pero el sistema no lo está ejecutando).\n\nLockSuite lo está reparando solo: puede tardar unos 5 minutos y la app se reinicia sola. No hace falta hacer nada.\n\nSi a los 10 minutos esta pantalla sigue:\n1. Toque 'Ir a Ajustes' abajo.\n2. Busque LockSuite MDM y apague el interruptor.\n3. Vuelva a encenderlo.\n4. Si sigue igual, reinicie el celular.",
+            "en" to "Android halted the service after restarting the phone (it appears 'On' in Settings, but the system is not running it).\n\nLockSuite is repairing it automatically: it may take about 5 minutes and the app restarts by itself. You do not need to do anything.\n\nIf this screen is still here after 10 minutes:\n1. Tap 'Go to Settings' below.\n2. Find LockSuite MDM and turn the switch OFF.\n3. Turn it back ON.\n4. If nothing changes, restart the phone.",
+            "he" to "מערכת אנדרואיד עצרה את השירות לאחר הפעלה מחדש (בהגדרות מופיע כ'מופעל', אך המערכת אינה מריצה אותו).\n\nLockSuite מתקן זאת באופן אוטומטי: זה עשוי לקחת כ-5 דקות והאפליקציה תופעל מחדש מעצמה. אין צורך לעשות דבר.\n\nאם המסך הזה עדיין מופיע אחרי 10 דקות:\n1. לחץ על 'עבור להגדרות' למטה.\n2. מצא את LockSuite MDM וכבה את המתג.\n3. הפעל אותו שוב.\n4. אם זה לא עזר, הפעל מחדש את הטלפון."
+        ),
+        // 31/12/2026 (B.173): Android 7 a 9, donde solo se arregla reiniciando (util/ZombieHealPolicy.kt).
+        "block_acc_reboot_desc" to mapOf(
+            "es" to "Android no volvió a encender el servicio de LockSuite (en Ajustes figura como 'Activado', pero el sistema no lo está ejecutando).\n\nSe arregla reiniciando el celular: toque el botón de abajo. No se borra nada.",
+            "en" to "Android did not start the LockSuite service again (it appears 'On' in Settings, but the system is not running it).\n\nRestarting the phone fixes it: tap the button below. Nothing is erased.",
+            "he" to "מערכת אנדרואיד לא הפעילה שוב את השירות של LockSuite (בהגדרות מופיע כ'מופעל', אך המערכת אינה מריצה אותו).\n\nהפעלה מחדש של הטלפון פותרת את זה: לחץ על הכפתור למטה. שום דבר לא נמחק."
+        ),
+        "block_acc_reboot_btn" to mapOf("es" to "Reiniciar el celular", "en" to "Restart the phone", "he" to "הפעל מחדש את הטלפון"),
+        "block_acc_reboot_fail" to mapOf(
+            "es" to "No se pudo reiniciar. Si está en una llamada, termínela y vuelva a tocar, o use el botón de encendido.",
+            "en" to "Could not restart. If you are on a call, end it and tap again, or use the power button.",
+            "he" to "לא ניתן להפעיל מחדש. אם אתה בשיחה, סיים אותה ולחץ שוב, או השתמש בכפתור ההפעלה."
         ),
         "block_acc_btn" to mapOf("es" to "Ir a Ajustes", "en" to "Go to Settings", "he" to "עבור להגדרות"),
         "emerg_title" to mapOf("es" to "MENÚ DE EMERGENCIA MDM", "en" to "MDM EMERGENCY MENU", "he" to "תפריט חירום MDM"),
@@ -122,6 +133,16 @@ object LocaleManager {
         // EmergencyActivity por consistencia)
         "emergency_call" to mapOf("es" to "Llamada de Emergencia", "en" to "Emergency Call", "he" to "שיחת חירום")
     )
+
+    /** «Demasiados intentos. Probá de nuevo en N min.», con los minutos que faltan de verdad (hacia arriba). */
+    fun lockedForMinutes(remainingMs: Long): String {
+        val min = ((remainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+        return when (lang) {
+            "he" -> "יותר מדי ניסיונות. נסה שוב בעוד $min דקות"
+            "en" -> "Too many attempts. Try again in $min min"
+            else -> "Demasiados intentos. Probá de nuevo en $min min"
+        }
+    }
 
     fun t(key: String): String {
         val entry = translations[key] ?: return key

@@ -30,6 +30,24 @@ class DomainRuleManager(
         )
 
         /**
+         * Leer los cuatro conjuntos, cambiarlos y guardarlos es una sola operación. Dos órdenes del
+         * panel que entran juntas (una por FCM y otra por el buzón) corren en hilos distintos y cada
+         * una con su propio `DomainRuleManager`: sin este candado la segunda pisaba a la primera.
+         */
+        private val writeLock = Any()
+
+        /**
+         * Hosts que Mercado Pago usa para iniciar sesión y para su captcha (B.71 / B.72). Un BLOCK
+         * normal sobre ellos se retira solo en cada carga, porque deja la app sin poder entrar y
+         * diciendo «No hay internet».
+         */
+        internal val LOGIN_HOSTS_NOT_BLOCKABLE = setOf(
+            "mobile.mercadolibre.com", "mobile.mercadolibre.com.ar",
+            "login-mobile.mercadolibre.com",
+            "www.mercadolibre.com", "www.mercadolibre.com.ar"
+        )
+
+        /**
          * Extrae en un único paso ligero los conjuntos de dominios permitidos y bloqueados
          * desde `SharedPreferences` (para Capa 3 IAB/WebView sin allocar en cada evento).
          */
@@ -77,31 +95,49 @@ class DomainRuleManager(
         (prefs().getStringSet(key, emptySet()) ?: emptySet()).toMutableSet()
 
     /** Carga las reglas desde SharedPreferences y actualiza el engine. */
-    fun loadRules() {
-        // ── Saneamiento B.71 / B.72 ──
-        // Si versiones anteriores guardaron los hosts de autenticación o captcha
-        // de Mercado Pago en la lista de bloqueados personalizados, removerlos del disco
-        val staleBlocked = listOf(
-            "mobile.mercadolibre.com", "mobile.mercadolibre.com.ar",
-            "login-mobile.mercadolibre.com",
-            "www.mercadolibre.com", "www.mercadolibre.com.ar"
-        )
-        val currentBlocked = readSet(KEY_BLOCKED)
-        var changed = false
-        for (stale in staleBlocked) {
-            if (currentBlocked.remove(normalizeDomain(stale))) {
-                changed = true
-            }
-        }
-        if (changed) {
-            prefs().edit().putStringSet(KEY_BLOCKED, currentBlocked).apply()
-        }
+    fun loadRules() = synchronized(writeLock) {
+        repairStoredRules()
 
         val map = mutableMapOf<String, RuleType>()
         for ((type, key) in KEY_BY_TYPE) {
             for (d in readSet(key)) map[normalizeDomain(d)] = type
         }
+        // Dentro del candado: si dos cargas se cruzan, la que publica última tiene que ser la que
+        // leyó última. Si no, el motor podía quedarse sin la regla recién guardada.
         engine.updateRules(map)
+    }
+
+    /**
+     * Arregla lo que versiones anteriores dejaron guardado:
+     *  - los hosts de autenticación o captcha de Mercado Pago en la lista de bloqueados (B.71 / B.72);
+     *  - reglas pegadas como dirección entera (`https://ejemplo.com/x`), que figuraban puestas y no
+     *    coincidían con nada (B.173). Pasan a ser la regla del dominio que se quiso poner, salvo
+     *    que ese dominio ya tenga una propia, que es la que vale.
+     */
+    private fun repairStoredRules() {
+        val sets = KEY_BY_TYPE.mapValues { (_, key) -> readSet(key) }
+        val touched = HashSet<RuleType>()
+        for ((type, set) in sets) {
+            for (entry in set.toList()) {
+                val fixed = DomainRuleInput.clean(entry, type).domain ?: continue
+                if (fixed == entry) continue
+                set.remove(entry)
+                if (sets.values.none { fixed in it }) set.add(fixed)
+                touched.add(type)
+            }
+        }
+        if (sets.getValue(RuleType.BLOCK).removeAll(LOGIN_HOSTS_NOT_BLOCKABLE)) touched.add(RuleType.BLOCK)
+        if (touched.isNotEmpty()) {
+            val editor = prefs().edit()
+            for (type in touched) editor.putStringSet(KEY_BY_TYPE.getValue(type), sets.getValue(type))
+            editor.apply()
+        }
+    }
+
+    /** Qué pasó con una regla: o quedó guardada (y con qué dominio), o por qué no. */
+    sealed class RuleResult {
+        data class Saved(val domain: String) : RuleResult()
+        data class Rejected(val reason: String) : RuleResult()
     }
 
     /**
@@ -112,30 +148,46 @@ class DomainRuleManager(
      * que la VPN este corriendo: antes, si esta era la UNICA politica activa
      * (sin webview bloqueado, sin adblock, sin gifs), la regla quedaba
      * guardada pero nunca se aplicaba hasta el proximo reinicio del equipo.
+     *
+     * 30/12/2026 (B.173): el dominio se limpia acá, para todos los que llaman, y la función
+     * contesta. Una regla que no se guardó ya no puede pasar por una regla puesta.
      */
-    fun setRule(domain: String, rule: RuleType) {
-        val normalized = normalizeDomain(domain)
-        val editor = prefs().edit()
-        for ((type, key) in KEY_BY_TYPE) {
-            val set = readSet(key)
-            if (type == rule) set.add(normalized) else set.remove(normalized)
-            editor.putStringSet(key, set)
+    fun setRule(domain: String, rule: RuleType, typedByHand: Boolean = false): RuleResult {
+        val cleaned = DomainRuleInput.clean(domain, rule, typedByHand)
+        val normalized = cleaned.domain
+            ?: return RuleResult.Rejected(cleaned.error ?: "Ese dominio no es válido.")
+        if (rule == RuleType.BLOCK && normalized in LOGIN_HOSTS_NOT_BLOCKABLE) {
+            return RuleResult.Rejected(
+                "$normalized lo usa Mercado Pago para iniciar sesión: con un bloqueo normal la app deja de entrar. " +
+                    "Si igual lo querés cerrar, usá «Forzar bloqueo»."
+            )
         }
-        editor.apply()
+        synchronized(writeLock) {
+            val editor = prefs().edit()
+            for ((type, key) in KEY_BY_TYPE) {
+                val set = readSet(key)
+                if (type == rule) set.add(normalized) else set.remove(normalized)
+                editor.putStringSet(key, set)
+            }
+            editor.apply()
+        }
         loadRules() // Recarga atomica del Trie
         refreshVpnState()
         syncChromePolicy()
+        return RuleResult.Saved(normalized)
     }
 
     fun clearRule(domain: String) {
         val normalized = normalizeDomain(domain)
-        val editor = prefs().edit()
-        for (key in KEY_BY_TYPE.values) {
-            val set = readSet(key)
-            set.remove(normalized)
-            editor.putStringSet(key, set)
+        synchronized(writeLock) {
+            val editor = prefs().edit()
+            for (key in KEY_BY_TYPE.values) {
+                val set = readSet(key)
+                set.removeAll { normalizeDomain(it) == normalized }
+                editor.putStringSet(key, set)
+            }
+            editor.apply()
         }
-        editor.apply()
         loadRules()
         refreshVpnState()
         syncChromePolicy()

@@ -131,6 +131,26 @@ class BootReceiver : BroadcastReceiver() {
             com.ejemplo.locksuite.util.ReconcileScheduler.request(
                 context, "broadcast $action", startup = true, afterBoot = true
             )
+
+            // 3. Si LockSuite se actualizó con su pantalla de inicio adelante (o con el kiosco
+            //    encendido y el sistema lo soltó al matar el proceso), volver a abrirla y re-anclar.
+            if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                val appCtx = context.applicationContext
+                Thread({
+                    try {
+                        val pm = PolicyManager(appCtx)
+                        pm.restoreKosherLauncherAfterUpdateIfNeeded()
+                        Thread.sleep(1_500L)
+                        if (pm.isKosherLauncherEnabled() && !pm.isLockSuiteSuspended() &&
+                            !com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.isCurrentlyInFront()
+                        ) {
+                            pm.restoreKosherLauncherAfterUpdateIfNeeded()
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("BootReceiver", "restoreKosherLauncherAfterUpdateIfNeeded: ${e.message}")
+                    }
+                }, "LockSuite-RestoreLauncher").start()
+            }
         }
     }
 
@@ -172,6 +192,7 @@ class BootReceiver : BroadcastReceiver() {
                 }
 
                 val isVpnConfigBlocked = prefs?.getBoolean(android.os.UserManager.DISALLOW_CONFIG_VPN, false) ?: false
+                val hasInternetCut = prefs?.getBoolean(com.ejemplo.locksuite.mdm.InternetCutPolicy.PREF_KEY, false) == true
                 val hasAdBlocking = prefs?.getBoolean("global_ad_blocking", false) ?: false
                 val hasHageziLists = prefs?.getBoolean(com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_DOH_BYPASS, false) == true ||
                     prefs?.getBoolean(com.ejemplo.locksuite.mdm.HageziListsPolicy.PREF_NSFW, false) == true ||
@@ -240,7 +261,7 @@ class BootReceiver : BroadcastReceiver() {
                     false
                 }
 
-                isVpnConfigBlocked || hasAdBlocking || hasHageziLists || hasGifsBlocked || hasMapsImagesBlocked ||
+                isVpnConfigBlocked || hasInternetCut || hasAdBlocking || hasHageziLists || hasGifsBlocked || hasMapsImagesBlocked ||
                     hasWaMediaStrict || hasWaMediaBalanced || hasMlClipsBlocked ||
                     hasSheinImagesBlocked || hasAliExpressImagesBlocked ||
                     hasSpotifyImagesBlocked || hasCookidooImagesBlocked ||

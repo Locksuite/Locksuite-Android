@@ -184,11 +184,13 @@ await check("trustedAdmins: ... y la copia de info/", remove(ref(adm, "devices/D
 await check("trustedAdmins: el celular sigue escribiendo el resto de su info", update(ref(dev7, "devices/D7"), { "info/model": "SM-A065M", ownerUid: "devD7", lastSeen: serverTimestamp() }), true);
 
 // ── B.131: integridad de appPolicy, playStoreExtras, allowedPackages y pendingCommands ──
-await check("B.131: cel NO puede escribir su appPolicy", set(ref(dev, "devices/D1/appPolicy/com_waze"), "allow"), false);
-await check("B.131: cel NO puede escribir su playStoreExtras", set(ref(dev, "devices/D1/playStoreExtras/com_waze"), { status: "allow" }), false);
-await check("B.131: cel NO puede escribir su allowedPackages", set(ref(dev, "devices/D1/allowedPackages"), ["com.evil"]), false);
-await check("B.131: cel NO puede escribir info/allowedPackages", set(ref(dev, "devices/D1/info/allowedPackages"), ["com.evil"]), false);
-await check("B.131: cel NO puede crear pendingCommands", set(ref(dev, "devices/D1/pendingCommands/c2"), { command: "UNBLOCK_WIFI" }), false);
+// OJO: más arriba D1 quedó RE-VINCULADO a "devA2". El celular dueño es `devReinst`: con `dev` (el uid
+// viejo) estos ataques salían "denegados" por no ser el dueño, sin probar la regla que se quiere probar.
+await check("B.131: cel NO puede escribir su appPolicy", set(ref(devReinst, "devices/D1/appPolicy/com_waze"), "allow"), false);
+await check("B.131: cel NO puede escribir su playStoreExtras", set(ref(devReinst, "devices/D1/playStoreExtras/com_waze"), { status: "allow" }), false);
+await check("B.131: cel NO puede escribir su allowedPackages", set(ref(devReinst, "devices/D1/allowedPackages"), ["com.evil"]), false);
+await check("B.131: cel NO puede escribir info/allowedPackages", set(ref(devReinst, "devices/D1/info/allowedPackages"), ["com.evil"]), false);
+await check("B.131: cel NO puede crear pendingCommands", set(ref(devReinst, "devices/D1/pendingCommands/c2"), { command: "UNBLOCK_WIFI" }), false);
 await check("B.131: admin NO puede inyectar pendingCommands directo", set(ref(adm, "devices/D1/pendingCommands/c2"), { command: "UNBLOCK_WIFI" }), false);
 await check("B.131: admin SÍ escribe playStoreExtras", set(ref(adm, "devices/D1/playStoreExtras/com_waze"), { status: "allow" }), true);
 await check("B.131: admin SÍ escribe allowedPackages", set(ref(adm, "devices/D1/allowedPackages"), ["com.waze"]), true);
@@ -199,6 +201,9 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   const db = ctx.database();
   await set(ref(db, "serverSecrets/aurora"), { mode: "aas", email: "b@example.com", aasToken: "secret" });
   await set(ref(db, "auroraStore/packages/com_waze"), { packageName: "com.waze", versionCode: 100 });
+  await set(ref(db, "auroraStore/meta"), { lastScheduledRunAt: 1, legacyPoolStats: { useCount: 3 } });
+  await set(ref(db, "auroraStore/deviceSyncLimits/D1"), [1, 2]);
+  await set(ref(db, "auroraStore/deviceMissingSyncLimits/D1"), [1]);
 });
 await check("B.132: serverSecrets NO lo lee admin", get(ref(adm, "serverSecrets/aurora")), false);
 await check("B.132: serverSecrets NO lo lee celular", get(ref(dev, "serverSecrets/aurora")), false);
@@ -208,19 +213,32 @@ await check("B.132: auroraStore SÍ lo lee admin", get(ref(adm, "auroraStore/pac
 await check("B.132: auroraStore NO lo escribe admin (solo Functions)", set(ref(adm, "auroraStore/packages/com_waze"), { evil: true }), false);
 await check("B.132: auroraStore NO lo escribe celular", set(ref(dev, "auroraStore/packages/com_waze"), { evil: true }), false);
 
+// ── B.173: la lista de identificadores de equipos ya no es pública ──
+// `auroraStore` se leía ENTERO sin sesión, y ahí adentro quedan los topes por equipo: con esa lista
+// cualquiera sabía el deviceId de cada celular (y con el deviceId se puede pedir la re-vinculación).
+await check("B.173: el celular lee la lista entera de paquetes", get(ref(dev, "auroraStore/packages")), true);
+await check("B.173: la ficha de la Tienda se lee sin sesión (como antes)", get(ref(anon, "auroraStore/packages/com_waze")), true);
+await check("B.173 ATAQUE: sin sesión NO lee auroraStore entero", get(ref(anon, "auroraStore")), false);
+await check("B.173 ATAQUE: un celular NO lee auroraStore entero", get(ref(dev, "auroraStore")), false);
+await check("B.173 ATAQUE: sin sesión NO saca los identificadores (deviceSyncLimits)", get(ref(anon, "auroraStore/deviceSyncLimits")), false);
+await check("B.173 ATAQUE: un celular NO saca los identificadores (deviceMissingSyncLimits)", get(ref(evil, "auroraStore/deviceMissingSyncLimits")), false);
+await check("B.173 ATAQUE: un celular NO lee el estado de la cuenta de Google (meta)", get(ref(dev, "auroraStore/meta")), false);
+await check("B.173: el panel lee auroraStore/meta", get(ref(adm, "auroraStore/meta")), true);
+await check("B.173: el panel lee auroraStore/packages", get(ref(adm, "auroraStore/packages")), true);
+
 // ── B.135: lista blanca por dispositivo (deviceWhitelists / deviceWhitelistBackups) ──
 await check("B.135: admin lee y escribe deviceWhitelists/D1", set(ref(adm, "deviceWhitelists/D1"), { globalAllow: ["waze.com"], globalBlock: [], updatedAt: 1 }), true);
 await check("B.135: admin lee deviceWhitelists/D1", get(ref(adm, "deviceWhitelists/D1")), true);
-await check("B.135: cel dueño lee su deviceWhitelists/D1", get(ref(dev, "deviceWhitelists/D1")), true);
-await check("B.135: cel dueño escribe su deviceWhitelists/D1", set(ref(dev, "deviceWhitelists/D1"), { globalAllow: ["waze.com"], globalBlock: [], updatedAt: 2 }), true);
-await check("B.135: cel dueño NO puede borrar raíz deviceWhitelists/D1", remove(ref(dev, "deviceWhitelists/D1")), false);
-await check("B.135: cel dueño NO lee deviceWhitelists/D4", get(ref(dev, "deviceWhitelists/D4")), false);
-await check("B.135: cel dueño NO escribe deviceWhitelists/D4", set(ref(dev, "deviceWhitelists/D4"), { evil: true }), false);
+await check("B.135: cel dueño lee su deviceWhitelists/D1", get(ref(devReinst, "deviceWhitelists/D1")), true);
+await check("B.135: cel dueño escribe su deviceWhitelists/D1", set(ref(devReinst, "deviceWhitelists/D1"), { globalAllow: ["waze.com"], globalBlock: [], updatedAt: 2 }), true);
+await check("B.135: cel dueño NO puede borrar raíz deviceWhitelists/D1", remove(ref(devReinst, "deviceWhitelists/D1")), false);
+await check("B.135: cel dueño NO lee deviceWhitelists/D4", get(ref(devReinst, "deviceWhitelists/D4")), false);
+await check("B.135: cel dueño NO escribe deviceWhitelists/D4", set(ref(devReinst, "deviceWhitelists/D4"), { evil: true }), false);
 await check("B.135: ajeno NO lee ni escribe deviceWhitelists/D1", get(ref(evil, "deviceWhitelists/D1")), false);
 await check("B.135: ajeno NO escribe deviceWhitelists/D1", set(ref(evil, "deviceWhitelists/D1"), { evil: true }), false);
 await check("B.135: anon NO lee deviceWhitelists/D1", get(ref(anon, "deviceWhitelists/D1")), false);
 await check("B.135: admin escribe y borra deviceWhitelistBackups/D1", set(ref(adm, "deviceWhitelistBackups/D1/b1"), { createdAt: 1, text: "x" }), true);
-await check("B.135: cel dueño lee y escribe deviceWhitelistBackups/D1", set(ref(dev, "deviceWhitelistBackups/D1/b2"), { createdAt: 2, text: "y" }), true);
+await check("B.135: cel dueño lee y escribe deviceWhitelistBackups/D1", set(ref(devReinst, "deviceWhitelistBackups/D1/b2"), { createdAt: 2, text: "y" }), true);
 await check("B.135: ajeno NO lee deviceWhitelistBackups/D1", get(ref(evil, "deviceWhitelistBackups/D1")), false);
 await check("B.135: admin borra deviceWhitelists/D1 y backups al eliminar equipo", remove(ref(adm, "deviceWhitelists/D1")), true);
 await check("B.135: admin borra deviceWhitelistBackups/D1", remove(ref(adm, "deviceWhitelistBackups/D1")), true);

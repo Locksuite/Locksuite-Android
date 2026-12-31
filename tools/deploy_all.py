@@ -286,6 +286,9 @@ def check_gitlab_ssh_dry_run() -> bool:
 
 
 def run_prechecks() -> None:
+    # El «control remoto» de la prueba en emulador (tools/emulador) nunca puede ir en la app publicada.
+    if any((REPO_ROOT / "app" / "src").rglob("EmuDriver.kt")):
+        raise RuntimeError("Hay un EmuDriver.kt en app/src: es de la prueba en emulador. Borrá app/src/release y volvé a intentar.")
     print("Ejecutando chequeos de sincronía, JS y pruebas unitarias...")
     for args_list in PY_CHECKS:
         if (REPO_ROOT / args_list[0]).is_file():

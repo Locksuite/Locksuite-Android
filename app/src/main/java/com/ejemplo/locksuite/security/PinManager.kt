@@ -476,22 +476,86 @@ object PinManager {
         val count: String,
         val time: String,
         val elapsed: String,
-        val boot: String
+        val boot: String,
+        /** Bloqueos seguidos sin un acierto en el medio. Ver [lockoutDurationMs]. */
+        val rounds: String
     )
 
     val PIN_LOCKOUT = LockoutKeys(
         count = Constants.LOCKOUT_COUNT_KEY,
         time = Constants.LOCKOUT_TIME_KEY,
         elapsed = Constants.LOCKOUT_ELAPSED_KEY,
-        boot = "lockout_boot_count"
+        boot = "lockout_boot_count",
+        rounds = Constants.LOCKOUT_ROUNDS_KEY
     )
 
     val SOS_LOCKOUT = LockoutKeys(
         count = "lockout_sos_count",
         time = "lockout_sos_timestamp",
         elapsed = "lockout_sos_elapsed_realtime",
-        boot = "lockout_sos_boot_count"
+        boot = "lockout_sos_boot_count",
+        rounds = "lockout_sos_rounds"
     )
+
+    /**
+     * Cuánto dura el bloqueo número [rounds] (1 = el primero): 5, 10, 20, 40 y 60 minutos.
+     *
+     * 30/12/2026 (B.173). Antes el bloqueo duraba siempre 5 minutos y al vencer la cuenta volvía
+     * a cero: 5 intentos cada 5 minutos son 1.440 por día, y con un teclado USB o Bluetooth que
+     * escriba solo, un PIN de 4 dígitos (10.000 combinaciones) caía en menos de una semana. Con la
+     * escalera son 120 por día en régimen. La cuenta de rondas la borra SOLO un acierto (o un
+     * cambio de PIN desde el panel): no vence por tiempo, para que adelantar el reloj no la borre.
+     * A quien se equivoca al tipear no le cambia nada: el primer bloqueo sigue siendo de 5 minutos.
+     */
+    internal fun lockoutDurationMs(rounds: Int): Long {
+        val doublings = (rounds - 1).coerceIn(0, 10)
+        return minOf(Constants.LOCKOUT_DURATION_MS shl doublings, Constants.LOCKOUT_MAX_DURATION_MS)
+    }
+
+    /** Resultado de un intento. Ver [tryPin] y [tryMasterPassword]. */
+    sealed class AttemptResult {
+        object Success : AttemptResult()
+        data class Wrong(val remainingAttempts: Int) : AttemptResult()
+        data class Locked(val remainingMs: Long) : AttemptResult()
+    }
+
+    private val attemptLock = Any()
+
+    /** Un intento de PIN de administrador, con el bloqueo por intentos incluido. Llamar fuera del hilo principal. */
+    fun tryPin(context: Context, inputPin: String): AttemptResult =
+        attempt(context, PIN_LOCKOUT) { verifyPin(context, inputPin) }
+
+    /** Lo mismo para el código de recuperación (comparte el contador con el PIN). */
+    fun tryMasterPassword(context: Context, input: String): AttemptResult =
+        attempt(context, PIN_LOCKOUT) { verifyMasterPassword(context, input) }
+
+    /**
+     * El ÚNICO camino para probar una credencial desde una pantalla. 30/12/2026 (B.173).
+     *
+     * Antes cada pantalla (ingreso, emergencia y re-autenticación) hacía por su cuenta «verificar,
+     * y si falla anotar», mirando si había bloqueo en una variable de la propia pantalla que se
+     * refresca cada 3 s: con dos pantallas abiertas se podía seguir probando sin que rigiera el
+     * bloqueo. Acá se mira el bloqueo guardado, se RESERVA el intento antes de calcular (si el
+     * proceso muere a mitad de camino, el intento ya quedó contado) y un acierto borra todo. Todo
+     * bajo el mismo candado: dos intentos a la vez se hacen uno detrás del otro.
+     */
+    private fun attempt(context: Context, keys: LockoutKeys, verify: () -> Boolean): AttemptResult =
+        synchronized(attemptLock) {
+            (getLockoutState(context, keys) as? LockoutState.Locked)?.let {
+                return AttemptResult.Locked(it.remainingMs)
+            }
+            val status = recordFailedAttempt(context, keys)
+            if (verify()) {
+                resetAttempts(context, keys)
+                return AttemptResult.Success
+            }
+            when (status) {
+                is LockoutStatus.Warning -> AttemptResult.Wrong(status.remainingAttempts)
+                LockoutStatus.LockedOut -> AttemptResult.Locked(
+                    (getLockoutState(context, keys) as? LockoutState.Locked)?.remainingMs ?: 0L
+                )
+            }
+        }
 
     private fun readBootCount(context: Context): Int {
         return try {
@@ -511,6 +575,7 @@ object PinManager {
         val editor = prefs.edit().putInt(keys.count, count)
         return if (count >= Constants.MAX_ATTEMPTS) {
             editor
+                .putInt(keys.rounds, prefs.getInt(keys.rounds, 0) + 1)
                 .putLong(keys.time, System.currentTimeMillis())
                 .putLong(keys.elapsed, android.os.SystemClock.elapsedRealtime())
                 .putInt(keys.boot, readBootCount(context))
@@ -547,7 +612,7 @@ object PinManager {
         val count = prefs.getInt(keys.count, 0)
         if (count < Constants.MAX_ATTEMPTS) return LockoutState.Open
 
-        val duration = Constants.LOCKOUT_DURATION_MS
+        val duration = lockoutDurationMs(prefs.getInt(keys.rounds, 1))
 
         val wallNow = System.currentTimeMillis()
         val lockWall = prefs.getLong(keys.time, 0L)
@@ -583,18 +648,23 @@ object PinManager {
         return if (remaining > 0) {
             LockoutState.Locked(remaining)
         } else {
-            resetAttempts(context, keys)
+            // Venció: hay intentos de nuevo, pero la cuenta de rondas NO se borra (el próximo
+            // bloqueo dura el doble). Eso solo lo hace un acierto, en resetAttempts().
+            clearLock(context, keys).commit()
             LockoutState.Open
         }
     }
 
-    fun resetAttempts(context: Context, keys: LockoutKeys = PIN_LOCKOUT) {
+    private fun clearLock(context: Context, keys: LockoutKeys): android.content.SharedPreferences.Editor =
         PrefsHelper.getEncryptedPrefs(context).edit()
             .remove(keys.count)
             .remove(keys.time)
             .remove(keys.elapsed)
             .remove(keys.boot)
-            .commit()
+
+    /** Borra los intentos fallidos y la escalera de bloqueos. Solo después de un acierto (o de un PIN nuevo). */
+    fun resetAttempts(context: Context, keys: LockoutKeys = PIN_LOCKOUT) {
+        clearLock(context, keys).remove(keys.rounds).commit()
     }
 
     /**

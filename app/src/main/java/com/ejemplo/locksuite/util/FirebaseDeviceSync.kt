@@ -196,37 +196,20 @@ object FirebaseDeviceSync {
         return try {
             val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
                 ?: return NetworkSnapshot("Desconocida", validated = false, cellularPresent = false)
-            var activePhysicalCaps: android.net.NetworkCapabilities? = null
-            cm.activeNetwork?.let { active ->
-                val caps = cm.getNetworkCapabilities(active)
-                if (caps != null && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
-                    activePhysicalCaps = caps
-                }
-            }
-            var fallbackCaps: android.net.NetworkCapabilities? = null
-            var cellularPresent = false
+            val active = cm.activeNetwork?.let { NetworkFacts.of(cm, it) }?.takeUnless { it.isVpn }
             @Suppress("DEPRECATION")
-            for (net in cm.allNetworks) {
-                val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                    cellularPresent = true
-                }
-                if (fallbackCaps == null ||
-                    (!fallbackCaps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-                ) {
-                    fallbackCaps = caps
-                }
-            }
-            val chosen = activePhysicalCaps ?: fallbackCaps
+            val withInternet = cm.allNetworks.mapNotNull { NetworkFacts.of(cm, it) }
+                .filter { !it.isVpn && it.hasInternet }
+            val cellularPresent = withInternet.any { it.transport == NetworkFacts.Transport.CELLULAR }
+            val chosen = active ?: withInternet.firstOrNull { it.validated } ?: withInternet.firstOrNull()
             if (chosen == null) {
-                NetworkSnapshot("Sin red", validated = false, cellularPresent = cellularPresent)
+                NetworkSnapshot("Sin red", validated = false, cellularPresent = false)
             } else {
-                val transport = NetworkForwarder.transportLabelForCaps(chosen)
-                val validated = chosen.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                NetworkSnapshot(transport, validated, cellularPresent || transport == "Datos móviles")
+                NetworkSnapshot(
+                    chosen.transport.label,
+                    chosen.validated,
+                    cellularPresent || chosen.transport == NetworkFacts.Transport.CELLULAR
+                )
             }
         } catch (_: Exception) {
             NetworkSnapshot("Desconocida", validated = false, cellularPresent = false)
@@ -889,6 +872,9 @@ object FirebaseDeviceSync {
 
     fun syncDeviceInfo(context: Context) {
         if (isSyncBlocked(context)) return
+        // Enumera todas las apps y arma ~80 campos: desde la pantalla (un interruptor del panel) va por la
+        // cola, que además junta varios cambios seguidos en uno solo.
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return requestSync(context)
         val policyManager = PolicyManager(context)
         val tempInstall = com.ejemplo.locksuite.mdm.TempInstallWindowManager.statusForSync(context)
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
@@ -1258,7 +1244,7 @@ object FirebaseDeviceSync {
                     "dnsRules" to com.ejemplo.locksuite.dns.DomainRuleManager(context)
                         .getAllRules()
                         .entries
-                        .associate { (dominio, tipo) -> dominio.replace(".", "_") to
+                        .associate { (dominio, tipo) -> firebaseKey(dominio) to
                             mapOf("domain" to dominio, "rule" to tipo.name) }
                 )
                 // Restricciones del registro declarativo (mdm/PolicySpec.kt). Se agregan
@@ -1408,13 +1394,16 @@ object FirebaseDeviceSync {
     private fun getLatestProcessExitInfoApi30(context: Context): Map<String, Any> {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
             ?: return emptyMap()
-        val exits = am.getHistoricalProcessExitReasons(context.packageName, 0, 1)
-        if (exits.isNullOrEmpty()) return emptyMap()
-        val exit = exits[0]
+        val exit = am.getHistoricalProcessExitReasons(context.packageName, 0, 0)?.firstOrNull {
+            com.ejemplo.locksuite.diag.DiagExits.processOf(it.processName, context.packageName) == ""
+        } ?: return emptyMap()
         if (exit.timestamp == lastExitInfoTimestamp) {
             lastExitInfoMap?.let { return it }
         }
-        val reasonStr = when (exit.reason) {
+        val reason = com.ejemplo.locksuite.diag.DiagExits.realReason(
+            exit.reason, exit.timestamp, com.ejemplo.locksuite.diag.DiagLog.crashTimes()
+        )
+        val reasonStr = when (reason) {
             android.app.ApplicationExitInfo.REASON_ANR -> "ANR"
             android.app.ApplicationExitInfo.REASON_CRASH -> "CRASH"
             android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
@@ -1426,7 +1415,7 @@ object FirebaseDeviceSync {
             android.app.ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
             android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
             android.app.ApplicationExitInfo.REASON_OTHER -> "OTHER"
-            else -> "REASON_${exit.reason}"
+            else -> "REASON_$reason"
         }
 
         var traceSnippet = ""
@@ -1455,9 +1444,9 @@ object FirebaseDeviceSync {
             }
         } catch (_: Throwable) { }
 
-        // Si ApplicationExitInfo no trajo traza (o falló el stream), consultar si
-        // LockSuiteApplication guardó una traza fatal antes de morir.
-        if (traceSnippet.isBlank()) {
+        // La traza de una excepción no la da Android: la guardó LockSuiteApplication antes de morir.
+        // Solo si este cierre fue por eso: si no, mostraba la de una falla vieja que no tenía nada que ver.
+        if (traceSnippet.isBlank() && reason == android.app.ApplicationExitInfo.REASON_CRASH) {
             try {
                 val saved = PrefsHelper.getMdmPrefs(context)
                     .getString("last_fatal_crash_trace", null)
@@ -2067,7 +2056,11 @@ object FirebaseDeviceSync {
                 dfeCookie = resp.optString("dfeCookie"),
                 userAgent = resp.optString("userAgent"),
                 locale = resp.optString("locale").ifBlank { "es-AR" },
-                expiresAtMs = resp.optLong("expiresAt", System.currentTimeMillis() + 35L * 60_000L),
+                expiresAtMs = com.ejemplo.locksuite.store.fdfe.FdfeSession.localExpiry(
+                    serverExpiresAtMs = resp.optLong("expiresAt", 0L),
+                    serverNowMs = resp.optLong("serverNow", 0L),
+                    localNowMs = System.currentTimeMillis()
+                ),
                 accountSlot = resp.optString("accountSlot")
             )
             if (session.authToken.isBlank() || session.gsfId.isBlank() || session.userAgent.isBlank()) {
@@ -2435,8 +2428,7 @@ object FirebaseDeviceSync {
             lastAuditSignature = signature
             val auditMap = mutableMapOf<String, Any>()
             for ((domain, hits) in audit) {
-                // Las claves de Firebase no admiten `.`, `#`, `$`, `[` ni `]`.
-                auditMap[domain.replace(".", "_")] = mapOf("domain" to domain, "hits" to hits)
+                auditMap[firebaseKey(domain)] = mapOf("domain" to domain, "hits" to hits)
             }
             val decisions = mutableMapOf<String, Any>()
             for ((pkg, state) in wl.allDecisions()) decisions[pkg.replace(".", "_")] = state
@@ -2951,10 +2943,11 @@ object FirebaseDeviceSync {
     private val signInGate = SignInGate(
         isSignedIn = { FirebaseAuth.getInstance().currentUser != null },
         startSignIn = { done ->
-            // Requiere Anonymous Auth habilitado en Firebase Console.
+            // Requiere Anonymous Auth habilitado en Firebase Console. Las acciones que esperan corren en el
+            // hilo que avisa: sin ejecutor era el de la pantalla, y una sincronización completa lo frenaba.
             FirebaseAuth.getInstance().signInAnonymously()
-                .addOnSuccessListener { done(true) }
-                .addOnFailureListener { e ->
+                .addOnSuccessListener(syncCallbackExecutor) { done(true) }
+                .addOnFailureListener(syncCallbackExecutor) { e ->
                     // Loguear el error real para facilitar el diagnóstico
                     android.util.Log.e("FirebaseDeviceSync", "signInAnonymously falló: ${e.message}", e)
                     done(false)

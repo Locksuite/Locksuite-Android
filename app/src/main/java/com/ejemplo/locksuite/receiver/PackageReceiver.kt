@@ -36,16 +36,20 @@ class PackageReceiver : BroadcastReceiver() {
                 .commit()
         }
 
-        fun isStoreInstalling(context: Context, packageName: String): Boolean {
+        /** @param at el momento por el que se pregunta: ahora, o cuando la app quedó instalada. */
+        fun isStoreInstalling(
+            context: Context,
+            packageName: String,
+            at: Long = System.currentTimeMillis()
+        ): Boolean {
             val prefs = PrefsHelper.getMdmPrefs(context)
-            val now = System.currentTimeMillis()
             val perPkgAt = prefs.getLong(KEY_STORE_INSTALL_PREFIX + packageName, 0L)
-            if (perPkgAt > 0L && Math.abs(now - perPkgAt) < STORE_INSTALL_WINDOW_MS) {
+            if (perPkgAt > 0L && Math.abs(at - perPkgAt) < STORE_INSTALL_WINDOW_MS) {
                 return true
             }
             val storePkg = prefs.getString(KEY_STORE_INSTALL_PKG, null)
             val storeAt = prefs.getLong(KEY_STORE_INSTALL_AT, 0L)
-            return storePkg == packageName && Math.abs(now - storeAt) < STORE_INSTALL_WINDOW_MS
+            return storePkg == packageName && Math.abs(at - storeAt) < STORE_INSTALL_WINDOW_MS
         }
 
         /** Antirrebote: en algunos equipos el mismo evento llega dos veces seguidas. */
@@ -54,6 +58,12 @@ class PackageReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        handle(context, intent)
+        // Recién después de atenderlo: si el proceso muere en el medio, el próximo arranque lo retoma.
+        com.ejemplo.locksuite.mdm.MissedInstallSweep.note(context, intent)
+    }
+
+    private fun handle(context: Context, intent: Intent) {
         // 7/11/2026 (B.112): onReceive corre en el hilo principal; una excepción acá mataba el proceso.
         com.ejemplo.locksuite.util.Safe.guard("PackageReceiver.onReceive") {
             if (!com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(context)) return

@@ -220,4 +220,32 @@ class SafeShoppingPolicyTest {
         assertTrue(SafeShoppingPolicy.isSvgSuspicious("<svg>data:image/png;base64,AAA</svg>", 40))
         assertTrue(SafeShoppingPolicy.isSvgSuspicious("<svg></svg>", SafeShoppingPolicy.MAX_SVG_BYTES + 1))
     }
+
+    /** 30/12/2026 (B.173): el navegador no codifica estos caracteres y el enlace propio se rechazaba. */
+    @Test
+    fun `store links with characters browsers leave unencoded are still recognized`() {
+        val shein = "https://m.shein.com/ar/Women-c-1.html?src_identifier=fc=Women`sc={x}|y^z[1]&d=100%"
+        assertTrue(SafeShoppingPolicy.isNavigationAllowed(SafeShoppingStore.SHEIN, shein))
+        assertTrue(SafeShoppingPolicy.isResourceAllowed(SafeShoppingStore.MERCADO_LIBRE, "https://http2.mlstatic.com/a|b.webp#x#y"))
+        // Lo que se decide por dominio o por ruta sigue igual de estricto.
+        for (malo in listOf(
+            "https://evil.com/?u=`https://m.shein.com/|",
+            "https://evil.com\\.shein.com/",
+            "https://m.shein.com|.evil.com/",
+            "https://m.shein.com@evil.com/`",
+            "https://m.shein.com/%6Cive/abc|",
+            "https://m.shein.com/video/`"
+        )) {
+            assertFalse(malo, SafeShoppingPolicy.isNavigationAllowed(SafeShoppingStore.SHEIN, malo))
+        }
+    }
+
+    @Test
+    fun `store reopens itself at most twice in a short time`() {
+        val now = 10_000_000L
+        assertTrue(SafeShoppingPolicy.shouldReopenAfterCrash(emptyList(), now))
+        assertTrue(SafeShoppingPolicy.shouldReopenAfterCrash(listOf(now - 5_000), now))
+        assertFalse(SafeShoppingPolicy.shouldReopenAfterCrash(listOf(now - 9_000, now - 5_000), now))
+        assertTrue(SafeShoppingPolicy.shouldReopenAfterCrash(listOf(now - 900_000, now - 800_000), now))
+    }
 }

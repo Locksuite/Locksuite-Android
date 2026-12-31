@@ -231,4 +231,60 @@ object PolicyReconciler {
             estadoActual != stateDefault && estadoActual != stateDisabled
         }
     }
+
+    /**
+     * Con qué estado se APAGA `KosherLauncherActivity` (31/12/2026, B.173).
+     *
+     * El Manifest la declara `enabled="false"`, así que `DEFAULT` y `DISABLED` la dejan igual de apagada. Lo que
+     * cambia es lo que hace Android 7 a 9 unos segundos después: con `DISABLED` busca la pantalla en su historial y,
+     * si todavía está, marca al proceso de LockSuite como ya cerrado (`ProcessRecord.removed`); la próxima app que se
+     * oculte, se actualice o se detenga lo cierra también a él, con la VPN y la accesibilidad. Con `DEFAULT` no la
+     * busca (`cleanupDisabledPackageComponentsLocked`). Desde Android 10 no pasa y sigue como estuvo siempre.
+     */
+    fun estadoParaApagarLauncher(sdk: Int, stateDefault: Int = 0, stateDisabled: Int = 2): Int =
+        if (sdk < 29) stateDefault else stateDisabled
+
+    /**
+     * Qué fondos se cambian al encender la pantalla de inicio de LockSuite (31/12/2026, B.173).
+     *
+     * En Android 8.1 y 9, solo el de bloqueo. Cuando cambia el del inicio, la pantalla de fábrica se rearma hasta dos
+     * veces seguidas; y como justo dejó de ser la elegida, está releyendo sus íconos con un candado tomado que esas
+     * versiones no sueltan hasta que quede quieta: se espera a sí misma para siempre. No se notaba hasta apagar la de
+     * LockSuite, que dejaba la pantalla negra. Android 10 ya lo corrigió. El del inicio igual no se ve: la de
+     * LockSuite pinta el suyo.
+     */
+    fun fondosDeSuPantalla(sdk: Int, deInicio: Int = 1, deBloqueo: Int = 2): Int =
+        if (sdk in 27..28) deBloqueo else deInicio or deBloqueo
+
+    /**
+     * ¿Hay que abrir la pantalla de inicio de fábrica ANTES de cerrar la de LockSuite? (31/12/2026, B.173)
+     *
+     * Hasta Android 10, cerrar una pantalla de inicio que está adelante esconde la que queda debajo: mientras la
+     * primera termina de irse, Android da a la otra por tapada y, como ya la cuenta como abierta, no la vuelve a
+     * mostrar (`ActivityStack.ensureActivitiesVisibleLocked`). Queda todo negro y tocar Inicio no lo arregla.
+     * Android 11 lo corrigió. Si la de LockSuite no está adelante no pasa, y abrir la de fábrica sacaría a la persona
+     * de la app que está usando.
+     */
+    fun abrirLaDeFabricaAntesDeCerrar(sdk: Int, adelante: Boolean): Boolean = sdk < 30 && adelante
+
+    /**
+     * ¿Hay que volver a abrir la pantalla de inicio de LockSuite tras actualizarla? (31/12/2026, B.173)
+     *
+     * Cuando `installPackageLI` reemplaza el APK de LockSuite, Android mata el proceso, destruye
+     * `KosherLauncherActivity` y deja el foco en el launcher de fábrica o vacío (`mCurrentFocus=null`),
+     * y en Android 9/10/13 también puede soltar el anclaje del modo kiosco (`LOCKED -> NONE`).
+     * Reabrirla solo cuando estaba adelante (o cuando el kiosco está activo y perdió el anclaje)
+     * evita sacar al usuario de otra app que estuviera usando al momento de actualizar.
+     */
+    fun debeReabrirLauncherTrasActualizar(
+        launcherActivo: Boolean,
+        suspendido: Boolean,
+        purgado: Boolean,
+        estabaAdelante: Boolean,
+        kioscoActivo: Boolean,
+        ancladoAhora: Boolean,
+        yaEnFrente: Boolean
+    ): Boolean =
+        launcherActivo && !suspendido && !purgado && !yaEnFrente &&
+            (estabaAdelante || (kioscoActivo && !ancladoAhora))
 }

@@ -102,7 +102,9 @@ internal object PlayStoreIcons {
                 if (installed) installedIcon(app, packageName, sizePx)
                 else if (iconUrl != null) remoteIcon(app, iconUrl, sizePx)
                 else null
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable y no Exception: un ícono gigante puede tirar OutOfMemoryError, y eso no
+                // puede cerrar la Tienda ni dejar la clave en `waiting` para siempre.
                 Log.w(TAG, "No se pudo cargar el ícono de $packageName: ${e.message}")
                 null
             }

@@ -107,7 +107,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ejemplo.locksuite.mdm.GoogleVerificationPolicy
 import com.ejemplo.locksuite.mdm.Layer3Audit
+import com.ejemplo.locksuite.util.WebCookies
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * GoogleVerificationActivity — Microvisor Confinado de Verificaciones de Google (B.92).
@@ -127,10 +129,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    Enviar. No se manda nada solo.
  * 2. **El escáner propio** ([GoogleQrScannerScreen]): en Android 12+ la cámara del
  *    sistema no le pasa el link a LockSuite (va al navegador suspendido).
- * 3. **`onRenderProcessGone`.** Este WebView vive en el MISMO proceso que la VPN, el
- *    Watchdog y la Accesibilidad. Sin este método, si el sistema mata el renderizador
- *    por falta de memoria (lo normal en un equipo de 2 GB), Android mata el proceso
- *    ENTERO: se caían el filtro y el canal del panel por abrir una página de Google.
+ * 3. **`onRenderProcessGone`.** Sin este método, si el sistema mata el renderizador por
+ *    falta de memoria (lo normal en un equipo de 2 GB), Android mata el proceso entero.
+ *    Hasta el 31/12/2026 era el mismo de la VPN y la Accesibilidad: se caían con él.
+ *    Ahora la ventana tiene el suyo (`:verificacion`, ver `util/AppProcess.kt`).
  * 4. Menú de selección: Chromium usa SUS propios ids para Copiar/Pegar (no los de
  *    `android.R.id`), así que el filtro viejo borraba también esas. Ahora se reconocen
  *    por el título que pone el propio Android en el idioma del equipo.
@@ -165,6 +167,9 @@ class GoogleVerificationActivity : ComponentActivity() {
         private const val FIDO_DEBOUNCE_MS = 2500L
         private const val BLOCK_TOAST_DEBOUNCE_MS = 2500L
 
+        /** Android cierra el proceso si el estado de una pantalla pasa de ~1 MB: con mucho historial, solo la dirección. */
+        private const val MAX_WEB_STATE_BYTES = 200 * 1024
+
         /**
          * Topes de renglones que una sola sesión del microvisor puede dejar en el registro
          * de la Capa 3 (que tiene 20 en total y lo comparten los nueve rebotes): una página
@@ -176,6 +181,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         private const val AUDIT_ORIGIN = "verificacion-google"
 
         private val serviceWorkerGuardInstalled = AtomicBoolean(false)
+        private val serviceWorkerAudited = AtomicInteger(0)
 
         /**
          * Intercepta peticiones emitidas desde Service Workers (API 24+), que no pasan por
@@ -201,14 +207,16 @@ class GoogleVerificationActivity : ComponentActivity() {
                         if (!allowed) {
                             val shown = GoogleVerificationPolicy.describeForLog(reqUrl)
                             Log.i(TAG, "ServiceWorker bloqueado: $shown")
-                            Layer3Audit.anotar(
-                                appContext,
-                                AUDIT_ORIGIN,
-                                appContext.packageName,
-                                "service-worker",
-                                "SW bloqueado: $shown",
-                                true
-                            )
+                            if (serviceWorkerAudited.incrementAndGet() <= MAX_AUDIT_RESOURCES_PER_SESSION) {
+                                Layer3Audit.anotar(
+                                    appContext,
+                                    AUDIT_ORIGIN,
+                                    appContext.packageName,
+                                    "service-worker",
+                                    "SW bloqueado: $shown",
+                                    true
+                                )
+                            }
                             return forbidden()
                         }
                         return null
@@ -303,7 +311,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     // Timeout de inactividad: cierra la ventana tras 30 minutos (sin borrar la sesión guardada)
     private val safetyTimeoutRunnable = Runnable {
         if (!isFinishing && !isDestroyed) {
-            flushWebCookies()
+            WebCookies.save()
             Toast.makeText(this, "Sesión inactiva cerrada (tu cuenta sigue guardada)", Toast.LENGTH_SHORT).show()
             finish()
         }
@@ -314,19 +322,12 @@ class GoogleVerificationActivity : ComponentActivity() {
         mainHandler.postDelayed(safetyTimeoutRunnable, SAFETY_TIMEOUT_MS)
     }
 
-    private fun flushWebCookies() {
-        try {
-            CookieManager.getInstance().flush()
-        } catch (_: Exception) {
-        }
-    }
-
     private fun refreshSessionState() {
         hasSavedAccount.value = try {
             val cm = CookieManager.getInstance()
             GoogleVerificationPolicy.hasGoogleAuthSessionCookie(cm.getCookie("https://accounts.google.com")) ||
                     GoogleVerificationPolicy.hasGoogleAuthSessionCookie(cm.getCookie("https://myaccount.google.com"))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -383,7 +384,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                         if (wv != null && wv.canGoBack()) {
                             wv.goBack()
                         } else {
-                            flushWebCookies()
+                            WebCookies.save()
                             refreshSessionState()
                             lastBlockedUrl.value = null
                             mode.value = Mode.MENU
@@ -438,7 +439,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                         },
                         onDismissBlockedBanner = { lastBlockedUrl.value = null },
                         onClose = {
-                            flushWebCookies()
+                            WebCookies.save()
                             finish()
                         },
                         onStartScan = {
@@ -447,7 +448,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                             mode.value = Mode.SCAN
                         },
                         onBackToMenu = {
-                            flushWebCookies()
+                            WebCookies.save()
                             refreshSessionState()
                             lastBlockedUrl.value = null
                             mode.value = Mode.MENU
@@ -471,7 +472,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        flushWebCookies()
+        WebCookies.save()
         super.onPause()
     }
 
@@ -544,9 +545,21 @@ class GoogleVerificationActivity : ComponentActivity() {
         if (wv != null) {
             try {
                 val b = Bundle()
-                if (wv.saveState(b) != null) outState.putBundle(STATE_WEBVIEW, b)
-            } catch (_: Exception) {
+                if (wv.saveState(b) != null && parcelSize(b) <= MAX_WEB_STATE_BYTES) {
+                    outState.putBundle(STATE_WEBVIEW, b)
+                }
+            } catch (_: Throwable) {
             }
+        }
+    }
+
+    private fun parcelSize(b: Bundle): Int {
+        val parcel = android.os.Parcel.obtain()
+        return try {
+            parcel.writeBundle(b)
+            parcel.dataSize()
+        } finally {
+            parcel.recycle()
         }
     }
 
@@ -554,9 +567,9 @@ class GoogleVerificationActivity : ComponentActivity() {
         try {
             activeWebView?.clearHistory()
             val cookies = CookieManager.getInstance()
-            cookies.removeAllCookies { cookies.flush() }
+            cookies.removeAllCookies { WebCookies.save() }
             WebStorage.getInstance().deleteAllData()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -564,7 +577,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         cancelCompleteReturn()
         mainHandler.removeCallbacksAndMessages(null)
         clearPendingVideoPermissionRequest()
-        flushWebCookies()
+        WebCookies.save()
         activeWebView?.let { destroyWebView(it, removeFromParent = true) }
         activeWebView = null
         super.onDestroy()
@@ -607,14 +620,14 @@ class GoogleVerificationActivity : ComponentActivity() {
         override fun onWebViewReleased(webView: WebView) {
             if (activeWebView === webView) activeWebView = null
             clearPendingVideoPermissionRequest()
-            flushWebCookies()
+            WebCookies.save()
             refreshSessionState()
             destroyWebView(webView)
         }
 
         override fun onPageLoaded(url: String?) {
             resetSafetyTimeout()
-            flushWebCookies()
+            WebCookies.save()
             refreshSessionState()
         }
 
@@ -622,7 +635,7 @@ class GoogleVerificationActivity : ComponentActivity() {
             // Lo pueden avisar shouldOverrideUrlLoading y onPageFinished de la misma página.
             if (verificationCompleted) return
             verificationCompleted = true
-            flushWebCookies()
+            WebCookies.save()
             refreshSessionState()
             audit("verificación terminada", blocked = false)
             Toast.makeText(this@GoogleVerificationActivity, "✅ Verificación de Google completada", Toast.LENGTH_LONG).show()
@@ -716,7 +729,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                     wv?.loadUrl("about:blank")
                 } catch (_: Exception) {
                 }
-                flushWebCookies()
+                WebCookies.save()
                 refreshSessionState()
                 mode.value = Mode.MENU
             }
@@ -814,8 +827,23 @@ class GoogleVerificationActivity : ComponentActivity() {
             mode.value = Mode.MENU
         }
 
+        override fun onWebViewUnavailable(error: Throwable) {
+            Log.w(TAG, "WebView del sistema no disponible: ${error.javaClass.simpleName}: ${error.message}")
+            audit("el WebView del sistema no está disponible", blocked = false)
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                mode.value = Mode.MENU
+                Toast.makeText(
+                    this@GoogleVerificationActivity,
+                    "Falta un componente del celular (WebView del sistema) o se está actualizando. " +
+                        "Probá de nuevo en unos minutos.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
         override fun onCloseRequested() {
-            flushWebCookies()
+            WebCookies.save()
             refreshSessionState()
             lastBlockedUrl.value = null
             mode.value = Mode.MENU
@@ -1004,6 +1032,7 @@ interface VerificationWebViewHost {
     fun onPermissionRequestCanceled(request: PermissionRequest?)
     fun onPermissionDenied(originUrl: String?, resources: Array<String>?)
     fun onRendererGone(crashed: Boolean)
+    fun onWebViewUnavailable(error: Throwable)
     fun onCloseRequested()
 }
 
@@ -1615,7 +1644,15 @@ fun GoogleVerificationWebView(
 ) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
-        factory = { context ->
+        factory = factory@{ context ->
+            // Mientras Android actualiza el WebView no se puede crear ninguno. Sin este chequeo se
+            // cerraba el proceso entero de LockSuite, que es también el de la VPN.
+            try {
+                CookieManager.getInstance()
+            } catch (e: Throwable) {
+                host.onWebViewUnavailable(e)
+                return@factory android.widget.FrameLayout(context)
+            }
             val editTitles = editActionTitles(context)
 
             val webView = object : WebView(context) {
@@ -1981,7 +2018,7 @@ fun GoogleVerificationWebView(
                 if (!restored) loadUrl(url)
             }
         },
-        onRelease = { wv -> host.onWebViewReleased(wv) }
+        onRelease = { view -> if (view is WebView) host.onWebViewReleased(view) }
     )
 }
 

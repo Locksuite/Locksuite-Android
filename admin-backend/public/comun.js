@@ -152,11 +152,11 @@
     "verificar el tuyo. Lo publica solo en cuanto tenga internet (unos minutos). Si tiene una versión " +
     "vieja de LockSuite, mandale antes «Actualizar LockSuite (OTA)»: esa acción no pide PIN.";
 
-  LS.askPin = function (deviceId, nombre) {
+  LS.askPin = function (deviceId, nombre, aviso) {
     return new Promise((resolve) => {
       if (typeof document === "undefined" || !document.body) {
         const v = typeof window !== "undefined" && typeof window.prompt === "function"
-          ? window.prompt("PIN de administrador de " + (nombre || "este celular") + ":")
+          ? window.prompt((aviso ? aviso + "\n\n" : "") + "PIN de administrador de " + (nombre || "este celular") + ":")
           : null;
         if (v) LS.pins[deviceId] = v;
         resolve(v || null);
@@ -178,6 +178,12 @@
       const hint = document.createElement("p");
       hint.style.cssText = "margin:0 0 14px;font-size:12px;color:var(--text-muted,#94A3B8);";
       hint.textContent = "Se pide una sola vez por sesión de esta pestaña.";
+      const warn = document.createElement("p");
+      warn.className = "ls-pin-aviso";
+      warn.setAttribute("role", "alert");
+      warn.style.cssText = "margin:0 0 10px;font-size:13px;color:var(--md-sys-color-error,#F87171);";
+      warn.textContent = aviso || "";
+      if (!aviso) warn.style.display = "none";
       const input = document.createElement("input");
       input.type = "password";
       input.inputMode = "numeric";
@@ -199,6 +205,7 @@
       actions.appendChild(btnOk);
       card.appendChild(title);
       card.appendChild(hint);
+      card.appendChild(warn);
       card.appendChild(input);
       card.appendChild(actions);
       overlay.appendChild(card);
@@ -224,6 +231,17 @@
     });
   };
 
+  /** Cuántas veces, como mucho, se le pide el PIN al administrador en un mismo comando. */
+  const MAX_PEDIDOS_PIN = 3;
+
+  /** Texto del aviso cuando el PIN escrito no era. `quedan` lo dice la Function (puede faltar). */
+  function avisoPinMalo(quedan) {
+    if (typeof quedan !== "number") return "PIN incorrecto. Probá de nuevo.";
+    if (quedan <= 0) return "PIN incorrecto. Si el próximo tampoco es, el panel queda bloqueado unos minutos para este celular.";
+    if (quedan <= 3) return "PIN incorrecto. " + (quedan === 1 ? "Queda 1 intento" : "Quedan " + quedan + " intentos") + " antes del bloqueo temporal.";
+    return "PIN incorrecto. Probá de nuevo.";
+  }
+
   /**
    * Manda un comando y espera el ACK real.
    * @returns {Promise<{ok:boolean, status:string, reason:string}>}
@@ -233,10 +251,14 @@
     const timeoutMs = opts.timeoutMs || 12000;
     let pin = LS.pins[deviceId] || null;
 
-    for (let intento = 0; intento < 2; intento++) {
+    for (let pedidos = 0; ; ) {
       let res;
       try {
-        const idToken = await LS.auth.currentUser.getIdToken();
+        const user = LS.auth.currentUser;
+        if (!user) {
+          return { ok: false, status: "sesion", reason: "tu sesión del panel se cerró. Volvé a entrar desde el panel principal." };
+        }
+        const idToken = await user.getIdToken();
         const payload = {
           deviceId: deviceId,
           command: command,
@@ -257,8 +279,8 @@
       }
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        const msg = err.error || "HTTP_" + res.status;
+        const err = (await res.json().catch(() => null)) || {};
+        const msg = String(err.error || "HTTP_" + res.status);
         // La nube no tiene el PIN de ese celular: no se pregunta nada ni se reintenta (B.104).
         if (msg === "DEVICE_PIN_NOT_ENROLLED") {
           return { ok: false, status: "pin_no_publicado", reason: LS.TEXTO_PIN_NO_PUBLICADO };
@@ -269,19 +291,35 @@
         if (res.status === 401) {
           return { ok: false, status: "sesion", reason: msg.replace(/^SESSION_(INVALID|REVOKED):\s*/, "") };
         }
-        if (res.status === 429 || /^PIN_LOCKED/.test(msg)) {
+        // 30/12/2026 (B.173): un PIN que el servidor NO aceptó no puede quedar recordado. Hasta hoy
+        // quedaba en `LS.pins`, así que cada botón que se tocaba después lo volvía a mandar solo y
+        // gastaba otro de los intentos: sin escribir nada más, el administrador se quedaba bloqueado.
+        const pinMalo = msg === "PIN_INCORRECT";
+        const pinTrabado = res.status === 429 || /^PIN_LOCKED/.test(msg);
+        if (pinMalo || pinTrabado) delete LS.pins[deviceId];
+        if (pinTrabado) {
           return { ok: false, status: "pin_bloqueado", reason: msg.replace(/^PIN_LOCKED:\s*/, "") };
         }
-        // El único caso que se reintenta: falta el PIN de ese equipo.
-        if (/PIN/i.test(msg) && intento === 0) {
-          pin = await LS.askPin(deviceId, opts.nombre);
+        // Falta el PIN de ese equipo, o el que se mandó no era: se pide (y se dice que no era).
+        if (pinMalo || msg === "PIN_REQUIRED") {
+          if (pedidos >= MAX_PEDIDOS_PIN) {
+            return { ok: false, status: "pin_incorrecto", reason: "el PIN no es el de este celular." };
+          }
+          pedidos++;
+          pin = await LS.askPin(deviceId, opts.nombre, pinMalo ? avisoPinMalo(err.attemptsLeft) : "");
           if (!pin) return { ok: false, status: "sin_pin", reason: "Hace falta el PIN de este celular." };
           continue;
         }
         return { ok: false, status: "rechazado", reason: msg };
       }
 
-      const data = await res.json();
+      // Un 200 que no se puede leer (un proxy o un corte a mitad de camino) no puede dejar el botón
+      // trabado para siempre: se avisa que no se sabe si salió, que es la verdad.
+      const data = await res.json().catch(() => null);
+      if (!data || typeof data !== "object") {
+        return { ok: false, status: "respuesta",
+          reason: "el servidor contestó algo que el panel no entiende. Fijate si el cambio se aplicó antes de repetirlo." };
+      }
       if (!data.commandId) return { ok: true, status: "enviado", reason: "" };
 
       // ─────────────────────────────────────────────────────────────────────
@@ -349,7 +387,6 @@
         });
       });
     }
-    return { ok: false, status: "sin_pin", reason: "Hace falta el PIN de este celular." };
   };
 
   /**

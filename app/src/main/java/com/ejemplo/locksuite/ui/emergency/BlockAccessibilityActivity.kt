@@ -33,6 +33,23 @@ import androidx.lifecycle.repeatOnLifecycle
 
 class BlockAccessibilityActivity : ComponentActivity() {
 
+    companion object {
+        /** ¿Se ve ahora mismo? Lo usa el Watchdog para no armarla de cero cada 5 s (`RedScreenPolicy`). */
+        @Volatile
+        var inFront = false
+            private set
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inFront = true
+    }
+
+    override fun onPause() {
+        inFront = false
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.ejemplo.locksuite.diag.DiagLog.firstEntry("pantalla BlockAccessibilityActivity")
@@ -59,6 +76,8 @@ fun BlockAccessibilityScreen() {
     val alertDarkRed = Color(0xFF7B241C)
     val accentYellow = Color(0xFFF1C40F)
     var isZombie by remember { mutableStateOf(com.ejemplo.locksuite.util.AccessibilityEnforcer.isZombie(context)) }
+    // Android 7 a 9: hay un caso en que ni LockSuite ni el usuario pueden volver a prenderla sin reiniciar.
+    var needsReboot by remember { mutableStateOf(com.ejemplo.locksuite.util.AccessibilityZombieHealer.needsReboot()) }
 
     // Verificar si el servicio está realmente corriendo (Settings.Secure + proceso vivo / instancia)
     fun isAccessibilityServiceEnabled(context: Context): Boolean {
@@ -94,6 +113,7 @@ fun BlockAccessibilityScreen() {
                     break
                 } else {
                     isZombie = com.ejemplo.locksuite.util.AccessibilityEnforcer.isZombie(context)
+                    needsReboot = com.ejemplo.locksuite.util.AccessibilityZombieHealer.needsReboot()
                 }
                 delay(1000L)
             }
@@ -120,7 +140,13 @@ fun BlockAccessibilityScreen() {
         Spacer(modifier = Modifier.height(20.dp))
         
         Text(
-            text = if (isZombie) LocaleManager.t("block_acc_zombie_desc") else LocaleManager.t("block_acc_desc"),
+            text = LocaleManager.t(
+                when {
+                    isZombie && needsReboot -> "block_acc_reboot_desc"
+                    isZombie -> "block_acc_zombie_desc"
+                    else -> "block_acc_desc"
+                }
+            ),
             color = Color.White,
             fontSize = 15.sp,
             textAlign = TextAlign.Center,
@@ -128,7 +154,36 @@ fun BlockAccessibilityScreen() {
         )
         
         Spacer(modifier = Modifier.height(32.dp))
-        
+
+        if (isZombie && needsReboot) {
+            Button(
+                onClick = {
+                    try {
+                        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                        dpm.reboot(ComponentName(context, com.ejemplo.locksuite.receiver.DeviceAdminReceiver::class.java))
+                    } catch (e: Exception) {   // en plena llamada Android no deja reiniciar
+                        Toast.makeText(context, LocaleManager.t("block_acc_reboot_fail"), Toast.LENGTH_LONG).show()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentYellow,
+                    contentColor = alertDarkRed
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+            ) {
+                Text(
+                    text = LocaleManager.t("block_acc_reboot_btn").uppercase(),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
         Button(
             onClick = {
                 // Pausar temporalmente el re-lanzamiento de la pantalla roja por 60 segundos para permitir la navegación en Ajustes

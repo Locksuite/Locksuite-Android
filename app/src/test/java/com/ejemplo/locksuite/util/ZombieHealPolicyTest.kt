@@ -21,7 +21,8 @@ class ZombieHealPolicyTest {
         canWrite: Boolean = false,
         lastToggle: Long? = null,
         blocked: String? = null,
-    ) = ZombieHealPolicy.Input(zombieSince, now, nowWall, attempts, canWrite, lastToggle, blocked)
+        sdk: Int = 30,
+    ) = ZombieHealPolicy.Input(zombieSince, now, nowWall, attempts, canWrite, lastToggle, blocked, sdk)
 
     private fun action(i: ZombieHealPolicy.Input) = ZombieHealPolicy.decide(i).action
 
@@ -64,6 +65,33 @@ class ZombieHealPolicyTest {
 
     @Test fun sinPermisoVaDirectoAReinstalar() =
         assertEquals(Action.REINSTALL, action(input(canWrite = false)))
+
+    // ── Android 7 a 9: hay un zombi que solo se arregla reiniciando el celular ────────────────
+
+    @Test fun deAndroid7a9SiElAjusteNoAlcanzaNoSeReinstalaEnVano() {
+        val toggle = 20 * min
+        for (sdk in 24..28) {
+            assertEquals(Action.TOGGLE_SETTING, action(input(canWrite = true, sdk = sdk)))
+            assertEquals(Action.NONE, action(input(canWrite = true, lastToggle = toggle, now = toggle + 10 * min, sdk = sdk)))
+            // Sin el permiso no se probó nada todavía: la reinstalación es lo único que puede hacer sola.
+            assertEquals(Action.REINSTALL, action(input(canWrite = false, sdk = sdk)))
+        }
+        for (sdk in 29..36) {
+            assertEquals(Action.REINSTALL, action(input(canWrite = true, lastToggle = toggle, now = toggle + 10 * min, sdk = sdk)))
+        }
+    }
+
+    @Test fun elReinicioSeOfreceSoloEnAndroid7a9YCuandoYaNoVaAVolverSola() {
+        for (sdk in 24..28) {
+            assertTrue(ZombieHealPolicy.needsReboot(sdk, zombieSinceElapsed = 10 * min, nowElapsed = 11 * min))
+            assertFalse(ZombieHealPolicy.needsReboot(sdk, zombieSinceElapsed = 10 * min, nowElapsed = 11 * min - 1))
+            assertFalse("no está zombi", ZombieHealPolicy.needsReboot(sdk, null, 20 * min))
+            // Recién encendido Android tarda en enlazar: pedir otro reinicio sería una vuelta sin fin.
+            assertFalse(ZombieHealPolicy.needsReboot(sdk, zombieSinceElapsed = 30_000L, nowElapsed = 4 * min - 1))
+            assertTrue(ZombieHealPolicy.needsReboot(sdk, zombieSinceElapsed = 30_000L, nowElapsed = 4 * min))
+        }
+        for (sdk in 29..36) assertFalse(ZombieHealPolicy.needsReboot(sdk, 10 * min, 60 * min))
+    }
 
     // ── límites de la reinstalación (lo que impide un bucle) ─────────────────────────────────
 

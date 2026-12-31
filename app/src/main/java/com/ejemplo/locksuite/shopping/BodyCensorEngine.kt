@@ -171,7 +171,8 @@ object BodyCensorEngine {
             return renderPlaceholderResult(320, 320)
         }
 
-        val animatedGif = isAnimatedGif(rawBytes)
+        // Solo se analiza el primer cuadro, así que una animada nunca se entrega tal cual.
+        val animated = RasterSniffer.isAnimated(rawBytes)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         try {
             BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
@@ -181,7 +182,7 @@ object BodyCensorEngine {
         val origH = bounds.outHeight
 
         // Íconos minúsculos de UI (ej. 16x16, 24x24, 32x32, 48x48) sin animación
-        if (origW in 1..TINY_UI_ICON_MAX_PX && origH in 1..TINY_UI_ICON_MAX_PX && !animatedGif) {
+        if (origW in 1..TINY_UI_ICON_MAX_PX && origH in 1..TINY_UI_ICON_MAX_PX && !animated) {
             return FilterResult(rawBytes, normalizeOutputMime(mimeType), wasCensored = false)
         }
 
@@ -198,7 +199,7 @@ object BodyCensorEngine {
             // Re-verificar tamaño mínimo si origW/origH no se obtuvieron en bounds
             if (decoded.width in 1..TINY_UI_ICON_MAX_PX &&
                 decoded.height in 1..TINY_UI_ICON_MAX_PX &&
-                !animatedGif
+                !animated
             ) {
                 return FilterResult(rawBytes, normalizeOutputMime(mimeType), wasCensored = false)
             }
@@ -213,8 +214,8 @@ object BodyCensorEngine {
 
             return when (decision) {
                 is CensorDecision.Clean -> {
-                    if (animatedGif || isAnimatedWebP(rawBytes)) {
-                        // Aplanar animaciones a un único cuadro estático
+                    if (animated || RasterSniffer.isGif(rawBytes)) {
+                        // Aplanar a un único cuadro estático. Los GIF siempre: pueden traer cuadros sin marcar.
                         encodeStaticBitmap(decoded, hasAlpha = decoded.hasAlpha(), wasCensored = false)
                     } else {
                         FilterResult(rawBytes, normalizeOutputMime(mimeType), wasCensored = false)
@@ -647,44 +648,5 @@ object BodyCensorEngine {
             lower == "image/gif" -> "image/gif"
             else -> "image/jpeg"
         }
-    }
-
-    private fun isAnimatedGif(bytes: ByteArray): Boolean {
-        if (bytes.size < 16) return false
-        if (bytes[0] != 'G'.code.toByte() || bytes[1] != 'I'.code.toByte() || bytes[2] != 'F'.code.toByte()) {
-            return false
-        }
-        // Contar marcadores Graphic Control Extension (0x21 0xF9 0x04)
-        var frames = 0
-        val limit = min(bytes.size - 3, 256 * 1024)
-        var i = 6
-        while (i < limit) {
-            if (bytes[i] == 0x21.toByte() &&
-                bytes[i + 1] == 0xF9.toByte() &&
-                bytes[i + 2] == 0x04.toByte()
-            ) {
-                frames++
-                if (frames > 1) return true
-                i += 7
-                continue
-            }
-            i++
-        }
-        return false
-    }
-
-    private fun isAnimatedWebP(bytes: ByteArray): Boolean {
-        if (bytes.size < 21) return false
-        if (bytes[0] != 'R'.code.toByte() || bytes[1] != 'I'.code.toByte() ||
-            bytes[2] != 'F'.code.toByte() || bytes[3] != 'F'.code.toByte() ||
-            bytes[8] != 'W'.code.toByte() || bytes[9] != 'E'.code.toByte() ||
-            bytes[10] != 'B'.code.toByte() || bytes[11] != 'P'.code.toByte()
-        ) {
-            return false
-        }
-        // Chunk VP8X con flag de animación (bit 1 en byte 20)
-        return bytes[12] == 'V'.code.toByte() && bytes[13] == 'P'.code.toByte() &&
-            bytes[14] == '8'.code.toByte() && bytes[15] == 'X'.code.toByte() &&
-            ((bytes[20].toInt() and 0x02) != 0)
     }
 }

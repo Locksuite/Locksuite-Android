@@ -28,7 +28,7 @@ class SafeShoppingImageInterceptor(private val context: Context) {
 
     companion object {
         private const val TAG = "SafeShopImg"
-        private const val CACHE_VERSION = "v1_"
+        private const val CACHE_VERSION = "v2_"
         private const val MAX_CACHE_BYTES = 30L * 1024L * 1024L
         private const val MAX_IMAGE_BODY_BYTES = 6 * 1024 * 1024
         private const val MAX_REDIRECTS = 4
@@ -74,7 +74,7 @@ class SafeShoppingImageInterceptor(private val context: Context) {
         val fetched = fetchWithValidatedRedirects(store, rawUrl, pageUserAgent, referer)
             ?: return emptyResponse(504, "Gateway Timeout", origin)
 
-        if (SafeShoppingPolicy.isVideoContentType(fetched.contentType)) {
+        if (SafeShoppingPolicy.isVideoContentType(fetched.contentType) || RasterSniffer.isVideo(fetched.bytes)) {
             return emptyResponse(403, "Video Blocked", origin)
         }
 
@@ -97,14 +97,14 @@ class SafeShoppingImageInterceptor(private val context: Context) {
         }
 
         // 4. Imagen rasterizada (por Content-Type o por firma de bytes mágicos)
-        val looksLikeRaster = SafeShoppingPolicy.isImageContentType(fetched.contentType) ||
-            sniffRasterMime(fetched.bytes) != null
+        val sniffedMime = RasterSniffer.sniffMime(fetched.bytes)
+        val looksLikeRaster = SafeShoppingPolicy.isImageContentType(fetched.contentType) || sniffedMime != null
 
         if (looksLikeRaster) {
             val effectiveMime = if (SafeShoppingPolicy.isImageContentType(fetched.contentType)) {
                 fetched.contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
             } else {
-                sniffRasterMime(fetched.bytes) ?: "image/jpeg"
+                sniffedMime ?: "image/jpeg"
             }
 
             val result = BodyCensorEngine.processImage(fetched.bytes, effectiveMime)
@@ -317,33 +317,6 @@ class SafeShoppingImageInterceptor(private val context: Context) {
         val idx = lower.indexOf("charset=")
         if (idx < 0) return null
         return contentType.substring(idx + 8).substringBefore(';').trim().trim('"').ifEmpty { null }
-    }
-
-    private fun sniffRasterMime(bytes: ByteArray): String? {
-        if (bytes.size < 12) return null
-        // JPEG
-        if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
-            return "image/jpeg"
-        }
-        // PNG
-        if (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
-            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
-        ) {
-            return "image/png"
-        }
-        // GIF
-        if (bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte()) {
-            return "image/gif"
-        }
-        // WebP
-        if (bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
-            bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
-            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
-            bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
-        ) {
-            return "image/webp"
-        }
-        return null
     }
 
     private fun sha256Hex(input: String): String {

@@ -33,8 +33,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -73,13 +71,27 @@ import com.ejemplo.locksuite.mdm.WhitelistCatalogIo.WhitelistAppEntry
 import com.ejemplo.locksuite.mdm.WhitelistManager
 import com.ejemplo.locksuite.util.FirebaseDeviceSync
 import com.ejemplo.locksuite.util.LocaleManager
+import com.ejemplo.locksuite.util.SafFiles
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * Donde se guardan los cambios del catálogo: de a uno y en el orden en que se hicieron (cada uno
+ * escribe el catálogo ENTERO, así que el orden decide cuál queda).
+ *
+ * 30/12/2026 (B.173): vive fuera de la pantalla a propósito. Antes el guardado pertenecía a la
+ * pestaña: apagar una app y tocar enseguida otra pestaña lo cancelaba a mitad de camino, y dos
+ * interruptores tocados seguido se pisaban, porque el segundo se calculaba sobre lo último
+ * guardado y no sobre lo que se estaba viendo.
+ */
+private val whitelistSaves = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
 /**
  * Pestaña «Lista blanca» por dispositivo (estilo Lockfox):
@@ -128,12 +140,17 @@ fun WhitelistTabContent(
     val greenOk = Color(0xFF34D399)
     val redBad = Color(0xFFF87171)
 
-    val installedApps = remember {
-        try {
-            AppController(context).getUserApps(loadIcon = false)
-                .sortedBy { it.label.lowercase(Locale.ROOT) }
-        } catch (_: Exception) {
-            emptyList()
+    // Leer todas las apps del equipo tarda (varias consultas por app): fuera del hilo de la
+    // pantalla, para que la pestaña abra al toque.
+    var installedApps by remember { mutableStateOf<List<com.ejemplo.locksuite.mdm.AppInfoData>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        installedApps = withContext(Dispatchers.IO) {
+            try {
+                AppController(context).getUserApps(loadIcon = false)
+                    .sortedBy { it.label.lowercase(Locale.ROOT) }
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
     }
     val installedPkgs = remember(installedApps) { installedApps.map { it.packageName }.toSet() }
@@ -147,21 +164,41 @@ fun WhitelistTabContent(
         audit = WhitelistManager.auditSnapshot()
     }
 
-    val persistMutex = remember { kotlinx.coroutines.sync.Mutex() }
+    var pendingSaves by remember { mutableIntStateOf(0) }
+
+    /**
+     * Guarda un cambio del catálogo. La pantalla lo muestra en el acto, y el cambio que venga
+     * después parte de este aunque todavía se esté guardando; recién cuando no queda ninguno en
+     * camino se vuelve a leer lo que quedó en disco.
+     */
+    fun saveInOrder(toastMsg: String, save: () -> Unit) {
+        pendingSaves++
+        whitelistSaves.launch {
+            val saved = try {
+                save()
+                FirebaseDeviceSync.syncWhitelistState(context, force = true)
+                true
+            } catch (e: Throwable) {
+                android.util.Log.e("WhitelistTab", "No se pudo guardar el catálogo: ${e.message}", e)
+                false
+            }
+            withContext(Dispatchers.Main) {
+                pendingSaves--
+                if (pendingSaves == 0) refreshLocalState()
+                Toast.makeText(
+                    context,
+                    if (saved) toastMsg else "❌ No se pudo guardar el cambio. Probá de nuevo.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     fun persistCatalog(next: DeviceWhitelistCatalog, reason: String, toastMsg: String) {
-        scope.launch {
-            persistMutex.lock()
-            try {
-                withContext(Dispatchers.IO) {
-                    wl.saveDeviceCatalog(next, reason = reason, createBackup = true, pushToCloud = true)
-                    FirebaseDeviceSync.syncWhitelistState(context, force = true)
-                }
-                refreshLocalState()
-                Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-            } finally {
-                persistMutex.unlock()
-            }
+        catalog = next
+        hasCustomCatalog = true
+        saveInOrder(toastMsg) {
+            wl.saveDeviceCatalog(next, reason = reason, createBackup = true, pushToCloud = true)
         }
     }
 
@@ -176,24 +213,9 @@ fun WhitelistTabContent(
     }
 
     fun readUriText(uri: Uri): String {
-        val maxBytes = 5 * 1024 * 1024
         val name = uri.toString().lowercase(Locale.ROOT)
         val mime = context.contentResolver.getType(uri)?.lowercase(Locale.ROOT) ?: ""
-        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-            val baos = java.io.ByteArrayOutputStream()
-            val buf = ByteArray(8192)
-            var total = 0
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > maxBytes) {
-                    throw IllegalArgumentException("El archivo supera el máximo permitido de 5 MB.")
-                }
-                baos.write(buf, 0, n)
-            }
-            baos.toByteArray()
-        } ?: ByteArray(0)
+        val bytes = SafFiles.readBytes(context, uri)
         val isDocx = name.endsWith(".docx") || mime.contains("wordprocessingml") ||
             (bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte())
         return if (isDocx) WhitelistCatalogIo.extractTextFromDocx(bytes) else bytes.toString(Charsets.UTF_8)
@@ -236,7 +258,7 @@ fun WhitelistTabContent(
             val ok = withContext(Dispatchers.IO) {
                 try {
                     val txt = WhitelistCatalogIo.formatCatalogText(catalog, reason = "Exportado desde LockSuite")
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) }
+                    SafFiles.writeText(context, uri, txt)
                     true
                 } catch (_: Exception) {
                     false
@@ -252,15 +274,16 @@ fun WhitelistTabContent(
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
-                    WhitelistCatalogIo.parseDomainListText(readUriText(uri), isAllow = true)
+                    WhitelistCatalogIo.parseDomainListText(readUriText(uri), isAllow = true) to null
                 } catch (e: Exception) {
-                    null
+                    null to (e.message ?: "No se pudo leer el archivo.")
                 }
             }
-            if (res == null) {
-                Toast.makeText(context, "No se pudo leer el archivo", Toast.LENGTH_LONG).show()
+            val (list, error) = res
+            if (list == null) {
+                Toast.makeText(context, error, Toast.LENGTH_LONG).show()
             } else {
-                pendingListImport = true to res
+                pendingListImport = true to list
             }
         }
     }
@@ -271,15 +294,16 @@ fun WhitelistTabContent(
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
-                    WhitelistCatalogIo.parseDomainListText(readUriText(uri), isAllow = false)
+                    WhitelistCatalogIo.parseDomainListText(readUriText(uri), isAllow = false) to null
                 } catch (e: Exception) {
-                    null
+                    null to (e.message ?: "No se pudo leer el archivo.")
                 }
             }
-            if (res == null) {
-                Toast.makeText(context, "No se pudo leer el archivo", Toast.LENGTH_LONG).show()
+            val (list, error) = res
+            if (list == null) {
+                Toast.makeText(context, error, Toast.LENGTH_LONG).show()
             } else {
-                pendingListImport = false to res
+                pendingListImport = false to list
             }
         }
     }
@@ -291,7 +315,7 @@ fun WhitelistTabContent(
             val ok = withContext(Dispatchers.IO) {
                 try {
                     val txt = WhitelistCatalogIo.formatDomainListText(catalog.globalAllow, "Permitidos para todo el celular")
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) }
+                    SafFiles.writeText(context, uri, txt)
                     true
                 } catch (_: Exception) {
                     false
@@ -308,7 +332,7 @@ fun WhitelistTabContent(
             val ok = withContext(Dispatchers.IO) {
                 try {
                     val txt = WhitelistCatalogIo.formatDomainListText(catalog.globalBlock, "Prohibidos para todo el celular")
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) }
+                    SafFiles.writeText(context, uri, txt)
                     true
                 } catch (_: Exception) {
                     false
@@ -394,13 +418,8 @@ fun WhitelistTabContent(
                 Button(
                     onClick = {
                         confirmResetDialog = false
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                wl.resetDeviceCatalogToDefault(pushToCloud = true)
-                                FirebaseDeviceSync.syncWhitelistState(context, force = true)
-                            }
-                            refreshLocalState()
-                            Toast.makeText(context, "Catálogo restaurado al de fábrica.", Toast.LENGTH_SHORT).show()
+                        saveInOrder("Catálogo restaurado al de fábrica.") {
+                            wl.resetDeviceCatalogToDefault(pushToCloud = true)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = navyDark)
@@ -466,8 +485,12 @@ fun WhitelistTabContent(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        "Se cargarán ${res.domains.size} dominio(s) válidos (respaldando el estado anterior).",
-                        color = Color.White,
+                        if (res.domains.isEmpty()) {
+                            "⚠️ Ese archivo no tiene ningún dominio válido: si seguís, esta lista queda VACÍA. ¿Es el archivo correcto?"
+                        } else {
+                            "Se cargarán ${res.domains.size} dominio(s) válidos (respaldando el estado anterior)."
+                        },
+                        color = if (res.domains.isEmpty()) redBad else Color.White,
                         fontSize = 13.sp
                     )
                     if (res.rejected.isNotEmpty()) {
@@ -500,6 +523,7 @@ fun WhitelistTabContent(
             initial = target,
             isNew = isCreatingApp,
             installedApps = installedApps,
+            takenPackages = if (isCreatingApp) catalog.apps.map { it.packageName }.toSet() else emptySet(),
             onDismiss = {
                 editingApp = null
                 isCreatingApp = false
@@ -1168,6 +1192,7 @@ private fun AppWhitelistEditorDialog(
     initial: WhitelistAppEntry,
     isNew: Boolean,
     installedApps: List<com.ejemplo.locksuite.mdm.AppInfoData>,
+    takenPackages: Set<String>,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (WhitelistAppEntry, List<String>) -> Unit
@@ -1182,6 +1207,20 @@ private fun AppWhitelistEditorDialog(
     var blockText by remember { mutableStateOf(initial.block.joinToString("\n")) }
     var errorMsg by remember { mutableStateOf("") }
     var pickInstalledMenu by remember { mutableStateOf(false) }
+
+    if (pickInstalledMenu) {
+        InstalledAppPickerDialog(
+            // Las que ya están en el catálogo no se ofrecen: se editan desde la lista.
+            apps = installedApps.filterNot { it.packageName in takenPackages },
+            onDismiss = { pickInstalledMenu = false },
+            onPick = { picked ->
+                pickInstalledMenu = false
+                pkg = picked.packageName
+                label = picked.label
+                errorMsg = ""
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1202,22 +1241,6 @@ private fun AppWhitelistEditorDialog(
                 if (isNew && installedApps.isNotEmpty()) {
                     OutlinedButton(onClick = { pickInstalledMenu = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("📱 Elegir app instalada en este equipo", color = Color.White, fontSize = 12.sp)
-                    }
-                    DropdownMenu(
-                        expanded = pickInstalledMenu,
-                        onDismissRequest = { pickInstalledMenu = false },
-                        modifier = Modifier.background(navyMedium).heightIn(max = 280.dp)
-                    ) {
-                        installedApps.take(80).forEach { ia ->
-                            DropdownMenuItem(
-                                text = { Text("${ia.label} (${ia.packageName})", color = Color.White, fontSize = 12.sp) },
-                                onClick = {
-                                    pickInstalledMenu = false
-                                    pkg = ia.packageName
-                                    if (label.isBlank()) label = ia.label
-                                }
-                            )
-                        }
                     }
                 }
                 OutlinedTextField(
@@ -1281,6 +1304,11 @@ private fun AppWhitelistEditorDialog(
                         errorMsg = "Ingresá un Package Name válido (ej: com.waze)."
                         return@Button
                     }
+                    // Guardarla como nueva reemplazaba la que ya estaba, con sus dominios incluidos.
+                    if (cleanPkg in takenPackages) {
+                        errorMsg = "Esa app ya está en el catálogo. Cancelá, buscala en la lista y tocá «Editar»."
+                        return@Button
+                    }
                     val allowRes = WhitelistCatalogIo.parseDomainListText(allowText, isAllow = true)
                     val blockRes = WhitelistCatalogIo.parseDomainListText(blockText, isAllow = false)
                     val entry = WhitelistAppEntry(
@@ -1302,6 +1330,65 @@ private fun AppWhitelistEditorDialog(
     )
 }
 
+/**
+ * Elegir una de las apps instaladas. Lista completa y con buscador: el menú anterior mostraba solo
+ * las primeras 80 por orden alfabético, así que en un equipo común faltaba la mitad de las apps.
+ */
+@Composable
+private fun InstalledAppPickerDialog(
+    apps: List<com.ejemplo.locksuite.mdm.AppInfoData>,
+    onDismiss: () -> Unit,
+    onPick: (com.ejemplo.locksuite.mdm.AppInfoData) -> Unit
+) {
+    val navyMedium = Color(0xFF1A222C)
+    val accentOrange = Color(0xFFF5C438)
+    var query by remember { mutableStateOf("") }
+    val visible = remember(apps, query) {
+        val q = query.trim()
+        if (q.isEmpty()) apps
+        else apps.filter { it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = navyMedium,
+        title = { Text("Elegir app instalada", color = accentOrange, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Buscar app...", color = Color.Gray) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (visible.isEmpty()) {
+                    Text("Ninguna app coincide.", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(visible, key = { it.packageName }) { app ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .background(Color(0xFF0E141B), RoundedCornerShape(8.dp))
+                                .clickable { onPick(app) }
+                                .padding(10.dp)
+                        ) {
+                            Text(app.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text(app.packageName, color = Color.White.copy(alpha = 0.55f), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = Color.LightGray) } }
+    )
+}
+
 @Composable
 private fun WhitelistBackupsDialog(
     backupStore: WhitelistBackupStore,
@@ -1317,6 +1404,7 @@ private fun WhitelistBackupsDialog(
     var noteEditing by remember { mutableStateOf<WhitelistBackupStore.BackupMeta?>(null) }
     var noteDraft by remember { mutableStateOf("") }
     val sdf = remember { SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()) }
+    val labels = remember(currentCatalog) { currentCatalog.apps.associate { it.packageName to it.label } }
 
     if (noteEditing != null) {
         AlertDialog(
@@ -1385,7 +1473,7 @@ private fun WhitelistBackupsDialog(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    "${sdf.format(Date(m.createdAt))} · ${m.reason}",
+                                    "${sdf.format(Date(m.createdAt))} · ${WhitelistBackupStore.describeReason(m.reason) { labels[it] }}",
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp
@@ -1402,7 +1490,7 @@ private fun WhitelistBackupsDialog(
                                     TextButton(onClick = {
                                         backupStore.setFavorite(m.id, !m.favorite)
                                         backups = backupStore.list()
-                                    }) { Text(if (m.favorite) "⭐" else "☆", fontSize = 14.sp) }
+                                    }) { Text(if (m.favorite) "⭐" else "☆", color = accentOrange, fontSize = 14.sp) }
                                     TextButton(onClick = {
                                         noteDraft = m.note
                                         noteEditing = m

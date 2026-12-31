@@ -239,4 +239,95 @@ class PolicyReconcilerTest {
         assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(false, 1)) // ENABLED
         assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(false, null))
     }
+
+    @Test
+    fun componenteLauncher_deAndroid7a9SeApagaVolviendoAlManifest() {
+        // Con DISABLED, esos Android dejan al proceso marcado y la próxima app que se cierra se lo lleva puesto.
+        for (sdk in 24..28) assertEquals(0, PolicyReconciler.estadoParaApagarLauncher(sdk))
+        for (sdk in 29..36) assertEquals(2, PolicyReconciler.estadoParaApagarLauncher(sdk))
+        // Con cualquiera de los dos ya cuenta como apagada: no se vuelve a escribir en cada pasada.
+        for (sdk in 24..36) {
+            assertFalse(PolicyReconciler.hayQueCambiarComponenteLauncher(false, PolicyReconciler.estadoParaApagarLauncher(sdk)))
+        }
+    }
+
+    @Test
+    fun alEncenderSuPantalla_enAndroid81y9NoTocaElFondoDelInicio() {
+        // Cambiarlo rearma la pantalla de inicio de fábrica justo cuando esas versiones no lo aguantan.
+        for (sdk in 27..28) assertEquals(2, PolicyReconciler.fondosDeSuPantalla(sdk))
+        for (sdk in (24..26) + (29..36)) assertEquals(3, PolicyReconciler.fondosDeSuPantalla(sdk))
+    }
+
+    @Test
+    fun alCerrarSuPantalla_hastaAndroid10PrimeroAbreLaDeFabrica() {
+        // Cerrada estando adelante, esas versiones esconden la de fábrica y el celular queda en negro.
+        for (sdk in 24..29) assertTrue(PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(sdk, adelante = true))
+        for (sdk in 30..36) assertFalse(PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(sdk, adelante = true))
+        // Con otra app adelante, abrir la pantalla de inicio sacaría a la persona de lo que está haciendo.
+        for (sdk in 24..36) assertFalse(PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(sdk, adelante = false))
+    }
+
+    @Test
+    fun trasActualizar_soloReabreLauncherSiCorresponde() {
+        // Estaba adelante, launcher activo, sin suspensión ni purga -> reabrir (con o sin kiosco).
+        assertTrue(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = true, suspendido = false, purgado = false,
+                estabaAdelante = true, kioscoActivo = false, ancladoAhora = false, yaEnFrente = false
+            )
+        )
+        assertTrue(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = true, suspendido = false, purgado = false,
+                estabaAdelante = true, kioscoActivo = true, ancladoAhora = true, yaEnFrente = false
+            )
+        )
+        // Kiosco activo y perdió el anclaje -> reabrir aunque no conste que estuviera adelante.
+        assertTrue(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = true, suspendido = false, purgado = false,
+                estabaAdelante = false, kioscoActivo = true, ancladoAhora = false, yaEnFrente = false
+            )
+        )
+        // Otra app adelante, sin kiosco -> no interrumpir.
+        assertFalse(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = true, suspendido = false, purgado = false,
+                estabaAdelante = false, kioscoActivo = false, ancladoAhora = false, yaEnFrente = false
+            )
+        )
+        // Kiosco activo pero ya anclado y otra app permitida adelante -> no sacar al usuario.
+        assertFalse(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = true, suspendido = false, purgado = false,
+                estabaAdelante = false, kioscoActivo = true, ancladoAhora = true, yaEnFrente = false
+            )
+        )
+        // Ya está en frente -> no relanzar.
+        assertFalse(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = true, suspendido = false, purgado = false,
+                estabaAdelante = true, kioscoActivo = true, ancladoAhora = false, yaEnFrente = true
+            )
+        )
+        // Apagado, suspendido o purgado -> nunca reabrir.
+        assertFalse(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = false, suspendido = false, purgado = false,
+                estabaAdelante = true, kioscoActivo = true, ancladoAhora = false, yaEnFrente = false
+            )
+        )
+        assertFalse(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = true, suspendido = true, purgado = false,
+                estabaAdelante = true, kioscoActivo = true, ancladoAhora = false, yaEnFrente = false
+            )
+        )
+        assertFalse(
+            PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                launcherActivo = true, suspendido = false, purgado = true,
+                estabaAdelante = true, kioscoActivo = true, ancladoAhora = false, yaEnFrente = false
+            )
+        )
+    }
 }

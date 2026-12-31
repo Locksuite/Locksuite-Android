@@ -129,7 +129,15 @@ class PlayStoreActivity : Activity() {
     private val colorQueueText = 0xFFFDE68A.toInt()
 
     private val ui = Handler(Looper.getMainLooper())
+    /** Arma la lista. Solo trabajo LOCAL: nada que espere a la red. */
     private var worker: ExecutorService? = null
+
+    /**
+     * Todo lo que espera a la red (30/12/2026, B.173). Antes compartía el hilo único de [worker]: al abrir
+     * la Tienda se consultaban primero las versiones en Google y recién después se armaba la lista, así
+     * que con internet lento la pantalla quedaba vacía varios segundos (hasta medio minuto).
+     */
+    private var netWorker: ExecutorService? = null
     private var uiScope: CoroutineScope? = null
     private var installStateJob: Job? = null
     private var surgicalStateJob: Job? = null
@@ -199,6 +207,7 @@ class PlayStoreActivity : Activity() {
         lang = LocaleManager.getLang()
         rtl = PlayStoreText.isRtl(lang)
         worker = Executors.newSingleThreadExecutor()
+        netWorker = Executors.newFixedThreadPool(2)
         liveFdfeDetails = com.ejemplo.locksuite.store.fdfe.FdfeSessionCache.loadBulkDetails(applicationContext)
         if (savedInstanceState != null) {
             filterQuery = savedInstanceState.getString("state_filter_query", "").orEmpty()
@@ -226,6 +235,7 @@ class PlayStoreActivity : Activity() {
             }
         }
         setContentView(buildContent())
+        showMessage(PlayStoreText.Key.LOADING, null)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -297,6 +307,8 @@ class PlayStoreActivity : Activity() {
         ui.removeCallbacksAndMessages(null)
         worker?.shutdownNow()
         worker = null
+        netWorker?.shutdownNow()
+        netWorker = null
         super.onDestroy()
     }
 
@@ -612,7 +624,7 @@ class PlayStoreActivity : Activity() {
         if (bulkRefreshRunning) return
         if (!forceRefresh && (now - lastBulkRefreshAt) < 10L * 60_000L && liveFdfeDetails.isNotEmpty()) return
         val ctx = applicationContext
-        val exec = worker ?: return
+        val exec = netWorker ?: return
         bulkRefreshRunning = true
         lastBulkRefreshAt = now
         try {
@@ -664,6 +676,7 @@ class PlayStoreActivity : Activity() {
 
     private fun forceReloadCatalog() {
         if (syncingRemote) return
+        val exec = netWorker ?: return
         syncingRemote = true
         reloadBtn.text = "…"
         reloadBtn.alpha = 0.6f
@@ -671,7 +684,6 @@ class PlayStoreActivity : Activity() {
         Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.REFRESHING, lang), Toast.LENGTH_SHORT).show()
 
         val ctx = applicationContext
-        val exec = worker ?: return
         try {
             exec.execute {
                 val ok = try {
@@ -720,9 +732,8 @@ class PlayStoreActivity : Activity() {
                         requestsLoadedAt = 0L
                         lastSignature = ""
                         refresh()
-                        if (ok || bulkUpdated) {
-                            Toast.makeText(this, PlayStoreText.t(PlayStoreText.Key.SYNC_DONE, lang), Toast.LENGTH_SHORT).show()
-                        }
+                        val resultKey = if (ok || bulkUpdated) PlayStoreText.Key.SYNC_DONE else PlayStoreText.Key.SYNC_FAILED
+                        Toast.makeText(this, PlayStoreText.t(resultKey, lang), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -1042,7 +1053,7 @@ class PlayStoreActivity : Activity() {
         }
 
         if (visibleRows.isEmpty()) {
-            showMessage(PlayStoreText.Key.EMPTY, null)
+            showMessage(if (s.rows.isEmpty()) PlayStoreText.Key.EMPTY else PlayStoreText.Key.NO_MATCHES, null)
             return
         }
 
@@ -1511,7 +1522,7 @@ class PlayStoreActivity : Activity() {
             showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall)
             return
         }
-        val exec = worker ?: run {
+        val exec = netWorker ?: run {
             showPlayFallbackDialog(row.packageName, row.label, isInstall = isInstall)
             return
         }

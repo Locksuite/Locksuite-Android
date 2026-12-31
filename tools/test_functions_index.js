@@ -1034,6 +1034,70 @@ test("dispenseToken, poolStatus, disableLegacyDeviceSync y INSTALL_APP directo (
   assert.strictEqual(okInstall.statusCode, 200, JSON.stringify(okInstall.body));
 });
 
+// ── B.173 ───────────────────────────────────────────────────
+test("B.173: el celular nunca enciende `force`; solo se rehace la copia que de verdad existe", async () => {
+  seedWorld();
+  state.db.devices[DEV].ownerUid = "dev-uid";
+  state.db.deviceApps = { [DEV]: { com_mi_app: { packageName: "com.mi.app", appType: "Usuario" } } };
+  const url = "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_mi_app/100_universal.apk";
+  state.db.auroraStore = { packages: { com_mi_app: {
+    packageName: "com.mi.app", status: "ready", primarySource: "apkpure", versionCode: 100, updatedAt: 1,
+    variants: { universal: { apkUrl: url, sha256: "1".repeat(64), versionCode: 100, minSdk: 24, abis: ["arm64-v8a"] } },
+  } } };
+  const auroraSync = require(path.join(FN_DIR, "aurora_sync.js"));
+  const orig = auroraSync.syncSinglePackage;
+  const seen = [];
+  auroraSync.syncSinglePackage = async (o) => { seen.push({ force: o.force, brokenUrl: o.brokenUrl }); return { ok: true }; };
+  const pedir = (failedUrl) => call(fn.auroraStore, {
+    headers: { authorization: "Bearer tok-dev" },
+    body: { action: "deviceSyncPackage", deviceId: DEV, deviceSdk: 30, abis: ["arm64-v8a"], packageName: "com.mi.app", failedUrl },
+  });
+  try {
+    for (const u of ["x", "https://example.com/otra.apk", url]) assert.strictEqual((await pedir(u)).statusCode, 200);
+    assert.deepStrictEqual(seen, [
+      { force: false, brokenUrl: "" },
+      { force: false, brokenUrl: "" },
+      { force: false, brokenUrl: url },
+    ]);
+    // Una app que el administrador le bloqueó a ESTE equipo en la tienda no se sincroniza a pedido suyo.
+    state.db.devices[DEV].playStoreExtras = { com_mi_app: { status: "blocked" } };
+    assert.strictEqual((await pedir(url)).statusCode, 403);
+  } finally {
+    auroraSync.syncSinglePackage = orig;
+  }
+});
+
+test("B.173: la corrida programada no borra los interruptores ni el estado de la cuenta", async () => {
+  seedWorld();
+  state.db.auroraStore = { meta: {
+    disableLegacyDeviceSync: true, enableScheduledMirrorSync: true, lastAutoError: "viejo",
+    legacyPoolStats: { enabled: false, useCount: 7 },
+  } };
+  const auroraSync = require(path.join(FN_DIR, "aurora_sync.js"));
+  const orig = { s: auroraSync.syncSinglePackage, p: auroraSync.purgeExpiredObsoleteAuroraObjects };
+  auroraSync.syncSinglePackage = async () => ({ ok: true, upToDate: true, source: "apkpure" });
+  auroraSync.purgeExpiredObsoleteAuroraObjects = async () => ({ deleted: 0, freedBytes: 0 });
+  const log = console.log; console.log = () => {};
+  try {
+    await fn.auroraSyncCatalogScheduled();
+  } finally {
+    console.log = log;
+    auroraSync.syncSinglePackage = orig.s;
+    auroraSync.purgeExpiredObsoleteAuroraObjects = orig.p;
+  }
+  const meta = state.db.auroraStore.meta;
+  assert.strictEqual(meta.disableLegacyDeviceSync, true);
+  assert.strictEqual(meta.enableScheduledMirrorSync, true);
+  assert.deepStrictEqual(meta.legacyPoolStats, { enabled: false, useCount: 7 });
+  assert.ok(meta.lastAutoSummary.processed >= 1);
+  assert.strictEqual(meta.lastAutoError, undefined, "sin error nuevo, el viejo se borra");
+});
+
+test("B.173: usageMetrics contesta el permiso previo del navegador (OPTIONS) como las demás", async () => {
+  const r = await call(fn.usageMetrics, { method: "OPTIONS" });
+  assert.strictEqual(r.statusCode, 204);
+});
+
 (async () => {
   for (const t of pending) await t();
   Date.now = realNow;

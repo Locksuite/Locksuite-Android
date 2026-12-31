@@ -215,17 +215,24 @@ class LockSuiteApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
 
-        // Proceso aislado `:shopping` (Tiendas Seguras con IA):
-        // No inicializa Firebase, VPN, Watchdog, DNS ni ReconcileScheduler.
-        // Además separa la carpeta de datos de WebView (cookies, caché y ServiceWorkerController)
-        // respecto de GoogleVerificationActivity (API 28+).
-        if (isShoppingProcess()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                try {
-                    android.webkit.WebView.setDataDirectorySuffix("shopping")
-                } catch (_: Throwable) {}
+        // Procesos aparte (ver util/AppProcess.kt): no inician Firebase, VPN, Watchdog, DNS ni ReconcileScheduler.
+        when (com.ejemplo.locksuite.util.AppProcess.suffix) {
+            com.ejemplo.locksuite.util.AppProcess.SHOPPING -> {
+                // Desde Android 9 dos procesos no pueden compartir la carpeta del WebView (cookies, caché,
+                // service workers). La común queda para Verificación Google: ahí está guardada la sesión.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    try {
+                        android.webkit.WebView.setDataDirectorySuffix("shopping")
+                    } catch (_: Throwable) {}
+                }
+                return
             }
-            return
+            com.ejemplo.locksuite.util.AppProcess.VERIFICATION -> {
+                try {
+                    com.ejemplo.locksuite.util.LocaleManager.init(this)
+                } catch (_: Throwable) {}
+                return
+            }
         }
 
         // 6/11/2026 (B.110) — Registro de diagnóstico remoto: lo PRIMERO, antes de cualquier otra
@@ -306,19 +313,6 @@ class LockSuiteApplication : Application(), Configuration.Provider {
      * almacenamiento ya montado y `onCreate()` hace la inicialización completa por el
      * camino normal.
      */
-    private fun isShoppingProcess(): Boolean {
-        val procName = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                Application.getProcessName()
-            } else {
-                java.io.File("/proc/self/cmdline").readText(Charsets.UTF_8).trim('\u0000', ' ', '\n', '\r')
-            }
-        } catch (_: Throwable) {
-            ""
-        }
-        return procName.endsWith(":shopping")
-    }
-
     private fun registerUnlockReceiver() {
         if (unlockReceiver != null) return
         try {
@@ -355,6 +349,9 @@ class LockSuiteApplication : Application(), Configuration.Provider {
      * segundos del arranque) no debe impedir que corran los demás.
      */
     private fun initializeUnlocked() {
+        // 0a. Se lee antes que nada, mientras las marcas siguen como las dejó el proceso anterior.
+        val installsBefore = com.ejemplo.locksuite.mdm.MissedInstallSweep.stateBefore(this)
+
         // 0b. Reglas DNS desde disco.
         ensureDomainRulesLoaded(this)
 
@@ -515,6 +512,8 @@ class LockSuiteApplication : Application(), Configuration.Provider {
 
         // 6. Receptor de instalaciones REGISTRADO EN TIEMPO DE EJECUCIÓN (22/9/2026).
         registerPackageReceiver()
+        // 6b. ... y lo que se instaló mientras no había nadie escuchando (30/12/2026, B.173).
+        com.ejemplo.locksuite.mdm.MissedInstallSweep.onProcessStart(this, installsBefore)
 
         // 7. Buzón de comandos: lo que el panel mandó mientras el proceso no estaba
         //    (FCM perdido, equipo apagado). Ver util/CommandMailbox.kt.
@@ -615,6 +614,16 @@ class LockSuiteApplication : Application(), Configuration.Provider {
                         } catch (_: Throwable) {}
                     }
                 } catch (_: Throwable) {}
+                val deaths = try {
+                    com.ejemplo.locksuite.util.CrashNetPolicy.countInWindow(
+                        com.ejemplo.locksuite.diag.DiagLog.crashTimes(), System.currentTimeMillis()
+                    )
+                } catch (_: Throwable) { 1 }
+                if (com.ejemplo.locksuite.util.CrashNetPolicy.shouldDieQuietly(deaths)) {
+                    com.ejemplo.locksuite.util.ProcessHealth.reviveSoon(this)
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                    kotlin.system.exitProcess(10)
+                }
                 defaultHandler?.uncaughtException(thread, throwable)
             }
         } catch (e: Throwable) {

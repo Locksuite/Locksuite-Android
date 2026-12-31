@@ -22,6 +22,8 @@ class PolicyManager(private val context: Context) {
         /** Lock compartido de ciclo de vida para serializar reapplyAllRestrictions, setLockSuiteSuspended y clearAllRestrictions. */
         private val policyLifecycleLock = Any()
         private val initialProvisionLock = Any()
+        /** Un perfil por vez. Adentro no se llama a nada que tome el candado de [GracePeriodManager]. */
+        private val profileLock = Any()
 
         /**
          * true si cualquier flujo activo (actualización por Play, ventana quirúrgica,
@@ -800,6 +802,50 @@ class PolicyManager(private val context: Context) {
     // HARDWARE Y PANTALLA
     // ─────────────────────────────────────────────
 
+    /**
+     * Brillo de la pantalla, el de verdad y no el de una sola ventana (30/12/2026, B.173): la barra de
+     * los Ajustes kosher solo aclaraba esa pantalla porque la app no tiene WRITE_SETTINGS, y el Device
+     * Owner no lo necesita desde Android 9. Antes de eso alcanza con WRITE_SECURE_SETTINGS.
+     */
+    fun canChangeBrightness(): Boolean =
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dpm.isDeviceOwnerApp(context.packageName)) ||
+            android.provider.Settings.System.canWrite(context) ||
+            context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun isAutoBrightness(): Boolean = android.provider.Settings.System.getInt(
+        context.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE, 0
+    ) == android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+
+    fun setAutoBrightness(auto: Boolean): Boolean = putSystemSetting(
+        android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,
+        if (auto) android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        else android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+    )
+
+    /** Con el brillo automático prendido, Android pisa enseguida lo que se elija: por eso lo apaga. */
+    fun setScreenBrightness(level: Int): Boolean {
+        if (isAutoBrightness() && !setAutoBrightness(false)) return false
+        return putSystemSetting(android.provider.Settings.System.SCREEN_BRIGHTNESS, level.coerceIn(1, 255))
+    }
+
+    private fun putSystemSetting(name: String, value: Int): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                dpm.setSystemSetting(adminComponent, name, value.toString())
+                return true
+            } catch (_: Exception) {
+                // Sin Device Owner, o un fabricante que no lo permite: se prueba escribiéndolo directo.
+            }
+        }
+        return try {
+            android.provider.Settings.System.putInt(context.contentResolver, name, value)
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "No se pudo cambiar $name: ${e.message}")
+            false
+        }
+    }
+
     fun setCameraDisabled(disabled: Boolean): Boolean {
         if (deferIfSuspended("camera_disabled", disabled)) return true
         return try {
@@ -1107,11 +1153,13 @@ class PolicyManager(private val context: Context) {
                             DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
                     )
                 }
+                com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.pinIfInFront()
             } else {
                 // Vaciar la lista PRIMERO: con la lista vacía, cualquier tarea que siguiera
                 // anclada se suelta sola. Al revés (devolver las features y después vaciar)
                 // deja una ventana en que el equipo sigue anclado sin lista.
                 if (!PolicyReconciler.mismoConjunto(actuales, emptyList())) {
+                    com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.unpin()
                     dpm.setLockTaskPackages(adminComponent, paquetes)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1163,9 +1211,10 @@ class PolicyManager(private val context: Context) {
             val targetState = if (enabled) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             } else {
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                PolicyReconciler.estadoParaApagarLauncher(Build.VERSION.SDK_INT)
             }
             pm.setComponentEnabledSetting(component, targetState, PackageManager.DONT_KILL_APP)
+            if (!enabled) com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.closeOpen()
             true
         } catch (e: Exception) {
             android.util.Log.w(
@@ -1264,6 +1313,7 @@ class PolicyManager(private val context: Context) {
                 prefs.edit()
                     .remove("kosher_wallpaper_applied")
                     .remove(KEY_HOME_PPA_TS)
+                    .putBoolean(com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.PREF_LAUNCHER_IN_FRONT, false)
                     .apply()
 
                 // Detener servicio de la marca de agua solo si la marca de agua configurable está apagada
@@ -1277,25 +1327,7 @@ class PolicyManager(private val context: Context) {
                 } catch (_: Exception) {}
 
                 // Solo redirigir al launcher nativo cuando viene de FCM/UI y antes estaba activo
-                if (openImmediately && wasEnabled) {
-                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                        addCategory(Intent.CATEGORY_HOME)
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    }
-                    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        context.packageManager.resolveActivity(
-                            homeIntent,
-                            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-                    }
-                    val targetPkg = resolved?.activityInfo?.packageName
-                    if (targetPkg != null && targetPkg != context.packageName) {
-                        context.startActivity(homeIntent)
-                    }
-                }
+                if (openImmediately && wasEnabled) openFactoryHome()
             }
             true
         } catch (e: Exception) {
@@ -1306,6 +1338,104 @@ class PolicyManager(private val context: Context) {
                 setKosherLauncherComponentEnabled(false)
             }
             e.printStackTrace()
+            false
+        }
+    }
+
+    internal fun isLockTaskModeActive(): Boolean = try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        am != null && am.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Tras `ACTION_MY_PACKAGE_REPLACED`, Android mata el proceso de LockSuite y destruye
+     * `KosherLauncherActivity`, dejando el foco en el launcher de fábrica o vacío y (en
+     * varias versiones) soltando el modo kiosco. Reafirma componente/HOME/kiosco y reabre
+     * `KosherLauncherActivity` solo si estaba adelante o si el kiosco perdió el anclaje.
+     */
+    fun restoreKosherLauncherAfterUpdateIfNeeded() {
+        try {
+            val prefs = PrefsHelper.getMdmPrefs(context)
+            val launcherActivo = isKosherLauncherEnabled()
+            val suspendido = isLockSuiteSuspended()
+            val purgado = prefs.getBoolean("locksuite_purged", false)
+            if (!launcherActivo || suspendido || purgado) return
+
+            val component = kosherLauncherComponent()
+            val filter = android.content.IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addCategory(Intent.CATEGORY_DEFAULT)
+            }
+            val justEnabled = setKosherLauncherComponentEnabled(true)
+            if (justEnabled) {
+                prefs.edit().remove(KEY_HOME_PPA_TS).apply()
+            }
+            reafirmarHomeSiHaceFalta(filter, component)
+
+            val kiosco = isKioskLockTaskEnabled()
+            applyKioskLockTask(kiosco)
+
+            val ancladoAhora = isLockTaskModeActive()
+            val yaEnFrente = com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.isCurrentlyInFront()
+            val estabaAdelante = prefs.getBoolean(
+                com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.PREF_LAUNCHER_IN_FRONT,
+                false
+            )
+            if (PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                    launcherActivo = launcherActivo,
+                    suspendido = suspendido,
+                    purgado = purgado,
+                    estabaAdelante = estabaAdelante,
+                    kioscoActivo = kiosco,
+                    ancladoAhora = ancladoAhora,
+                    yaEnFrente = yaEnFrente
+                )
+            ) {
+                // Con LockTask ya en LOCKED, usar ACTION_MAIN+CATEGORY_HOME con componente explícito
+                // y NEW_TASK también trae KosherLauncherActivity arriba en Android 11+.
+                val launchIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    setComponent(component)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(launchIntent)
+                com.ejemplo.locksuite.diag.DiagLog.i(
+                    "launcher",
+                    "Launcher kosher reabierto tras actualización (estabaAdelante=$estabaAdelante, kiosco=$kiosco, anclado=$ancladoAhora)"
+                )
+            } else if (yaEnFrente && kiosco && !ancladoAhora) {
+                com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.pinIfInFront()
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "No se pudo restaurar el launcher kosher tras actualización: ${e.message}")
+            com.ejemplo.locksuite.diag.DiagLog.w("launcher", "Error restaurando launcher tras actualización: ${e.message}")
+        }
+    }
+
+    /** Abre la pantalla de inicio del celular. `false` si no se pudo o si no hay otra que la de LockSuite. */
+    internal fun openFactoryHome(): Boolean {
+        return try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.resolveActivity(
+                    homeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            val targetPkg = resolved?.activityInfo?.packageName
+            if (targetPkg == null || targetPkg == context.packageName) return false
+            context.startActivity(homeIntent)
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "No se pudo abrir la pantalla de inicio de fábrica: ${e.message}")
             false
         }
     }
@@ -1377,12 +1507,18 @@ class PolicyManager(private val context: Context) {
         false
     }
 
+    /**
+     * Aparte del hilo que llama (30/12/2026, B.173): `setBitmap` no vuelve hasta que Android termina de poner
+     * el fondo —hasta 30 segundos—, y el interruptor del panel llama desde el hilo que dibuja la pantalla.
+     */
     private fun applyKosherMp3Wallpaper() {
+        if (PrefsHelper.getMdmPrefs(context).getBoolean("kosher_wallpaper_applied", false)) return
+        Thread({ setKosherMp3Wallpaper() }, "LockSuiteWallpaper").start()
+    }
+
+    private fun setKosherMp3Wallpaper() {
         var bitmap: android.graphics.Bitmap? = null
         try {
-            val prefs = PrefsHelper.getMdmPrefs(context)
-            if (prefs.getBoolean("kosher_wallpaper_applied", false)) return
-
             val wallpaperManager = android.app.WallpaperManager.getInstance(context)
             val bmp = android.graphics.Bitmap.createBitmap(1080, 1920, android.graphics.Bitmap.Config.ARGB_8888)
             bitmap = bmp
@@ -1400,12 +1536,12 @@ class PolicyManager(private val context: Context) {
             canvas.drawRect(0f, 0f, 1080f, 1920f, paint)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                wallpaperManager.setBitmap(bmp, null, true, android.app.WallpaperManager.FLAG_SYSTEM or android.app.WallpaperManager.FLAG_LOCK)
+                wallpaperManager.setBitmap(bmp, null, true, PolicyReconciler.fondosDeSuPantalla(Build.VERSION.SDK_INT))
             } else {
                 wallpaperManager.setBitmap(bmp)
             }
-            prefs.edit().putBoolean("kosher_wallpaper_applied", true).apply()
-        } catch (e: Exception) {
+            PrefsHelper.getMdmPrefs(context).edit().putBoolean("kosher_wallpaper_applied", true).apply()
+        } catch (e: Throwable) {   // también si no alcanza la memoria: es un adorno
             android.util.Log.w("PolicyManager", "Error aplicando fondo de pantalla MP3", e)
         } finally {
             try { bitmap?.recycle() } catch (_: Exception) {}
@@ -1621,7 +1757,13 @@ class PolicyManager(private val context: Context) {
                     null
                 }
                 if (PolicyReconciler.dnsPrivadoYaApagado(actual)) return
-                dpm.setGlobalSetting(adminComponent, "private_dns_mode", "off")
+                try {
+                    dpm.setGlobalSetting(adminComponent, "private_dns_mode", "off")
+                } catch (e: SecurityException) {
+                    // Android 9 no deja que el Device Owner toque este ajuste (recién lo permite Android 10):
+                    // ahí se escribe directo, con el WRITE_SECURE_SETTINGS que da el instalador (B.173).
+                    android.provider.Settings.Global.putString(context.contentResolver, "private_dns_mode", "off")
+                }
                 android.util.Log.i("PolicyManager", "DNS Privado desactivado a nivel global (PRIVATE_DNS_MODE=off)")
             }
         } catch (e: Exception) {
@@ -2595,17 +2737,20 @@ class PolicyManager(private val context: Context) {
     }
 
     fun setInternetBlocked(block: Boolean): Boolean {
-        if (deferIfSuspended("internet_blocked", block)) return true
+        if (deferIfSuspended(InternetCutPolicy.PREF_KEY, block)) return true
         return try {
             if (block) {
-                // Configura un proxy local inexistente (127.0.0.1:9999) para forzar el fallo de toda conexión de red (WiFi y Datos)
+                // Configura un proxy local inexistente (127.0.0.1:9999): los navegadores y casi todas las apps fallan al instante.
                 val proxyInfo = android.net.ProxyInfo.buildDirectProxy("127.0.0.1", 9999)
                 dpm.setRecommendedGlobalProxy(adminComponent, proxyInfo)
             } else if (!com.ejemplo.locksuite.util.BootGate.isActive(context)) {
                 dpm.setRecommendedGlobalProxy(adminComponent, null)
             }
-            PrefsHelper.getMdmPrefs(context).edit().putBoolean("internet_blocked", block).apply()
-            true
+            // Las apps que no miran el proxy las corta la VPN (ver InternetCutPolicy). Los perfiles
+            // traen este campo casi siempre en «no»: si ya estaba así, no hay VPN que mover.
+            val ok = if (!block && !isInternetBlocked()) true else setDnsTogglePref(InternetCutPolicy.PREF_KEY, block)
+            if (!block) com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(context)
+            ok
         } catch (e: Exception) {
             e.printStackTrace()
             false
@@ -2613,7 +2758,7 @@ class PolicyManager(private val context: Context) {
     }
 
     fun isInternetBlocked(): Boolean {
-        return PrefsHelper.getMdmPrefs(context).getBoolean("internet_blocked", false)
+        return PrefsHelper.getMdmPrefs(context).getBoolean(InternetCutPolicy.PREF_KEY, false)
     }
 
     /**
@@ -2636,10 +2781,25 @@ class PolicyManager(private val context: Context) {
                 dpm.setRecommendedGlobalProxy(adminComponent, proxyInfo)
             } else {
                 dpm.setRecommendedGlobalProxy(adminComponent, null)
+                com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(context)
             }
             true
         } catch (e: Exception) {
             android.util.Log.w("PolicyManager", "setNetworkGateBlocked($block) falló: ${e.message}")
+            false
+        }
+    }
+
+    /** Pone o saca el proxy general que anula al de la red. Lo decide `util/NetworkProxyGuard.kt`. */
+    internal fun setNetworkProxyNeutralized(neutralize: Boolean): Boolean {
+        return try {
+            dpm.setRecommendedGlobalProxy(
+                adminComponent,
+                if (neutralize) com.ejemplo.locksuite.util.NetworkProxyGuard.neutralProxy() else null
+            )
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "setNetworkProxyNeutralized($neutralize) falló: ${e.message}")
             false
         }
     }
@@ -3405,7 +3565,60 @@ class PolicyManager(private val context: Context) {
     fun importPolicyPresetJson(
         jsonString: String,
         applyDefaultWebViewBlocks: Boolean = true
-    ): Boolean {
+    ): Boolean = applyNoted(
+        UnfinishedProfile(json = jsonString, defaultWebViewBlocks = applyDefaultWebViewBlocks)
+    )
+
+    /** Aplica un perfil dejándolo anotado mientras dura (ver [UnfinishedProfile]). */
+    private fun applyNoted(job: UnfinishedProfile): Boolean = synchronized(profileLock) {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        prefs.edit().putString(UnfinishedProfile.KEY, job.encode()).commit()
+        try {
+            if (job.masterId.isEmpty()) applyPreset(job.json, job.defaultWebViewBlocks)
+            else applyMaster(job.masterId, job.withPostEnrollment)
+        } finally {
+            prefs.edit().remove(UnfinishedProfile.KEY).apply()
+        }
+    }
+
+    /**
+     * Termina el perfil que quedó por la mitad porque el proceso murió mientras lo aplicaba. Casi siempre no hay
+     * ninguno y es una sola lectura. Si otro hilo está aplicando uno ahora, espera, y al volver a mirar ya no está.
+     */
+    fun resumeInterruptedProfile() {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        if (!prefs.contains(UnfinishedProfile.KEY) || isLockSuiteSuspended() ||
+            prefs.getBoolean("locksuite_purged", false)
+        ) return
+        // Una gracia que venció con el celular apagado se tiene que cerrar, no abrir.
+        GracePeriodManager.checkAndHarden(context)
+        synchronized(profileLock) {
+            val saved = prefs.getString(UnfinishedProfile.KEY, null) ?: return
+            val job = UnfinishedProfile.decode(saved)?.next()?.takeUnless {
+                it.masterId == EnrollmentProfiles.LEVEL_GRACE && !GracePeriodManager.isActive(context)
+            }
+            if (job == null) {
+                com.ejemplo.locksuite.diag.DiagLog.e(
+                    "perfil", "Un perfil quedó aplicado por la mitad y no se pudo terminar: hay que aplicarlo de nuevo"
+                )
+                prefs.edit().remove(UnfinishedProfile.KEY).apply()
+                return
+            }
+            val ok = try {
+                applyNoted(job)
+            } catch (e: Exception) {
+                false
+            }
+            com.ejemplo.locksuite.diag.DiagLog.w(
+                "perfil",
+                "LockSuite se había cerrado mientras aplicaba el perfil «${job.masterId.ifEmpty { "importado" }}». " +
+                    if (ok) "Ya lo terminó." else "No se pudo terminar: hay que aplicarlo de nuevo."
+            )
+        }
+        com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(context)
+    }
+
+    private fun applyPreset(jsonString: String, applyDefaultWebViewBlocks: Boolean): Boolean {
         try {
             val rootObj = org.json.JSONObject(jsonString)
             val dataObj = rootObj.getJSONObject("data")
@@ -3754,7 +3967,12 @@ class PolicyManager(private val context: Context) {
                         android.util.Log.w("PolicyManager", "Regla DNS con tipo desconocido en el perfil: $domain")
                         null
                     }
-                    if (type != null) ruleManager.setRule(domain, type)
+                    if (type != null) {
+                        val result = ruleManager.setRule(domain, type)
+                        if (result is com.ejemplo.locksuite.dns.DomainRuleManager.RuleResult.Rejected) {
+                            android.util.Log.w("PolicyManager", "Regla DNS del perfil salteada ($domain): ${result.reason}")
+                        }
+                    }
                 }
             }
             for ((pkg, mode) in parseAppWebViewModesFromPreset(dataObj)) {
@@ -3800,7 +4018,7 @@ class PolicyManager(private val context: Context) {
         graceTarget: String = EnrollmentProfiles.LEVEL_STRICT,
         incluirPostAlta: Boolean = true
     ): Boolean {
-        val data = EnrollmentProfiles.buildData(profileId, incluirPostAlta) ?: run {
+        if (profileId == null || EnrollmentProfiles.buildData(profileId, incluirPostAlta) == null) {
             android.util.Log.w("PolicyManager", "Perfil maestro desconocido: $profileId")
             return false
         }
@@ -3815,6 +4033,17 @@ class PolicyManager(private val context: Context) {
         ) {
             GracePeriodManager.cancel(context, "reemplazado por el perfil '$profileId'")
         }
+        // El vencimiento se anota ANTES de abrir el equipo (31/12/2026, B.173). Se hacía después, y si el
+        // proceso moría en el medio —alcanzaba con apagar el celular— quedaba abierto y no se cerraba nunca.
+        // Si aplicar la gracia falla, el vencimiento también queda: lo que haya llegado a abrirse se cierra.
+        if (profileId == EnrollmentProfiles.LEVEL_GRACE && graceDurationMs > 0L) {
+            GracePeriodManager.start(context, graceDurationMs, graceTarget)
+        }
+        return applyNoted(UnfinishedProfile(masterId = profileId, withPostEnrollment = incluirPostAlta))
+    }
+
+    private fun applyMaster(profileId: String, incluirPostAlta: Boolean): Boolean {
+        val data = EnrollmentProfiles.buildData(profileId, incluirPostAlta) ?: return false
         return try {
             val rootObj = org.json.JSONObject()
             rootObj.put("presetName", EnrollmentProfiles.presetNameFor(profileId))
@@ -3822,7 +4051,7 @@ class PolicyManager(private val context: Context) {
             rootObj.put("version", 1)
             rootObj.put("data", data)
             rootObj.put("signature", computeHmacSha256(canonicalizeJson(data)))
-            val applied = importPolicyPresetJson(
+            val applied = applyPreset(
                 rootObj.toString(),
                 applyDefaultWebViewBlocks = (profileId != EnrollmentProfiles.LEVEL_BASE)
             )
@@ -3857,14 +4086,6 @@ class PolicyManager(private val context: Context) {
                         !incluirPostAlta && EnrollmentProfiles.pendientesDeAlta(profileId).isNotEmpty()
                     )
                     .apply()
-
-                // El temporizador arranca DESPUÉS de aplicar, no antes: si aplicar
-                // fallara, quedaría un equipo sin las políticas de la gracia pero con la
-                // cuenta regresiva corriendo, y a los dos días se "cerraría" algo que
-                // nunca se abrió.
-                if (profileId == EnrollmentProfiles.LEVEL_GRACE && graceDurationMs > 0L) {
-                    GracePeriodManager.start(context, graceDurationMs, graceTarget)
-                }
             }
             applied
         } catch (e: Exception) {
@@ -5085,6 +5306,7 @@ class PolicyManager(private val context: Context) {
                 prefs.edit()
                     .putBoolean("locksuite_suspended", true)
                     .putLong("locksuite_suspended_at", System.currentTimeMillis())
+                    .putBoolean(com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.PREF_LAUNCHER_IN_FRONT, false)
                     .apply()
                 liftAllForSuspension()
             } else {
@@ -5471,6 +5693,9 @@ class PolicyManager(private val context: Context) {
             clearedEditor.putBoolean("locksuite_purged", true)
         }
         clearedEditor.commit()
+        // De nuevo, ahora que ya nadie puede volver a ponerlo: mientras duraba la purga, un cambio de
+        // red pudo reponer el proxy de NetworkProxyGuard, y sin Device Owner no se lo saca más.
+        safely { dpm.setRecommendedGlobalProxy(adminComponent, null) }
         try {
             Layer3Audit.limpiarTodo(context)
         } catch (_: Exception) { }

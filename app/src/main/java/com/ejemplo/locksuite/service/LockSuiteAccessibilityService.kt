@@ -142,6 +142,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         private const val SETTINGS_PKG = "com.android.settings"
         private const val LOCKSUITE_PKG = "com.ejemplo.locksuite"
         private const val DEBOUNCE_MS = 300L
+        /** Tope de espera de los re-escaneos diferidos cuando la pantalla no se queda quieta. */
+        private const val SCAN_MAX_WAIT_MS = 1_200L
         /**
          * Debounce del RE-ESCANEO del árbol durante el scroll en portales cautivos.
          * Con `translateRegions()` los recuadros se corren con el delta del propio evento;
@@ -346,12 +348,34 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastCheckedAt = 0L
+
+    // ── Re-escaneos diferidos por CONTENT_CHANGED (30/12/2026, B.173) ──
+    // La espera es la de siempre cuando la pantalla se queda quieta. Lo nuevo es el tope: con un
+    // video o una cuenta regresiva en pantalla los avisos no paran, y sin tope la revisión se
+    // postergaba para siempre. Ver CoalescedDelay.
+    private val whatsappScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(350L, SCAN_MAX_WAIT_MS)
+    private val mercadoPagoScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(350L, SCAN_MAX_WAIT_MS)
+    private val mlClipsScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(300L, SCAN_MAX_WAIT_MS)
+    private val geminiMessagesScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(300L, SCAN_MAX_WAIT_MS)
+    private val santanderScanDelay = com.ejemplo.locksuite.util.CoalescedDelay(300L, SCAN_MAX_WAIT_MS)
+
+    private fun postCoalesced(r: Runnable, delay: com.ejemplo.locksuite.util.CoalescedDelay) {
+        mainHandler.removeCallbacks(r)
+        mainHandler.postDelayed(r, delay.onEvent(SystemClock.elapsedRealtime()))
+    }
+
+    private fun cancelCoalesced(r: Runnable, delay: com.ejemplo.locksuite.util.CoalescedDelay) {
+        mainHandler.removeCallbacks(r)
+        delay.reset()
+    }
+
     /** Último reposicionamiento de recuadros de imágenes por scroll (elapsedRealtime). */
     private var lastImageScrollAt = 0L
 
     private val whatsappScanRunnable = Runnable {
         // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
         com.ejemplo.locksuite.util.Safe.guard("a11y.whatsappScan") {
+            whatsappScanDelay.reset()
             val f = flags()
             if (f.waStatus || f.waChannels || f.waMediaBalanced) {
                 scanWhatsAppTree(f.waStatus, f.waChannels, lastWaPkgName, lastWaWindowClassName, f.waMediaBalanced)
@@ -667,7 +691,13 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     stopSurgicalMonitoring()
                     return@guard
                 }
-                evaluateSurgicalPlayStoreScreen(fromTicker = true, fromScroll = false)
+                // Una pantalla rara que haga fallar UNA evaluación no puede matar el ciclo: sin
+                // este try, la guardia quedaba "encendida" pero sin nadie mirando la ficha.
+                try {
+                    evaluateSurgicalPlayStoreScreen(fromTicker = true, fromScroll = false)
+                } catch (t: Throwable) {
+                    com.ejemplo.locksuite.util.Safe.report("a11y.surgicalTick.eval", t)
+                }
                 if (PlayStoreSurgicalManager.shouldMonitorOverlay(ctx)) {
                     mainHandler.postDelayed(this, 400L)
                 }
@@ -911,6 +941,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         instance = this
+        awaitWindowList()
 
         // Resolver ya las señales que dependen del equipo y del idioma (componente de
         // la pantalla de Accesibilidad y su título localizado). Ver
@@ -984,6 +1015,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         try {
+            if (event != null) frozenGuard.onEvent(event.windowId, event.eventTime)
             handleAccessibilityEvent(event)
         } catch (t: Throwable) {
             try {
@@ -1363,7 +1395,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             val evCls = ev.className?.toString()
             if (packageName != PKG_WHATSAPP && packageName != PKG_WHATSAPP_BUSINESS) {
                 lastWaWindowClassName = null
-                mainHandler.removeCallbacks(whatsappScanRunnable)
+                cancelCoalesced(whatsappScanRunnable, whatsappScanDelay)
             }
             lastPhotoEventPkg = packageName
             lastPhotoEventCls = evCls
@@ -1473,8 +1505,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         // Debounce para CONTENT_CHANGED (se dispara muy seguido)
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             val now = SystemClock.elapsedRealtime()
-            if (now - lastCheckedAt < DEBOUNCE_MS) return
+            if (now - lastCheckedAt < DEBOUNCE_MS) {
+                if (needsTrailingCheck(packageName, f)) {
+                    scheduleTrailingCheck(packageName, DEBOUNCE_MS - (now - lastCheckedAt))
+                }
+                return
+            }
             lastCheckedAt = now
+            clearTrailingCheck(packageName)
         }
 
         if (VERBOSE) {
@@ -1547,7 +1585,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 lastSettingsWindowTitleFolded = ""
             }
         } else if (f.accSettingsBounce) {
-            if (handleAccessibilitySettingsBounce(ev, eventType)) return
+            if (handleAccessibilitySettingsBounce(packageName, ev, eventType)) return
         }
 
         // ── Anti-evasión en Ajustes ──
@@ -1556,14 +1594,101 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         // ── Códigos secretos en el marcador ──
-        if (packageName.contains("dialer", ignoreCase = true) ||
-            packageName.contains("phone", ignoreCase = true) ||
-            packageName.contains("contact", ignoreCase = true)) {
+        if (isDialerLikePackage(packageName)) {
             handleDialerIntercept(eventType)
         }
 
         // ── Tapado de imágenes en portales cautivos Wi-Fi (Opción B, B.126) ──
         handleCaptivePortalImageCover(packageName)
+    }
+
+    // ──────────────────────────────────────────────
+    // Revisión de CIERRE de una ráfaga de CONTENT_CHANGED (30/12/2026, B.173)
+    //
+    // El antirrebote global atiende el PRIMER aviso de cada ráfaga y descarta los que llegan en
+    // los 300 ms siguientes. Pero las pantallas de Ajustes se arman en tandas: el primer aviso
+    // llega con la pantalla a medio dibujar y el último —cuando aparecen "Forzar detención", el
+    // interruptor de LockSuite o el WebView— era justo uno de los descartados. Si después la
+    // pantalla se quedaba quieta, nadie la volvía a mirar: el "a veces no rebota".
+    //
+    // Ahora un aviso descartado de una pantalla PROTEGIDA deja agendada una revisión para cuando
+    // vence el antirrebote. No sube el ritmo máximo (sigue siendo una cada 300 ms): agrega como
+    // mucho una revisión por ráfaga, y solo en Ajustes, el marcador y las apps con el navegador
+    // interno bloqueado. En el resto de las apps el costo es una comparación.
+    // ──────────────────────────────────────────────
+    private val trailingPkgs = LinkedHashSet<String>(4)
+    private var trailingDueAt = 0L
+    private val dialerLikeCache = HashMap<String, Boolean>(16)
+
+    private val trailingCheckRunnable = Runnable {
+        com.ejemplo.locksuite.util.Safe.guard("a11y.trailingCheck") {
+            val pkgs = trailingPkgs.toList()
+            trailingPkgs.clear()
+            trailingDueAt = 0L
+            if (pkgs.isEmpty() || !cachedScreenInteractive) return@guard
+            val f = flags()
+            if (f.suspended || f.playUpdateActive) return@guard
+            lastCheckedAt = SystemClock.elapsedRealtime()
+            for (pkg in pkgs) runTrailingCheck(pkg, f)
+        }
+    }
+
+    private fun runTrailingCheck(pkg: String, f: Flags) {
+        val type = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        // Solo la ventana PROPIA de la app: entre el aviso y esta revisión el usuario pudo haberse
+        // ido a otra (por ejemplo a un navegador permitido), y esa no se toca.
+        if (wantsWebViewTrailing(pkg)) checkAndBlockWebViewInTree(pkg, type, onlyOwnWindow = true)
+        if (isSettingsPackage(pkg)) {
+            if (f.accSettingsBounce && handleAccessibilitySettingsBounce(pkg, null, type)) return
+            if (f.settingsEvasion) handleSettingsAntiEvasion(pkg)
+        }
+        if (isDialerLikePackage(pkg)) {
+            // El escaneo diferido del marcador vuelve a mirar qué app está al frente antes de leerla.
+            val left = DIALER_SCAN_MIN_MS - (SystemClock.elapsedRealtime() - lastDialerScanAt)
+            mainHandler.removeCallbacks(dialerTrailingScanRunnable)
+            mainHandler.postDelayed(dialerTrailingScanRunnable, left.coerceIn(0L, DIALER_SCAN_MIN_MS))
+        }
+    }
+
+    /** App con el navegador interno bloqueado (los proveedores de WebView tienen su propio camino). */
+    private fun wantsWebViewTrailing(pkg: String): Boolean =
+        !WEBVIEW_PROVIDER_PACKAGES.contains(pkg) &&
+            !(captiveCustomTabActive && pkg == captivePortalPkg) &&
+            WebViewBlockManager.isBlocked(this, pkg)
+
+    private fun needsTrailingCheck(pkg: String, f: Flags): Boolean =
+        ((f.accSettingsBounce || f.settingsEvasion) && isSettingsPackage(pkg)) ||
+            isDialerLikePackage(pkg) ||
+            wantsWebViewTrailing(pkg)
+
+    /** Un aviso de [pkg] se atendió ahora mismo: su revisión de cierre ya no hace falta. */
+    private fun clearTrailingCheck(pkg: String) {
+        if (trailingPkgs.isEmpty() || !trailingPkgs.remove(pkg)) return
+        if (trailingPkgs.isEmpty()) {
+            mainHandler.removeCallbacks(trailingCheckRunnable)
+            trailingDueAt = 0L
+        }
+    }
+
+    private fun scheduleTrailingCheck(pkg: String, delayMs: Long) {
+        val dueAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1L)
+        val alreadyPending = trailingPkgs.isNotEmpty()
+        if (trailingPkgs.size < 6) trailingPkgs.add(pkg)
+        // Si ya hay una agendada que vence antes (o al mismo tiempo), esa atiende a todas.
+        if (alreadyPending && trailingDueAt <= dueAt) return
+        trailingDueAt = dueAt
+        mainHandler.removeCallbacks(trailingCheckRunnable)
+        mainHandler.postDelayed(trailingCheckRunnable, delayMs.coerceAtLeast(1L))
+    }
+
+    /** ¿Es un marcador / teléfono / contactos? Memorizado: la respuesta para un paquete no cambia. */
+    private fun isDialerLikePackage(pkg: String): Boolean {
+        dialerLikeCache[pkg]?.let { return it }
+        val result = pkg.contains("dialer", ignoreCase = true) ||
+            pkg.contains("phone", ignoreCase = true) ||
+            pkg.contains("contact", ignoreCase = true)
+        if (dialerLikeCache.size < 256) dialerLikeCache[pkg] = result
+        return result
     }
 
     // ──────────────────────────────────────────────
@@ -1703,7 +1828,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         val childCount = node.childCount
         for (i in 0 until childCount) {
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             try {
                 pathStack[depth] = i
                 scanCaptivePortalNode(child, depth + 1, foundKeys)
@@ -1714,10 +1839,137 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     // ──────────────────────────────────────────────
+    // Preguntas a otras apps (31/12/2026, B.173)
+    //
+    // `getChild`, `getRoot`, `rootInActiveWindow`, `getParent`, `refresh` y `performAction` esperan en
+    // este hilo, hasta 5 s cada una, a que conteste la app mirada. Con una app colgada adelante LockSuite
+    // se colgaba con ella. TODAS las preguntas pasan por acá; no llamarlas directo. Ver FrozenWindowGuard.
+    // ──────────────────────────────────────────────
+    private val frozenGuard = com.ejemplo.locksuite.util.FrozenWindowGuard()
+    private var frozenLookDueAt = 0L
+
+    private inline fun <T> ask(windowId: Int, noAnswer: T, question: () -> T): T {
+        val askedAt = SystemClock.uptimeMillis()
+        if (!frozenGuard.mayAsk(windowId, askedAt)) {
+            scheduleFrozenLook()
+            return noAnswer
+        }
+        val answer = question()
+        noteAnswer(windowId, askedAt, SystemClock.uptimeMillis(), answer != noAnswer)
+        return answer
+    }
+
+    private fun noteAnswer(windowId: Int, askedAt: Long, now: Long, answered: Boolean) {
+        if (!frozenGuard.onAnswer(windowId, askedAt, now, answered)) return
+        com.ejemplo.locksuite.diag.DiagLog.w("a11y", "Una app colgada no contestó en 5 s: se la deja de mirar un momento")
+        scheduleFrozenLook()
+    }
+
+    private fun childOf(node: AccessibilityNodeInfo, i: Int): AccessibilityNodeInfo? =
+        ask(node.windowId, null) { node.getChild(i) }
+
+    private fun parentOf(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        ask(node.windowId, null) { node.parent }
+
+    private fun rootOf(window: AccessibilityWindowInfo): AccessibilityNodeInfo? =
+        ask(window.id, null) { window.root }
+
+    /** `rootInActiveWindow`. Qué ventana es la activa se averigua solo si hay alguna colgada. */
+    private fun frontRoot(): AccessibilityNodeInfo? {
+        if (frozenGuard.anyResting() && !frozenGuard.mayAsk(activeWindowId(), SystemClock.uptimeMillis())) {
+            scheduleFrozenLook()
+            return null
+        }
+        val askedAt = SystemClock.uptimeMillis()
+        val root = rootInActiveWindow
+        val now = SystemClock.uptimeMillis()
+        if (root != null) {
+            if (frozenGuard.anyResting()) frozenGuard.onAnswer(root.windowId, askedAt, now, answered = true)
+        } else if (now - askedAt >= 1_000L) {
+            noteAnswer(activeWindowId(), askedAt, now, answered = false)
+        }
+        return root
+    }
+
+    private fun activeWindowId(): Int = try {
+        windowList().firstOrNull { it.isActive }?.id ?: -1
+    } catch (_: Exception) {
+        -1
+    }
+
+    private fun act(node: AccessibilityNodeInfo, action: Int): Boolean =
+        ask(node.windowId, false) { node.performAction(action) }
+
+    private fun scheduleFrozenLook() {
+        val at = frozenGuard.nextLookAt() ?: return
+        if (frozenLookDueAt == at && at > SystemClock.uptimeMillis()) return
+        frozenLookDueAt = at
+        mainHandler.removeCallbacks(frozenLookRunnable)
+        mainHandler.postAtTime(frozenLookRunnable, at)
+    }
+
+    /**
+     * Lo que quedó sin mirar se mira de nuevo: las apps que estén en pantalla en este momento se tratan
+     * como si acabaran de avisar un cambio de contenido (la que tiene el foco, al final).
+     */
+    private val frozenLookRunnable = Runnable {
+        com.ejemplo.locksuite.util.Safe.guard("a11y.frozenLook") {
+            frozenLookDueAt = 0L
+            frozenGuard.startLook()
+            if (!cachedScreenInteractive) return@guard
+            val pkgs = LinkedHashSet<String>(4)
+            for (w in windowList().sortedBy { it.isFocused }) {
+                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val root = rootOf(w) ?: continue
+                root.packageName?.toString()?.let { pkgs.add(it) }
+                root.recycle()
+            }
+            for (pkg in pkgs) {
+                if (pkg == LOCKSUITE_PKG) continue
+                lastCheckedAt = 0L
+                val ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                ev.packageName = pkg
+                handleAccessibilityEvent(ev)
+            }
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // La lista de ventanas (31/12/2026, B.173)
+    //
+    // Al enlazarse el servicio Android todavía no la tiene: la arma cuando alguna ventana agarra el foco, y
+    // hasta entonces cada `getWindows()` espera 5 s y vuelve vacío (de Android 7 a 16). Si LockSuite se
+    // reinició con una pantalla suya adelante, esa ventana la tiene que dibujar este mismo hilo: se esperaba
+    // a sí mismo 5 s por pregunta, hasta que Android lo cerraba por colgado y volvía a empezar.
+    // Por eso la primera vez la espera otro hilo, y acá SIEMPRE se pide por [windowList], nunca con `windows`.
+    // ──────────────────────────────────────────────
+    @Volatile private var windowListReady = false
+
+    /** Las ventanas que hay en pantalla. Vacía mientras Android no tenga la lista. */
+    private fun windowList(): List<AccessibilityWindowInfo> = if (windowListReady) windows else emptyList()
+
+    /** Cuando Android tiene la lista, se mira lo que ya estaba en pantalla antes de que LockSuite volviera. */
+    private fun awaitWindowList() {
+        windowListReady = false
+        Thread({
+            while (instance === this && !windowListReady) {
+                val askedAt = SystemClock.uptimeMillis()
+                val list = try { windows } catch (_: Exception) { emptyList() }
+                if (list.isNotEmpty()) {
+                    windowListReady = true
+                    mainHandler.post(frozenLookRunnable)
+                } else if (SystemClock.uptimeMillis() - askedAt < 1_000L) {
+                    Thread.sleep(5_000L)   // contestó «vacía» sin esperar: no insistir en el acto
+                }
+            }
+        }, "LockSuiteVentanas").start()
+    }
+
+    // ──────────────────────────────────────────────
     // Búsqueda multi-ventana (split-screen / PiP / ventanas libres)
     // ──────────────────────────────────────────────
     private fun hasNoInteractiveWindows(): Boolean = try {
-        windows.isEmpty()
+        windowList().isEmpty()
     } catch (_: Exception) {
         true
     }
@@ -1734,7 +1986,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     ): Pair<AccessibilityNodeInfo, Boolean>? {
         if (pkgs.isEmpty()) return null
         try {
-            val winList = windows
+            val winList = windowList()
             if (requireMultiAppWindow) {
                 var appWindows = 0
                 for (w in winList) {
@@ -1748,7 +2000,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             var unfocusedMatch: AccessibilityNodeInfo? = null
             for (w in winList) {
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
-                val wRoot = w.root ?: continue
+                val wRoot = rootOf(w) ?: continue
                 val wPkg = wRoot.packageName?.toString()
                 if (wPkg != null && wPkg in pkgs) {
                     if (w.isFocused) {
@@ -1771,7 +2023,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             if (VERBOSE) Log.w(TAG, "Error consultando windows: ${e.message}")
         }
         if (!allowActiveFallback) return null
-        val fallback = try { rootInActiveWindow } catch (_: Exception) { null } ?: return null
+        val fallback = try { frontRoot() } catch (_: Exception) { null } ?: return null
         val fPkg = fallback.packageName?.toString()
         return if (fPkg != null && fPkg in pkgs) {
             fallback to true
@@ -2419,7 +2671,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         var hayWebView = false
         for (i in 0 until node.childCount) {
-            val hijo = node.getChild(i) ?: continue
+            val hijo = childOf(node, i) ?: continue
             try {
                 if (walkIab(
                         node = hijo,
@@ -2475,7 +2727,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (out.size >= MAX_WEBVIEW_FRAMELESS_TEXTS || remainingNodes[0] <= 0) return
         for (i in 0 until node.childCount) {
             if (out.size >= MAX_WEBVIEW_FRAMELESS_TEXTS || remainingNodes[0] <= 0) break
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             try {
                 collectWebViewFramelessTexts(child, depth + 1, out, remainingNodes)
             } finally {
@@ -2501,17 +2753,28 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private var lastWvScanPkg: String? = null
     private var lastWvScanAt = 0L
 
-    private fun checkAndBlockWebViewInTree(packageName: String, eventType: Int) {
+    /**
+     * @param onlyOwnWindow la llama la revisión de cierre de una ráfaga (ver `trailingCheckRunnable`):
+     * mira únicamente la ventana de [packageName] y no arma la escalera de reintentos.
+     */
+    private fun checkAndBlockWebViewInTree(
+        packageName: String,
+        eventType: Int,
+        onlyOwnWindow: Boolean = false
+    ) {
         val now = SystemClock.elapsedRealtime()
         val windowChanged = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         val pkgChanged = lastWvScanPkg != packageName
         if (!windowChanged && !pkgChanged && now - lastWvScanAt < WEBVIEW_CONTENT_SCAN_MIN_MS) {
+            if (wantsWebViewTrailing(packageName)) {
+                scheduleTrailingCheck(packageName, WEBVIEW_CONTENT_SCAN_MIN_MS - (now - lastWvScanAt))
+            }
             return
         }
         lastWvScanPkg = packageName
         lastWvScanAt = now
 
-        val targetPkgs = setOf(packageName) + WEBVIEW_PROVIDER_PACKAGES
+        val targetPkgs = if (onlyOwnWindow) setOf(packageName) else setOf(packageName) + WEBVIEW_PROVIDER_PACKAGES
         // Verificación inmediata sobre la ventana actual o en pantalla dividida.
         val match = findWindowRootForPackages(targetPkgs)
         if (match != null) {
@@ -2529,6 +2792,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             }
         }
 
+        if (onlyOwnWindow) return
+
         // La escalera de reintentos existe para atrapar WebViews que cargan tarde.
         // Solo se arma en cambio de ventana o cambio de paquete, no en ráfagas de CONTENT_CHANGED.
         val retryPkgChanged = lastRetryArmPkg != packageName
@@ -2537,9 +2802,15 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         lastRetryArmPkg = packageName
 
         // Cancelar reintentos previos acumulados para no sobrecargar la CPU con escaneos redundantes
+        //
+        // 30/12/2026 (B.173): acá había además un `mainHandler.removeCallbacksAndMessages(null)`
+        // (entró en B.158). Ese Handler es el de TODO el servicio: borraba también los avisos
+        // pendientes que vuelven a `false` a `webViewBlockInProgress`, `waBlockInProgress`,
+        // `mpBlockInProgress`, `accBounceInProgress`… y los relojes del portal cautivo, de la
+        // actualización y de la guardia de ficha. Si caía justo en los ~700 ms de un rebote en
+        // curso, esa protección quedaba muda hasta reiniciar el servicio. Se cancela solo lo propio.
         webViewRetryRunnables.forEach { mainHandler.removeCallbacks(it) }
         webViewRetryRunnables.clear()
-        mainHandler.removeCallbacksAndMessages(null)
 
         listOf(250L, 800L, 1800L).forEach { delay ->
             val retryRunnable = object : Runnable {
@@ -2701,7 +2972,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         val childCount = node.childCount
         for (i in 0 until childCount) {
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             val found = try {
                 containsWebViewInternal(child, depth + 1)
             } finally {
@@ -2937,16 +3208,19 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      * opciones (TalkBack, lupa, tamaño de fuente, etc.), y rebota ÚNICAMENTE si entra en la
      * ficha propia de LockSuite dentro de Accesibilidad o su diálogo de detención.
      */
-    private fun handleAccessibilitySettingsBounce(ev: AccessibilityEvent, eventType: Int): Boolean {
+    private fun handleAccessibilitySettingsBounce(
+        pkg: String,
+        ev: AccessibilityEvent?,
+        eventType: Int
+    ): Boolean {
         val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         val isContentChange = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         if (!isWindowChange && !isContentChange) return false
 
-        val pkg = ev.packageName?.toString() ?: SETTINGS_PKG
         if (isWindowChange) {
-            val evTitle = ev.text?.firstOrNull()?.toString()
+            val evTitle = ev?.text?.firstOrNull()?.toString()
             lastSettingsWindowTitleFolded = if (!evTitle.isNullOrBlank()) normalizeSpaces(evTitle) else ""
-            lastSettingsClass = ev.className?.toString() ?: ""
+            lastSettingsClass = ev?.className?.toString() ?: ""
         } else {
             // En CONTENT_CHANGED solo inspeccionamos si estamos navegando Accesibilidad o el título
             // reciente nombra a LockSuite: costo cero en el resto de Ajustes.
@@ -2974,7 +3248,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         refreshAccessibilitySignals()
 
-        val cls = if (isWindowChange) lastSettingsClass else lastSettingsClass.ifEmpty { ev.className?.toString() ?: "" }
+        val cls = if (isWindowChange) lastSettingsClass else lastSettingsClass.ifEmpty { ev?.className?.toString() ?: "" }
         // Camino rápido sin tocar el árbol de nodos para pantallas fuera de Accesibilidad.
         if (isWindowChange &&
             AccessibilityBouncePolicy.isExplicitlyNonAccessibilityClass(cls) &&
@@ -3054,7 +3328,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     accBounceInProgress = false
                     return true
                 }
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                performGlobalAction(GLOBAL_ACTION_BACK)
 
                 mainHandler.postDelayed({
                     try {
@@ -3263,7 +3537,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val childCount = node.childCount
         for (i in 0 until childCount) {
             if (nodeBudget <= 0 || out.hasOwnDescription) break
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             val childBits = try {
                 scanBounceTree(child, depth + 1, currentInHeader, childParentIsList, screenHeight, out)
             } finally {
@@ -3745,9 +4019,14 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private val captiveTickRunnable = object : Runnable {
         override fun run() {
+            if (captiveOpenedAt == 0L) return  // sin re-encolar: la ventana ya no está
+            // Se re-encola ANTES de mirar (30/12/2026): si algo fallaba en el medio, la ventana —que no
+            // pasa por el filtro— se quedaba sin límite de tiempo. Al cerrarla, finishCaptivePortalSession()
+            // lo saca de la cola. Un cierre "en curso" a esta altura es uno que falló: se reintenta.
+            mainHandler.postDelayed(this, CaptivePortalPolicy.TICK_MS)
+            captiveBounceInProgress = false
             // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
             com.ejemplo.locksuite.util.Safe.guard("a11y.captiveTick") {
-                if (captiveOpenedAt == 0L) return  // sin re-encolar: la ventana ya no está
                 val ahora = SystemClock.elapsedRealtime()
                 val abierta = ahora - captiveOpenedAt
                 val inactiva = ahora - captiveLastActivityAt
@@ -3788,9 +4067,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 // 3. Techo absoluto, pase lo que pase.
                 if (abierta >= CaptivePortalPolicy.MAX_OPEN_MS) {
                     closeCaptivePortal("se agotó el tiempo de inicio de sesión")
-                    return
                 }
-                mainHandler.postDelayed(this, CaptivePortalPolicy.TICK_MS)
             }
         }
     }
@@ -3805,11 +4082,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             }
         }
         try {
-            for (w in windows) {
+            for (w in windowList()) {
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION &&
                     w.type != AccessibilityWindowInfo.TYPE_SYSTEM
                 ) continue
-                val wRoot = w.root ?: continue
+                val wRoot = rootOf(w) ?: continue
                 val wPkg = wRoot.packageName?.toString()
                 val wCls = wRoot.className?.toString()
                 val matches = wPkg != "com.android.systemui" &&
@@ -3820,7 +4097,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             }
         } catch (_: Exception) {
         }
-        val fallback = try { rootInActiveWindow } catch (_: Exception) { null } ?: return false
+        val fallback = try { frontRoot() } catch (_: Exception) { null } ?: return false
         return try {
             val fPkg = fallback.packageName?.toString()
             val fCls = fallback.className?.toString()
@@ -4072,7 +4349,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         val childCount = node.childCount
         for (i in 0 until childCount) {
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             try {
                 scanSettingsNode(child, depth + 1, out)
             } finally {
@@ -4089,12 +4366,9 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private val dialerTrailingScanRunnable = Runnable {
         com.ejemplo.locksuite.util.Safe.guard("a11y.dialerTrailingScan") {
             if (!cachedScreenInteractive) return@guard
-            val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return@guard
+            val root = try { frontRoot() } catch (_: Exception) { null } ?: return@guard
             val pkg = try { root.packageName?.toString() ?: "" } finally { root.recycle() }
-            if (pkg.contains("dialer", ignoreCase = true) ||
-                pkg.contains("phone", ignoreCase = true) ||
-                pkg.contains("contact", ignoreCase = true)
-            ) {
+            if (isDialerLikePackage(pkg)) {
                 lastDialerScanAt = SystemClock.elapsedRealtime()
                 handleDialerInterceptNow()
             }
@@ -4119,7 +4393,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     private fun handleDialerInterceptNow() {
-        val root = rootInActiveWindow ?: return
+        val root = frontRoot() ?: return
         // 27/9/2026 (batería): UN recorrido para los dos códigos y sin pasar cada texto a
         // minúscula. Antes eran dos recorridos completos por evento, y esto corre en cada
         // evento de la pantalla de llamada (el cronómetro cambia una vez por segundo). Mismo
@@ -4130,7 +4404,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 maxProfundidad = MAX_TREE_DEPTH,
                 maxNodos = MAX_NODES_PER_SCAN,
                 cantidadHijos = { it.childCount },
-                hijo = { nodo, i -> nodo.getChild(i) },
+                hijo = { nodo, i -> childOf(nodo, i) },
                 soltar = { it.recycle() },
                 texto = { it.text },
                 descripcion = { it.contentDescription }
@@ -4259,8 +4533,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(whatsappScanRunnable)
-            mainHandler.postDelayed(whatsappScanRunnable, 350)
+            postCoalesced(whatsappScanRunnable, whatsappScanDelay)
         }
     }
 
@@ -4411,7 +4684,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val limit = if (isFeedListNode) minOf(childCount, 12) else childCount
         for (i in 0 until limit) {
             if (state.remainingBudget <= 0) return
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             try {
                 collectWhatsAppNode(child, depth + 1, nowInNav, nowInsideList, nowSelectedNavTab, state)
             } finally {
@@ -4424,10 +4697,10 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         var current = node
         var depth = 0
         while (current != null && depth < 5) {
-            val parent = current.parent
+            val parent = parentOf(current)
             var clicked = false
             if (current.isClickable) {
-                clicked = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                clicked = act(current, AccessibilityNodeInfo.ACTION_CLICK)
             }
             current.recycle()
             if (clicked) {
@@ -4463,7 +4736,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val count = node.childCount
         for (i in 0 until count) {
             if (nodeBudget <= 0) return null
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             val hit = try {
                 findChatsButtonInNav(child, depth + 1, nowNav, nowList)
             } finally {
@@ -4491,7 +4764,9 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         var chatsNode: AccessibilityNodeInfo? = null
         val byId = try {
-            root.findAccessibilityNodeInfosByViewId("$pkg:id/${com.ejemplo.locksuite.mdm.WhatsAppPolicy.ID_TAB_CHATS_RAW}")
+            ask(root.windowId, emptyList()) {
+                root.findAccessibilityNodeInfosByViewId("$pkg:id/${com.ejemplo.locksuite.mdm.WhatsAppPolicy.ID_TAB_CHATS_RAW}")
+            }
         } catch (_: Exception) {
             emptyList()
         }
@@ -4579,7 +4854,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             waFailedBounces = 0
                             waBackoffUntil = SystemClock.elapsedRealtime() + 2_500L
                         } else if (waFailedBounces == 1) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         waFailedBounces = 0
@@ -4644,6 +4919,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private val mlClipsScanRunnable = Runnable {
         com.ejemplo.locksuite.util.Safe.guard("a11y.mlClipsScan") {
+            mlClipsScanDelay.reset()
             if (flags().mlClipsBlocked) {
                 scanForMercadoLibreClips()
             }
@@ -4654,12 +4930,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_VIEW_SELECTED
         ) {
-            mainHandler.removeCallbacks(mlClipsScanRunnable)
+            cancelCoalesced(mlClipsScanRunnable, mlClipsScanDelay)
             scanForMercadoLibreClips()
         }
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(mlClipsScanRunnable)
-            mainHandler.postDelayed(mlClipsScanRunnable, 300)
+            postCoalesced(mlClipsScanRunnable, mlClipsScanDelay)
         }
     }
 
@@ -4726,7 +5001,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             val count = node.childCount
             for (i in 0 until count) {
                 if (budget <= 0) return
-                val child = node.getChild(i) ?: continue
+                val child = childOf(node, i) ?: continue
                 try {
                     walk(child, depth + 1)
                 } finally {
@@ -4750,6 +5025,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private val mercadoPagoScanRunnable = Runnable {
         // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
         com.ejemplo.locksuite.util.Safe.guard("a11y.mercadoPagoScan") {
+            mercadoPagoScanDelay.reset()
             if (flags().mpOffers) {
                 scanForMercadoPagoOffers()
             }
@@ -4766,12 +5042,12 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private fun handleMercadoPagoBlocking(eventType: Int) {
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_VIEW_SELECTED) {
+            cancelCoalesced(mercadoPagoScanRunnable, mercadoPagoScanDelay)
             scanForMercadoPagoOffers()
         }
 
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(mercadoPagoScanRunnable)
-            mainHandler.postDelayed(mercadoPagoScanRunnable, 350)
+            postCoalesced(mercadoPagoScanRunnable, mercadoPagoScanDelay)
         }
     }
 
@@ -4874,7 +5150,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         val childCount = node.childCount
         for (i in 0 until childCount) {
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             try {
                 scanMercadoPagoNode(child, depth + 1, estado)
             } finally {
@@ -5006,7 +5282,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             mpFailedBounces = 0
                             mpBackoffUntil = SystemClock.elapsedRealtime() + MP_BACKOFF_MS
                         } else if (mpFailedBounces == 1) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         mpFailedBounces = 0
@@ -5030,6 +5306,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private val geminiMessagesScanRunnable = Runnable {
         // 7/11/2026 (B.112): hilo principal; una excepción acá mataba el proceso con el servicio enlazado.
         com.ejemplo.locksuite.util.Safe.guard("a11y.geminiMessagesScan") {
+            geminiMessagesScanDelay.reset()
             scanForGeminiMessages()
         }
     }
@@ -5037,12 +5314,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private fun handleGeminiMessagesBlocking(eventType: Int) {
         if (eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED) {
-            mainHandler.removeCallbacks(geminiMessagesScanRunnable)
+            cancelCoalesced(geminiMessagesScanRunnable, geminiMessagesScanDelay)
             scanForGeminiMessages()
         }
         if (eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(geminiMessagesScanRunnable)
-            mainHandler.postDelayed(geminiMessagesScanRunnable, 300)
+            postCoalesced(geminiMessagesScanRunnable, geminiMessagesScanDelay)
         }
     }
 
@@ -5136,7 +5412,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             geminiFailedBounces = 0
                             geminiBackoffUntil = android.os.SystemClock.elapsedRealtime() + GEMINI_BACKOFF_MS
                         } else if (geminiFailedBounces == 1) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         geminiFailedBounces = 0
@@ -5390,7 +5666,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val nextInsideEditable = insideEditableBox || isComposerInput
         val nextInsideBubble = isBubbleNode || isScrollableMessageList
         for (i in 0 until childCount) {
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             try {
                 scanGeminiNode(child, depth + 1, estado, nextInsideBubble, nextInsideEditable)
             } finally {
@@ -5411,6 +5687,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     private val santanderScanRunnable = Runnable {
         com.ejemplo.locksuite.util.Safe.guard("a11y.santanderScan") {
+            santanderScanDelay.reset()
             if (flags().santanderBlock) {
                 scanForSantanderExternal()
             }
@@ -5426,14 +5703,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private fun handleSantanderBlocking(eventType: Int) {
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_VIEW_SELECTED) {
-            mainHandler.removeCallbacks(santanderScanRunnable)
-        mainHandler.removeCallbacks(mlClipsScanRunnable)
+            cancelCoalesced(santanderScanRunnable, santanderScanDelay)
             scanForSantanderExternal()
         }
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            mainHandler.removeCallbacks(santanderScanRunnable)
-        mainHandler.removeCallbacks(mlClipsScanRunnable)
-            mainHandler.postDelayed(santanderScanRunnable, 300)
+            postCoalesced(santanderScanRunnable, santanderScanDelay)
         }
     }
 
@@ -5532,7 +5806,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             santanderFailedBounces = 0
                             santanderBackoffUntil = SystemClock.elapsedRealtime() + SANTANDER_BACKOFF_MS
                         } else if (santanderFailedBounces == 1) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
                         }
                     } else {
                         santanderFailedBounces = 0
@@ -5589,7 +5863,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
         val childCount = node.childCount
         for (i in 0 until childCount) {
-            val child = node.getChild(i) ?: continue
+            val child = childOf(node, i) ?: continue
             try {
                 scanSantanderNode(child, depth + 1, estado)
             } finally {
@@ -5668,6 +5942,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     private var updateSessionAbsenceWhy: String? = null
     /** Paquete de la pantalla de inicio, para nombrarla en el registro. Se averigua una vez. */
     private var homePackageCache: String? = null
+    private var homePackageCachedAt = 0L
 
     /** Invalida el snapshot de flags. La usa UpdateFlowManager al arrancar/terminar. */
     fun invalidateFlagsCache() {
@@ -5705,7 +5980,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
     /** El texto de un nodo para el registro ("Actualizar", "Update"…), corto. */
     private fun nodeLabel(node: AccessibilityNodeInfo?): String =
-        PlayButtonFinder.describeNode(node)
+        PlayButtonFinder.describeNode(node, ::childOf)
 
     /**
      * Anota en el registro de la actualización que se volvió a abrir Play Store (B.97),
@@ -5750,13 +6025,13 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      */
     private fun describeFrontApp(): Pair<String, Boolean>? {
         try {
-            for (w in windows) {
+            for (w in windowList()) {
                 val tipo = w.type
                 if (tipo == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
                     tipo == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
                     tipo == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER
                 ) continue
-                val wRoot = w.root ?: continue
+                val wRoot = rootOf(w) ?: continue
                 val pkg = try {
                     wRoot.packageName?.toString()
                 } finally {
@@ -5769,7 +6044,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             // sigue al camino de abajo
         }
-        val activeRoot = try { rootInActiveWindow } catch (e: Exception) { null } ?: return null
+        val activeRoot = try { frontRoot() } catch (e: Exception) { null } ?: return null
         val pkg = try {
             activeRoot.packageName?.toString()
         } finally {
@@ -5779,13 +6054,23 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     private fun isLauncherPackage(pkg: String): Boolean {
-        val home = homePackageCache ?: try {
+        val home = homePackage()
+        return !home.isNullOrEmpty() && pkg == home
+    }
+
+    /** La pantalla de inicio puede cambiar (modo kiosco, lanzador de LockSuite): se recuerda un minuto. */
+    private fun homePackage(): String? {
+        val now = SystemClock.elapsedRealtime()
+        homePackageCache?.let { if (now - homePackageCachedAt < 60_000L) return it }
+        return try {
             val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
         } catch (_: Exception) {
             null
-        }?.also { homePackageCache = it }
-        return !home.isNullOrEmpty() && pkg == home
+        }?.also {
+            homePackageCache = it
+            homePackageCachedAt = now
+        }
     }
 
     /** "la pantalla de inicio", "un cartel del sistema", "«WhatsApp» (com.whatsapp)"… para el registro. */
@@ -5794,13 +6079,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (pkg == "android" || (esSistema && pkg != PKG_PLAY_STORE)) {
             return "un cartel del sistema (puede ser el de «Google Play se detuvo»)"
         }
-        val home = homePackageCache ?: try {
-            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-        } catch (e: Exception) {
-            null
-        }?.also { homePackageCache = it }
-        if (pkg == home) return "la pantalla de inicio"
+        if (pkg == homePackage()) return "la pantalla de inicio"
         return "«${UpdateFlowManager.appLabel(ctx, pkg)}» ($pkg)"
     }
 
@@ -5870,7 +6149,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      */
     private fun candidateKey(c: PlayButtonFinder.Candidate): String {
         val id = c.node.viewIdResourceName ?: ""
-        val txt = PlayButtonFinder.describeNode(c.node)
+        val txt = PlayButtonFinder.describeNode(c.node, ::childOf)
         return "$id|${c.top}|${c.left}|$txt"
     }
 
@@ -5881,15 +6160,15 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      */
     private fun findPlayStoreRoot(): AccessibilityNodeInfo? {
         try {
-            for (window in windows) {
-                val windowRoot = window.root ?: continue
+            for (window in windowList()) {
+                val windowRoot = rootOf(window) ?: continue
                 if (windowRoot.packageName?.toString() == PKG_PLAY_STORE) return windowRoot
                 windowRoot.recycle()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error buscando la ventana de Play Store: ${e.message}")
         }
-        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return null
+        val root = try { frontRoot() } catch (_: Exception) { null } ?: return null
         if (root.packageName?.toString() == PKG_PLAY_STORE) return root
         root.recycle()
         return null
@@ -6214,8 +6493,11 @@ class LockSuiteAccessibilityService : AccessibilityService() {
 
             // Escanear el árbol de nodos de Play Store, midiendo contra la ventana real
             val (screenW, screenH) = playStoreBounds(root)
-            val scan = PlayButtonFinder.scan(root, screenW, screenH, resources.displayMetrics.density)
+            val unansweredBefore = frozenGuard.unanswered
+            val scan = PlayButtonFinder.scan(root, screenW, screenH, resources.displayMetrics.density, ::childOf)
             try {
+                // Google Play se colgó en medio de la lectura: con media ficha no se decide nada.
+                if (frozenGuard.unanswered != unansweredBefore) return
                 UpdateFlowManager.reportDebugLabels(ctx, scan.debugLabels)
 
                 if (scan.rendered && updateSessionRenderedAt == 0L) updateSessionRenderedAt = now
@@ -6469,7 +6751,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                                     if (UpdateFlowManager.isInstallMode(ctx)) "Buscando el botón Instalar..." else "Buscando actualización..."
                                 )
                                 try {
-                                    scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                                    act(scrollable, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                                     Log.i(TAG, "Desplazando la ficha ($updateSessionScrolls/$MAX_UPDATE_SCROLLS) para encontrar el botón")
                                     UpdateFlowManager.step(
                                         ctx, UpdateStepLog.ACT,
@@ -6565,7 +6847,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         val root = findPlayStoreRoot() ?: return null
         return try {
             val (w, h) = playStoreBounds(root)
-            PlayButtonFinder.scan(root, w, h, resources.displayMetrics.density)
+            PlayButtonFinder.scan(root, w, h, resources.displayMetrics.density, ::childOf)
         } catch (e: Exception) {
             null
         } finally {
@@ -6637,22 +6919,22 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         if (node == null) return false
         var current: AccessibilityNodeInfo? = null
         try {
-            try { node.refresh() } catch (_: Exception) {}
-            if (node.isClickable && node.isEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            try { ask(node.windowId, false) { node.refresh() } } catch (_: Exception) {}
+            if (node.isClickable && node.isEnabled && act(node, AccessibilityNodeInfo.ACTION_CLICK)) return true
 
-            current = node.parent
+            current = parentOf(node)
             var level = 0
             while (current != null && level < CLICK_PARENT_DEPTH) {
-                if (current.isClickable && current.isEnabled && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                val next = current.parent
+                if (current.isClickable && current.isEnabled && act(current, AccessibilityNodeInfo.ACTION_CLICK)) return true
+                val next = parentOf(current)
                 current.recycle()
                 current = next
                 level++
             }
 
             if (node.isEnabled) {
-                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                act(node, AccessibilityNodeInfo.ACTION_FOCUS)
+                if (act(node, AccessibilityNodeInfo.ACTION_CLICK)) return true
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error en performClickOnNode: ${e.message}")
@@ -6693,10 +6975,10 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         var focusedVendingHeight = Int.MAX_VALUE
         var vendingWindowCount = 0
         try {
-            val winList = windows
+            val winList = windowList()
             for (w in winList) {
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
-                val wRoot = try { w.root } catch (_: Exception) { null } ?: continue
+                val wRoot = try { rootOf(w) } catch (_: Exception) { null } ?: continue
                 try {
                     val wPkg = wRoot.packageName?.toString().orEmpty()
                     if (wPkg == PKG_PLAY_STORE) {
@@ -6743,7 +7025,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             allowActiveFallback = true
         )
         if (match == null) {
-            val front = try { rootInActiveWindow } catch (_: Exception) { null }
+            val front = try { frontRoot() } catch (_: Exception) { null }
             val frontPkg = front?.packageName?.toString()
             if (front != null) try { front.recycle() } catch (_: Exception) {}
             if (frontPkg != null) {
@@ -6781,6 +7063,8 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
             val (hasSplit, hasBackingListing) = inspectSurgicalWindows(realH)
 
+            // Solo cuenta lo que quede sin contestar de Google Play: otra ventana colgada no apaga esta guardia.
+            val unansweredBefore = frozenGuard.unanswered
             val nodes = ArrayList<PlayStoreSurgicalPolicy.NodeSnapshot>(128)
             val maxNodes = 350
             val maxDepth = 30
@@ -6830,7 +7114,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                             val cc = n.childCount
                             for (i in 0 until cc) {
                                 if (obtained.size >= maxNodes) break
-                                val ch = n.getChild(i) ?: continue
+                                val ch = childOf(n, i) ?: continue
                                 obtained.add(ch)
                                 stack.addLast(ch to (depth + 1))
                             }
@@ -6843,6 +7127,9 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                     try { o.recycle() } catch (_: Exception) {}
                 }
             }
+
+            // Google Play se colgó en medio de la lectura: con media ficha no se decide nada (la próxima vuelta la relee).
+            if (frozenGuard.unanswered != unansweredBefore) return
 
             val snapshot = PlayStoreSurgicalPolicy.ScreenSnapshot(
                 packageName = windowPkg,
@@ -6977,7 +7264,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
                 val cc = n.childCount
                 for (i in 0 until cc) {
                     if (obtained.size >= 220) break
-                    val ch = n.getChild(i) ?: continue
+                    val ch = childOf(n, i) ?: continue
                     obtained.add(ch)
                     stack.addLast(ch)
                 }

@@ -313,4 +313,27 @@ class AuroraStoreCatalogTest {
             variant.fallbackUrls
         )
     }
+
+    /**
+     * 30/12/2026 (B.173): los espejos reescriben el archivo en la MISMA dirección. Si la descarga falló por
+     * la huella y el catálogo ya trae otra, esa es la copia corregida y hay que usarla.
+     */
+    @Test
+    fun isSameFailedCopy_mismaDireccionConOtraHuellaEsUnaCopiaNueva() {
+        val url = "https://storage.googleapis.com/locksuite-nueva-store-apks/aurora/com_waze/1000_universal.apks"
+        val v = AuroraStoreCatalog.AuroraVariant(
+            key = "universal", apkUrl = url, sha256 = goodSha, sizeBytes = 1L, versionCode = 1000L,
+            versionName = "4.108.0", splitCount = 1, bundleFormat = "apks", abis = listOf("arm64-v8a")
+        )
+        // Misma dirección y misma huella: es la que falló.
+        assertTrue(AuroraStoreCatalog.isSameFailedCopy(v, url, goodSha))
+        assertTrue(AuroraStoreCatalog.isSameFailedCopy(v, url, goodSha.uppercase()))
+        // Misma dirección, otra huella: copia nueva.
+        assertEquals(false, AuroraStoreCatalog.isSameFailedCopy(v, url, goodSha2))
+        // Sin huella (la dirección dio 404): alcanza con la dirección.
+        assertTrue(AuroraStoreCatalog.isSameFailedCopy(v, url, null))
+        // Otra dirección, o nada que haya fallado.
+        assertEquals(false, AuroraStoreCatalog.isSameFailedCopy(v, "$url.viejo", null))
+        assertEquals(false, AuroraStoreCatalog.isSameFailedCopy(v, null, null))
+    }
 }
