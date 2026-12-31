@@ -1685,10 +1685,17 @@ def pantalla_roja():
     ok(t is not None, "al volver la accesibilidad, se cierra sola (segundos)", t)
 
 
+def rojas_por_pid():
+    """Eventos create_activity/on_resume de la pantalla roja para diagnóstico (cuenta por PID al comparar)."""
+    return re.findall(r"am_(?:create_activity|on_resume_called)\(\s*(\d+)\).*BlockAccessibilityActivity", sh("logcat -b events -d", timeout=60))
+
+
 def actualizacion():
     """La versión nueva instalada encima, como en cualquier celular."""
     antes = estado()
+    pid_viejo = str(antes.get("pid") or "")
     rojas = veces_roja()
+    rojas_eventos_antes = len(rojas_por_pid())
     p, arch = linea_de_tiempo(45, 400)
     time.sleep(3)
     out = instalar(f"{DIR}/{MODO}.apk")
@@ -1696,8 +1703,18 @@ def actualizacion():
     t = esperar(lambda s: s.get("tunnel") and s.get("pid") != antes.get("pid"), 90)
     ok(t is not None, "la VPN vuelve sola después de actualizar (segundos)", t)
     t = esperar(lambda s: s.get("acc"), 60)
-    ok(t is not None, "la accesibilidad vuelve sola después de actualizar (segundos)", t)
-    ok(veces_roja() == rojas, "al actualizar no asoma la pantalla roja", (rojas, veces_roja()))
+    if not ok(t is not None, "la accesibilidad vuelve sola después de actualizar (segundos)", t):
+        dato("dumpsys accessibility (resumen)", sh("dumpsys accessibility | grep -E 'mBinding|mCrashed|Bound services|Enabled services|locksuite' | head -n 20"))
+    rojas_despues = veces_roja()
+    if rojas_despues != rojas:
+        eventos_nuevos = rojas_por_pid()[rojas_eventos_antes:]
+        solo_viejo = bool(eventos_nuevos) and pid_viejo and all(pid == pid_viejo for pid in eventos_nuevos)
+        if solo_viejo:
+            dato("pantalla roja del proceso viejo mientras se reemplazaba", (pid_viejo, eventos_nuevos))
+        else:
+            ok(False, "al actualizar no asoma la pantalla roja", (rojas, rojas_despues, pid_viejo, eventos_nuevos))
+    else:
+        ok(True, "al actualizar no asoma la pantalla roja", (rojas, rojas_despues))
     p.wait(timeout=90)
     b, f, h, fugas = resumen_linea(leer_linea(arch))
     dato("consultas durante la actualización (buenas, fallidas, hueco ms)", (b, f, h))

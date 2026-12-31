@@ -73,8 +73,22 @@ class KosherLauncherActivity : ComponentActivity() {
         /** Con la pantalla apagada Android no avisa que la de fábrica la tapó: pasado este tiempo se cierra igual. */
         private const val CLOSE_ANYWAY_MS = 8_000L
 
+        /** Marca si esta pantalla estaba en frente antes de una actualización de LockSuite. */
+        const val PREF_LAUNCHER_IN_FRONT = "kosher_launcher_was_in_front"
+
         private fun onMain(block: () -> Unit) {
             android.os.Handler(android.os.Looper.getMainLooper()).post { block() }
+        }
+
+        fun isCurrentlyInFront(): Boolean = current.get()?.isInFront() == true
+
+        fun markInFront(context: Context, inFront: Boolean, synchronous: Boolean = false) {
+            try {
+                val editor = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(context)
+                    .edit()
+                    .putBoolean(PREF_LAUNCHER_IN_FRONT, inFront)
+                if (synchronous) editor.commit() else editor.apply()
+            } catch (_: Exception) {}
         }
 
         /**
@@ -219,6 +233,7 @@ class KosherLauncherActivity : ComponentActivity() {
 
     private fun close() {
         if (isFinishing) return
+        markInFront(this, false, synchronous = true)
         // Anclada por el kiosco, Android no la deja cerrarse.
         unpin()
         val openFirst = com.ejemplo.locksuite.mdm.PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(Build.VERSION.SDK_INT, isInFront())
@@ -650,6 +665,9 @@ class KosherLauncherActivity : ComponentActivity() {
         //
         // Se comprueba `lockTaskModeState` antes de llamar: `startLockTask()` estando ya
         // anclado tira excepción en algunas versiones.
+        if (isAllowed()) {
+            markInFront(this, true)
+        }
         pinIfKiosk()
 
         // Registrar receivers
@@ -659,6 +677,13 @@ class KosherLauncherActivity : ComponentActivity() {
 
         // Iniciar actualizaciones del reloj
         startClockUpdates()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // El usuario salió a otra app voluntariamente; si en cambio `installPackageLI`
+        // mata el proceso durante una actualización, este callback NO corre.
+        markInFront(this, false)
     }
 
     private fun isPinned(): Boolean =

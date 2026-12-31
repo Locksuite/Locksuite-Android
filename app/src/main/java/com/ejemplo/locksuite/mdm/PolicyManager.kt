@@ -1313,6 +1313,7 @@ class PolicyManager(private val context: Context) {
                 prefs.edit()
                     .remove("kosher_wallpaper_applied")
                     .remove(KEY_HOME_PPA_TS)
+                    .putBoolean(com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.PREF_LAUNCHER_IN_FRONT, false)
                     .apply()
 
                 // Detener servicio de la marca de agua solo si la marca de agua configurable está apagada
@@ -1338,6 +1339,78 @@ class PolicyManager(private val context: Context) {
             }
             e.printStackTrace()
             false
+        }
+    }
+
+    internal fun isLockTaskModeActive(): Boolean = try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        am != null && am.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Tras `ACTION_MY_PACKAGE_REPLACED`, Android mata el proceso de LockSuite y destruye
+     * `KosherLauncherActivity`, dejando el foco en el launcher de fábrica o vacío y (en
+     * varias versiones) soltando el modo kiosco. Reafirma componente/HOME/kiosco y reabre
+     * `KosherLauncherActivity` solo si estaba adelante o si el kiosco perdió el anclaje.
+     */
+    fun restoreKosherLauncherAfterUpdateIfNeeded() {
+        try {
+            val prefs = PrefsHelper.getMdmPrefs(context)
+            val launcherActivo = isKosherLauncherEnabled()
+            val suspendido = isLockSuiteSuspended()
+            val purgado = prefs.getBoolean("locksuite_purged", false)
+            if (!launcherActivo || suspendido || purgado) return
+
+            val component = kosherLauncherComponent()
+            val filter = android.content.IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addCategory(Intent.CATEGORY_DEFAULT)
+            }
+            val justEnabled = setKosherLauncherComponentEnabled(true)
+            if (justEnabled) {
+                prefs.edit().remove(KEY_HOME_PPA_TS).apply()
+            }
+            reafirmarHomeSiHaceFalta(filter, component)
+
+            val kiosco = isKioskLockTaskEnabled()
+            applyKioskLockTask(kiosco)
+
+            val ancladoAhora = isLockTaskModeActive()
+            val yaEnFrente = com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.isCurrentlyInFront()
+            val estabaAdelante = prefs.getBoolean(
+                com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.PREF_LAUNCHER_IN_FRONT,
+                false
+            )
+            if (PolicyReconciler.debeReabrirLauncherTrasActualizar(
+                    launcherActivo = launcherActivo,
+                    suspendido = suspendido,
+                    purgado = purgado,
+                    estabaAdelante = estabaAdelante,
+                    kioscoActivo = kiosco,
+                    ancladoAhora = ancladoAhora,
+                    yaEnFrente = yaEnFrente
+                )
+            ) {
+                // Con LockTask ya en LOCKED, usar ACTION_MAIN+CATEGORY_HOME con componente explícito
+                // y NEW_TASK también trae KosherLauncherActivity arriba en Android 11+.
+                val launchIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    setComponent(component)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(launchIntent)
+                com.ejemplo.locksuite.diag.DiagLog.i(
+                    "launcher",
+                    "Launcher kosher reabierto tras actualización (estabaAdelante=$estabaAdelante, kiosco=$kiosco, anclado=$ancladoAhora)"
+                )
+            } else if (yaEnFrente && kiosco && !ancladoAhora) {
+                com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.pinIfInFront()
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "No se pudo restaurar el launcher kosher tras actualización: ${e.message}")
+            com.ejemplo.locksuite.diag.DiagLog.w("launcher", "Error restaurando launcher tras actualización: ${e.message}")
         }
     }
 
@@ -5233,6 +5306,7 @@ class PolicyManager(private val context: Context) {
                 prefs.edit()
                     .putBoolean("locksuite_suspended", true)
                     .putLong("locksuite_suspended_at", System.currentTimeMillis())
+                    .putBoolean(com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.PREF_LAUNCHER_IN_FRONT, false)
                     .apply()
                 liftAllForSuspension()
             } else {

@@ -266,4 +266,25 @@ object PolicyReconciler {
      * de la app que está usando.
      */
     fun abrirLaDeFabricaAntesDeCerrar(sdk: Int, adelante: Boolean): Boolean = sdk < 30 && adelante
+
+    /**
+     * ¿Hay que volver a abrir la pantalla de inicio de LockSuite tras actualizarla? (31/12/2026, B.173)
+     *
+     * Cuando `installPackageLI` reemplaza el APK de LockSuite, Android mata el proceso, destruye
+     * `KosherLauncherActivity` y deja el foco en el launcher de fábrica o vacío (`mCurrentFocus=null`),
+     * y en Android 9/10/13 también puede soltar el anclaje del modo kiosco (`LOCKED -> NONE`).
+     * Reabrirla solo cuando estaba adelante (o cuando el kiosco está activo y perdió el anclaje)
+     * evita sacar al usuario de otra app que estuviera usando al momento de actualizar.
+     */
+    fun debeReabrirLauncherTrasActualizar(
+        launcherActivo: Boolean,
+        suspendido: Boolean,
+        purgado: Boolean,
+        estabaAdelante: Boolean,
+        kioscoActivo: Boolean,
+        ancladoAhora: Boolean,
+        yaEnFrente: Boolean
+    ): Boolean =
+        launcherActivo && !suspendido && !purgado && !yaEnFrente &&
+            (estabaAdelante || (kioscoActivo && !ancladoAhora))
 }
