@@ -70,11 +70,9 @@ class KosherLauncherActivity : ComponentActivity() {
         private var current = java.lang.ref.WeakReference<KosherLauncherActivity>(null)
 
         /**
-         * Cierra esta pantalla si está abierta. Va siempre junto con deshabilitarla (31/12/2026, B.173).
-         *
-         * Android avisa que se deshabilitó 10 segundos después, y si la encuentra todavía abierta, de Android 7 a 9
-         * deja marcado al proceso de LockSuite como si ya estuviera cerrado (`ProcessRecord.removed`). Con esa marca,
-         * la próxima app que se oculte, se actualice o se detenga lo cierra también a él, con la VPN y la accesibilidad.
+         * Cierra esta pantalla si está abierta: va junto con deshabilitarla (31/12/2026, B.173). Si no, seguía a la
+         * vista hasta 10 segundos (es lo que tarda Android en avisar del cambio) o hasta que el usuario saliera.
+         * Ver también `PolicyReconciler.estadoParaApagarLauncher`.
          */
         fun closeOpen() {
             android.os.Handler(android.os.Looper.getMainLooper()).post { current.get()?.finish() }

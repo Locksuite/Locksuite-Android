@@ -785,7 +785,10 @@ class WatchdogForegroundService : Service() {
         // abierta o mientras dure la pausa temporal para ir a Ajustes.
         val adminSession = com.ejemplo.locksuite.security.SessionManager.isActive()
         val isTemporarilyPaused = now < temporaryPauseUntil
-        if (!adminSession && !isTemporarilyPaused && now - lastBlockLaunchTime > 3000) {
+        // 31/12/2026 (B.173): si ya está adelante no se la vuelve a abrir. Cada 5 s se armaba de cero: parpadeaba y el
+        // texto volvía arriba, y en una pantalla chica no se llegaba a los botones.
+        val yaSeVe = com.ejemplo.locksuite.ui.emergency.BlockAccessibilityActivity.inFront
+        if (!adminSession && !isTemporarilyPaused && !yaSeVe && now - lastBlockLaunchTime > 3000) {
             lastBlockLaunchTime = now
             val blockIntent = Intent(context, com.ejemplo.locksuite.ui.emergency.BlockAccessibilityActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

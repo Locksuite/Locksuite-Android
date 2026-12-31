@@ -1209,7 +1209,7 @@ class PolicyManager(private val context: Context) {
             val targetState = if (enabled) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             } else {
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                PolicyReconciler.estadoParaApagarLauncher(Build.VERSION.SDK_INT)
             }
             pm.setComponentEnabledSetting(component, targetState, PackageManager.DONT_KILL_APP)
             if (!enabled) com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.closeOpen()

@@ -239,4 +239,15 @@ class PolicyReconcilerTest {
         assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(false, 1)) // ENABLED
         assertTrue(PolicyReconciler.hayQueCambiarComponenteLauncher(false, null))
     }
+
+    @Test
+    fun componenteLauncher_deAndroid7a9SeApagaVolviendoAlManifest() {
+        // Con DISABLED, esos Android dejan al proceso marcado y la próxima app que se cierra se lo lleva puesto.
+        for (sdk in 24..28) assertEquals(0, PolicyReconciler.estadoParaApagarLauncher(sdk))
+        for (sdk in 29..36) assertEquals(2, PolicyReconciler.estadoParaApagarLauncher(sdk))
+        // Con cualquiera de los dos ya cuenta como apagada: no se vuelve a escribir en cada pasada.
+        for (sdk in 24..36) {
+            assertFalse(PolicyReconciler.hayQueCambiarComponenteLauncher(false, PolicyReconciler.estadoParaApagarLauncher(sdk)))
+        }
+    }
 }

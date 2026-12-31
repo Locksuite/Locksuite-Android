@@ -1041,7 +1041,7 @@
         ? '<span class="ls-chip ok">activa</span>'
         : accActiva === false
           ? (campo("accessibilityZombie", false)
-              ? '<span class="ls-chip bad" title="Detenida por Android tras reinicio/crash: el switch figura ON pero el sistema no la ejecuta. Desactivar y volver a activar en Ajustes">detenida por sistema (zombie)</span>'
+              ? '<span class="ls-chip bad" title="Detenida por Android tras reinicio/crash: el switch figura ON pero el sistema no la ejecuta. Desactivar y volver a activar en Ajustes, o reiniciar el celular">detenida por sistema (zombie)</span>'
               : '<span class="ls-chip bad">caída</span>')
           : "—") +
       (campo("a11yHealCount", 0) > 0
@@ -1080,7 +1080,10 @@
     }
     if (accActiva === false) {
       if (campo("accessibilityZombie", false)) {
-        avisos.push(["bad", "El servicio de Accesibilidad fue detenido por Android tras un reinicio/crash (estado zombi). LockSuite lo está reparando solo; si en 10 min sigue, apagar y prender en Ajustes."]);
+        avisos.push(["bad", "El servicio de Accesibilidad fue detenido por Android tras un reinicio/crash (estado zombi). " +
+          (Number(campo("androidSdkInt", 99)) <= 28
+            ? "En Android 7 a 9 se arregla reiniciando el celular: la pantalla roja trae el botón."
+            : "LockSuite lo está reparando solo; si en 10 min sigue, apagar y prender en Ajustes, o reiniciar el celular.")]);
       } else {
         avisos.push(["bad", "El servicio de Accesibilidad está caído: el filtro visual (Capa 3) no está funcionando."]);
       }

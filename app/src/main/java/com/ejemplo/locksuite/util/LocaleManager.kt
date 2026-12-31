@@ -102,9 +102,21 @@ object LocaleManager {
         "block_acc_zombie_title" to mapOf("es" to "Servicio detenido por el sistema", "en" to "Service halted by system", "he" to "שירות הופסק על ידי המערכת"),
         // 7/11/2026 (B.112): primero avisa que se repara solo (util/AccessibilityZombieHealer.kt).
         "block_acc_zombie_desc" to mapOf(
-            "es" to "Android detuvo el servicio tras reiniciar el celular (en Ajustes figura como 'Activado', pero el sistema no lo está ejecutando).\n\nLockSuite lo está reparando solo: puede tardar unos 5 minutos y la app se reinicia sola. No hace falta hacer nada.\n\nSi a los 10 minutos esta pantalla sigue:\n1. Toque 'Ir a Ajustes' abajo.\n2. Busque LockSuite MDM y apague el interruptor.\n3. Vuelva a encenderlo.",
-            "en" to "Android halted the service after restarting the phone (it appears 'On' in Settings, but the system is not running it).\n\nLockSuite is repairing it automatically: it may take about 5 minutes and the app restarts by itself. You do not need to do anything.\n\nIf this screen is still here after 10 minutes:\n1. Tap 'Go to Settings' below.\n2. Find LockSuite MDM and turn the switch OFF.\n3. Turn it back ON.",
-            "he" to "מערכת אנדרואיד עצרה את השירות לאחר הפעלה מחדש (בהגדרות מופיע כ'מופעל', אך המערכת אינה מריצה אותו).\n\nLockSuite מתקן זאת באופן אוטומטי: זה עשוי לקחת כ-5 דקות והאפליקציה תופעל מחדש מעצמה. אין צורך לעשות דבר.\n\nאם המסך הזה עדיין מופיע אחרי 10 דקות:\n1. לחץ על 'עבור להגדרות' למטה.\n2. מצא את LockSuite MDM וכבה את המתג.\n3. הפעל אותו שוב."
+            "es" to "Android detuvo el servicio tras reiniciar el celular (en Ajustes figura como 'Activado', pero el sistema no lo está ejecutando).\n\nLockSuite lo está reparando solo: puede tardar unos 5 minutos y la app se reinicia sola. No hace falta hacer nada.\n\nSi a los 10 minutos esta pantalla sigue:\n1. Toque 'Ir a Ajustes' abajo.\n2. Busque LockSuite MDM y apague el interruptor.\n3. Vuelva a encenderlo.\n4. Si sigue igual, reinicie el celular.",
+            "en" to "Android halted the service after restarting the phone (it appears 'On' in Settings, but the system is not running it).\n\nLockSuite is repairing it automatically: it may take about 5 minutes and the app restarts by itself. You do not need to do anything.\n\nIf this screen is still here after 10 minutes:\n1. Tap 'Go to Settings' below.\n2. Find LockSuite MDM and turn the switch OFF.\n3. Turn it back ON.\n4. If nothing changes, restart the phone.",
+            "he" to "מערכת אנדרואיד עצרה את השירות לאחר הפעלה מחדש (בהגדרות מופיע כ'מופעל', אך המערכת אינה מריצה אותו).\n\nLockSuite מתקן זאת באופן אוטומטי: זה עשוי לקחת כ-5 דקות והאפליקציה תופעל מחדש מעצמה. אין צורך לעשות דבר.\n\nאם המסך הזה עדיין מופיע אחרי 10 דקות:\n1. לחץ על 'עבור להגדרות' למטה.\n2. מצא את LockSuite MDM וכבה את המתג.\n3. הפעל אותו שוב.\n4. אם זה לא עזר, הפעל מחדש את הטלפון."
+        ),
+        // 31/12/2026 (B.173): Android 7 a 9, donde solo se arregla reiniciando (util/ZombieHealPolicy.kt).
+        "block_acc_reboot_desc" to mapOf(
+            "es" to "Android no volvió a encender el servicio de LockSuite (en Ajustes figura como 'Activado', pero el sistema no lo está ejecutando).\n\nSe arregla reiniciando el celular: toque el botón de abajo. No se borra nada.",
+            "en" to "Android did not start the LockSuite service again (it appears 'On' in Settings, but the system is not running it).\n\nRestarting the phone fixes it: tap the button below. Nothing is erased.",
+            "he" to "מערכת אנדרואיד לא הפעילה שוב את השירות של LockSuite (בהגדרות מופיע כ'מופעל', אך המערכת אינה מריצה אותו).\n\nהפעלה מחדש של הטלפון פותרת את זה: לחץ על הכפתור למטה. שום דבר לא נמחק."
+        ),
+        "block_acc_reboot_btn" to mapOf("es" to "Reiniciar el celular", "en" to "Restart the phone", "he" to "הפעל מחדש את הטלפון"),
+        "block_acc_reboot_fail" to mapOf(
+            "es" to "No se pudo reiniciar. Si está en una llamada, termínela y vuelva a tocar, o use el botón de encendido.",
+            "en" to "Could not restart. If you are on a call, end it and tap again, or use the power button.",
+            "he" to "לא ניתן להפעיל מחדש. אם אתה בשיחה, סיים אותה ולחץ שוב, או השתמש בכפתור ההפעלה."
         ),
         "block_acc_btn" to mapOf("es" to "Ir a Ajustes", "en" to "Go to Settings", "he" to "עבור להגדרות"),
         "emerg_title" to mapOf("es" to "MENÚ DE EMERGENCIA MDM", "en" to "MDM EMERGENCY MENU", "he" to "תפריט חירום MDM"),

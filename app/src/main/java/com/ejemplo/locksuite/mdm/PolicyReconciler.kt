@@ -231,4 +231,16 @@ object PolicyReconciler {
             estadoActual != stateDefault && estadoActual != stateDisabled
         }
     }
+
+    /**
+     * Con qué estado se APAGA `KosherLauncherActivity` (31/12/2026, B.173).
+     *
+     * El Manifest la declara `enabled="false"`, así que `DEFAULT` y `DISABLED` la dejan igual de apagada. Lo que
+     * cambia es lo que hace Android 7 a 9 unos segundos después: con `DISABLED` busca la pantalla en su historial y,
+     * si todavía está, marca al proceso de LockSuite como ya cerrado (`ProcessRecord.removed`); la próxima app que se
+     * oculte, se actualice o se detenga lo cierra también a él, con la VPN y la accesibilidad. Con `DEFAULT` no la
+     * busca (`cleanupDisabledPackageComponentsLocked`). Desde Android 10 no pasa y sigue como estuvo siempre.
+     */
+    fun estadoParaApagarLauncher(sdk: Int, stateDefault: Int = 0, stateDisabled: Int = 2): Int =
+        if (sdk < 29) stateDefault else stateDisabled
 }
