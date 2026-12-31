@@ -109,8 +109,8 @@ object PolicySpec {
             restriction = UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
             label = "Bloquear DNS privado",
             description = "Impide que el usuario active DNS-over-TLS, que deja ciego al filtro de dominios. " +
-                "Es la restricción más importante de esta lista: sin ella LockSuite tiene que reimponer " +
-                "el ajuste cada 60 segundos, y en esa ventana el filtro no ve nada.",
+                "Es la restricción más importante de esta lista: sin ella el usuario lo puede prender, y " +
+                "LockSuite lo vuelve a apagar cada vez.",
             minSdk = Build.VERSION_CODES.Q,
             blockCommand = "BLOCK_PRIVATE_DNS",
             unblockCommand = "UNBLOCK_PRIVATE_DNS",

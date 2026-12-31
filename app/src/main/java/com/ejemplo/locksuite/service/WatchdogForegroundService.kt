@@ -139,6 +139,7 @@ class WatchdogForegroundService : Service() {
     @Volatile private var promotedByFallback = false
     private var screenReceiverRegistered = false
     private var accessibilityObserver: android.database.ContentObserver? = null
+    private var privateDnsObserver: android.database.ContentObserver? = null
     private val bgLock = Any()
     private var bgThread: android.os.HandlerThread? = null
     @Volatile private var bgHandler: android.os.Handler? = null
@@ -648,6 +649,26 @@ class WatchdogForegroundService : Service() {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        // El DNS privado deja ciego al filtro. Si alguien lo prende se apaga en el momento: con solo la vuelta
+        // de 60 s quedaba un minuto sin filtrar cada vez (30/12/2026, B.173). Importa sobre todo en Android 9,
+        // donde no existe la restricción que impide tocarlo.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val observer = object : android.database.ContentObserver(handler) {
+                override fun onChange(selfChange: Boolean) {
+                    com.ejemplo.locksuite.util.Safe.guard("Watchdog.privateDns") {
+                        if (com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(applicationContext)) {
+                            com.ejemplo.locksuite.mdm.PolicyManager(applicationContext).disablePrivateDns()
+                        }
+                    }
+                }
+            }
+            try {
+                contentResolver.registerContentObserver(Settings.Global.getUriFor("private_dns_mode"), false, observer)
+                privateDnsObserver = observer
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
 
         // Marcar en línea y sincronizar estado en segundo plano (sin bloquear onCreate)
         if (!com.ejemplo.locksuite.provisioning.RomAutoEnroll.isOfflineRomMode()) {
@@ -1029,6 +1050,10 @@ class WatchdogForegroundService : Service() {
             try { contentResolver.unregisterContentObserver(it) } catch (e: Exception) { }
         }
         accessibilityObserver = null
+        privateDnsObserver?.let {
+            try { contentResolver.unregisterContentObserver(it) } catch (e: Exception) { }
+        }
+        privateDnsObserver = null
         if (screenReceiverRegistered) {
             try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
             screenReceiverRegistered = false
