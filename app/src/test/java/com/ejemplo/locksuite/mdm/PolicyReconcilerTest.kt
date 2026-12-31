@@ -250,4 +250,11 @@ class PolicyReconcilerTest {
             assertFalse(PolicyReconciler.hayQueCambiarComponenteLauncher(false, PolicyReconciler.estadoParaApagarLauncher(sdk)))
         }
     }
+
+    @Test
+    fun alEncenderSuPantalla_enAndroid81y9NoTocaElFondoDelInicio() {
+        // Cambiarlo rearma la pantalla de inicio de fábrica justo cuando esas versiones no lo aguantan.
+        for (sdk in 27..28) assertEquals(2, PolicyReconciler.fondosDeSuPantalla(sdk))
+        for (sdk in (24..26) + (29..36)) assertEquals(3, PolicyReconciler.fondosDeSuPantalla(sdk))
+    }
 }

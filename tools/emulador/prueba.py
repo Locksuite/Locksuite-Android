@@ -1070,7 +1070,7 @@ def accesibilidad_trabada():
 
 
 def cerrar_colgadas():
-    """El emulador es lento: a veces se le cuelga la pantalla de inicio de Google, y su cartel tapa todo. No es lo que se mide."""
+    """Si se cuelga una app ajena, su cartel tapa todo: se la cierra para poder seguir probando."""
     for app in set(re.findall(r"Application Not Responding: ([\w.]+)", sh("dumpsys window"))) - {PKG}:
         dato("se había colgado y se la cierra", app)
         sh(f"am force-stop {app}")
@@ -1094,7 +1094,7 @@ def por_que_sin_pantalla():
     dato("en qué se va el procesador", "\n" + sh("top -b -n 1 -m 12 | tail -n 14"))
     otra = "" if PKG in adelante else sh(f"pidof {adelante.split('/')[0]}").split(" ")[0]
     if otra:
-        pilas(otra, "main", "RenderThread")
+        pilas(otra, "main", "RenderThread", "launcher-loader")
         pilas(sh("pidof system_server"), "main", "android.ui", "android.display", "android.anim", "ActivityManager", espera=8)
         pilas(otra, "main")   # si no cambió, está trabada ahí
     def mostrar(orden, marca, cuantas, sin="EmuDriver|Broadcast completed|am_wtf|am_pss|am_uid|\tat "):
@@ -1111,6 +1111,9 @@ def con_su_pantalla_adelante():
     hay_inicio = lambda: re.search(r"auncher", foco()) and "Not Responding" not in foco()
     dato("mantener ADB", control("keepadb"))   # el perfil estricto apaga la depuración USB
     colgadas = len(caidas_guardadas("data_app_anr"))
+    # La de Android 9 se trababa sola si LockSuite cambiaba el fondo de pantalla a la vez que la pantalla de inicio.
+    de_fabrica = lambda: sum(bool(re.search(r"Process: \S*launcher", e)) for t in ("system_app_anr", "data_app_anr") for e in caidas_guardadas(t, ""))
+    trabadas = de_fabrica()
     # Los perfiles apagan su pantalla de inicio: si la cierran a la mitad de uno, al volver lo termina y queda la de fábrica.
     casos = [("", None, 3), (" sin que se cierre, al apagarla", ("launcher", "false"), 8),
              (" aplicando un perfil", ("cutprofile", "kosher_estricto", 150), 3), (" aplicando otro", ("cutprofile", "base_minima", 150), 8)]
@@ -1154,11 +1157,16 @@ def con_su_pantalla_adelante():
             demoras.append(round(time.time() - t1, 1))
             time.sleep(1)
         ok(max(demoras) < 4, f"y su pantalla no queda frenada{titulo} (segundos)", demoras)
-        # Si se cerró antes de anotar el cambio, sigue la de LockSuite; si no, la de fábrica.
+        # Si se cerró antes de anotar el cambio (unos milisegundos), sigue la de LockSuite; si no, la de fábrica.
         suya = control("pref", "kosher_launcher_enabled") == "true"
-        ok(hay_inicio() and ("KosherLauncher" in foco()) == suya, f"y queda la que corresponde{titulo}", ("la de LockSuite" if suya else "la de fábrica", foco()[-90:], actividad()))
+        dato("lo que quedó en pantalla", foco()[-90:])
+        sh("input keyevent HOME")
+        time.sleep(espera)
+        ok(hay_inicio() and ("KosherLauncher" in foco()) == suya, f"y al tocar Inicio abre la que corresponde{titulo}", ("la de LockSuite" if suya else "la de fábrica", foco()[-90:], actividad()))
     n = len(caidas_guardadas("data_app_anr"))
     ok(n == colgadas, "y no se cuelga al volver", (colgadas, n))
+    n = de_fabrica()
+    ok(n == trabadas, "ni se cuelga la pantalla de inicio de fábrica", (trabadas, n))
     control("launcher", "false")
     time.sleep(12)
 

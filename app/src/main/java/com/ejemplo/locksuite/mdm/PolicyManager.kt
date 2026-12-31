@@ -1453,7 +1453,7 @@ class PolicyManager(private val context: Context) {
             canvas.drawRect(0f, 0f, 1080f, 1920f, paint)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                wallpaperManager.setBitmap(bmp, null, true, android.app.WallpaperManager.FLAG_SYSTEM or android.app.WallpaperManager.FLAG_LOCK)
+                wallpaperManager.setBitmap(bmp, null, true, PolicyReconciler.fondosDeSuPantalla(Build.VERSION.SDK_INT))
             } else {
                 wallpaperManager.setBitmap(bmp)
             }

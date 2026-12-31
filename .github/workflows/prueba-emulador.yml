@@ -8,6 +8,11 @@ on:
     branches: [claude/gracious-edison-mu7x0e]
     paths: ["tools/emulador/**", ".github/workflows/prueba-emulador.yml"]
   workflow_dispatch:
+    inputs:
+      pasos:
+        description: "Solo los pasos con este nombre (vacío = todos). Por ejemplo: Se cura sola|Pantalla roja"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -85,11 +90,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [28, 30]
+        api: [24, 28, 30, 33, 36]
         modo: [nueva]
-        parte: [equipo]
+        parte: [red, pantallas, equipo]
         include:
-          - { api: 28, modo: vieja, parte: equipo }
+          # La versión publicada, con las mismas comprobaciones, para comparar.
+          - { api: 30, modo: vieja, parte: red }
+          - { api: 30, modo: vieja, parte: pantallas }
+          - { api: 30, modo: vieja, parte: equipo }
+          # Más vueltas de toques al azar: buscan pantallas que se cierren o se traben.
+          - { api: 28, modo: nueva, parte: dedos }
+          - { api: 30, modo: nueva, parte: dedos }
+          - { api: 33, modo: nueva, parte: dedos }
+          - { api: 30, modo: vieja, parte: dedos }
     name: API ${{ matrix.api }} ${{ matrix.modo }} ${{ matrix.parte }}
     steps:
       - uses: actions/checkout@v4
@@ -103,7 +116,7 @@ jobs:
       - name: Encender y probar
         env:
           IMAGEN: system-images;android-${{ matrix.api }};google_apis;x86_64
-          PASOS: "Se cura sola|Con su pantalla adelante"
+          PASOS: ${{ inputs.pasos }}
         run: |
           pip install --quiet --user pillow || true
           tools/emulador/encender.sh salida ${{ matrix.modo }} ${{ matrix.parte }}

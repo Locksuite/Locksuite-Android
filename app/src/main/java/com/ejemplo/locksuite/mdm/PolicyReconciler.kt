@@ -243,4 +243,16 @@ object PolicyReconciler {
      */
     fun estadoParaApagarLauncher(sdk: Int, stateDefault: Int = 0, stateDisabled: Int = 2): Int =
         if (sdk < 29) stateDefault else stateDisabled
+
+    /**
+     * Qué fondos se cambian al encender la pantalla de inicio de LockSuite (31/12/2026, B.173).
+     *
+     * En Android 8.1 y 9, solo el de bloqueo. Cuando cambia el del inicio, la pantalla de fábrica se rearma hasta dos
+     * veces seguidas; y como justo dejó de ser la elegida, está releyendo sus íconos con un candado tomado que esas
+     * versiones no sueltan hasta que quede quieta: se espera a sí misma para siempre. No se notaba hasta apagar la de
+     * LockSuite, que dejaba la pantalla negra. Android 10 ya lo corrigió. El del inicio igual no se ve: la de
+     * LockSuite pinta el suyo.
+     */
+    fun fondosDeSuPantalla(sdk: Int, deInicio: Int = 1, deBloqueo: Int = 2): Int =
+        if (sdk in 27..28) deBloqueo else deInicio or deBloqueo
 }
