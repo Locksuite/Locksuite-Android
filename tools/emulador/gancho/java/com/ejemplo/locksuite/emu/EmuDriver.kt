@@ -271,9 +271,9 @@ class EmuDriver : BroadcastReceiver() {
         val conf = WifiConfiguration().apply {
             SSID = "\"AndroidWifi\""
             allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
-            if (hostPort != "no") {
-                httpProxy = ProxyInfo.buildDirectProxy(hostPort.substringBefore(':'), hostPort.substringAfter(':').toInt())
-            }
+            // Sin decirle nada, Android deja el que estaba: para sacarlo hay que pasarle null.
+            httpProxy = if (hostPort == "no") null
+                else ProxyInfo.buildDirectProxy(hostPort.substringBefore(':'), hostPort.substringAfter(':').toInt())
         }
         val id = wifi.addNetwork(conf)
         val on = id >= 0 && wifi.enableNetwork(id, true)

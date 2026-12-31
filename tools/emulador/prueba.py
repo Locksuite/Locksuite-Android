@@ -960,7 +960,8 @@ def gracia_que_vence_apagado():
 
 def por_que_murio(desde):
     """Lo que anotó Android sobre procesos que cerró, desde la hora [desde] del celular."""
-    claves = "Killing|am_kill|am_proc_died|am_crash|am_anr|am_proc_start|has died|Force stopping|depends on|low on memory|lowmemorykiller|WebViewUpdate|am_wtf"
+    claves = ("Killing|am_kill|am_proc_died|am_crash|am_anr|am_proc_start|has died|Force stopping|depends on|low on memory|lowmemorykiller|WebViewUpdate|"
+              "am_wtf|Force finishing|am_finish_activity|am_destroy_activity|am_create_activity|Scheduling restart")
     r = sh(f"logcat -d -v threadtime -b system -b events -b main -t '{desde}' | grep -E '{claves}' | tail -80")
     return [l[:260] for l in r.splitlines()]
 
@@ -971,19 +972,89 @@ def hora_del_celular():
 
 def apagar_su_inicio():
     """Apagar su pantalla de inicio estando abierta. De Android 7 a 9, la próxima app que se cerraba se la llevaba puesta."""
-    control("launcher", "true")
-    sh("input keyevent HOME")
-    time.sleep(pausa() + 3)
-    abierta = actividad()
-    control("launcher", "false")
-    time.sleep(13)   # Android avisa del cambio a los 10 s
-    despues, antes, desde = actividad(), pid_vivo(), hora_del_celular()
-    ok("KosherLauncher" in abierta and "KosherLauncher" not in despues, "al apagar su pantalla de inicio queda la de fábrica", (abierta, despues))
-    for otra in ("com.android.settings", "com.android.calculator2", "com.google.android.calculator"):
-        sh(f"am force-stop {otra}")
-    time.sleep(1)
-    if not ok(pid_vivo() == antes, "y cerrar otra app no cierra a LockSuite", (antes, pid_vivo())):
-        print("\n".join("        " + l for l in por_que_murio(desde)))
+    # Android avisa 10 s después del primer cambio: en la última vuelta el aviso cae justo cuando la pantalla se está cerrando.
+    for prendida in (pausa() + 3, 2, 9.5):
+        antes, desde, t = pid_vivo(), hora_del_celular(), time.time()
+        control("launcher", "true")
+        sh("input keyevent HOME")
+        time.sleep(max(0, prendida - (time.time() - t)))
+        abierta = actividad()
+        control("launcher", "false")
+        time.sleep(13)
+        despues = actividad()
+        if prendida > 8:   # recién tocado Inicio, la anterior puede seguir adelante
+            ok("KosherLauncher" in abierta and "KosherLauncher" not in despues, "al apagar su pantalla de inicio queda la de fábrica", (abierta, despues))
+        marcado = "removed=true" in sh(f"dumpsys activity processes {PKG}")
+        for otra in ("com.android.settings", "com.android.calculator2", "com.google.android.calculator"):
+            sh(f"am force-stop {otra}")
+        time.sleep(1)
+        if not ok(pid_vivo() == antes and not marcado, f"y cerrar otra app no cierra a LockSuite (prendida {prendida} s)", (antes, pid_vivo(), marcado)):
+            print("\n".join("        " + l for l in por_que_murio(desde)))
+
+
+def leer_con_uiautomator():
+    """Como textos(), pero sin LockSuite: para cuando su accesibilidad no anda."""
+    sh("uiautomator dump /data/local/tmp/ventana.xml")
+    r = {}
+    for m in re.finditer(r'text="([^"]+)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh("cat /data/local/tmp/ventana.xml")):
+        r[m.group(1)] = ((int(m.group(2)) + int(m.group(4))) // 2, (int(m.group(3)) + int(m.group(5))) // 2)
+    return r
+
+
+def accesibilidad_trabada():
+    """De Android 7 a 9, si LockSuite se actualiza justo cuando Android le está enlazando la accesibilidad, no la enlaza nunca más. Se provoca."""
+    if API > 28:
+        dato("accesibilidad trabada", "desde Android 10 la propia actualización lo arregla")
+        return
+    dato("permiso de ajustes", sh(f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS"))
+    adb("push", f"{DIR}/{MODO}.apk", "/data/local/tmp/app.apk", timeout=120)
+    t = None
+    for _ in range(3):
+        viejo = pid_vivo()
+        # El proceso nuevo queda congelado apenas nace: Android ya lo está enlazando y nadie contesta. En ese momento se actualiza.
+        r = sh(f"su 0 sh -c 'kill -9 {viejo}; I=0; while [ $I -lt 1500 ]; do I=$((I+1)); N=$(pidof {PKG}); "
+               f"[ -n \"$N\" ] && [ \"$N\" != {viejo} ] && break; done; kill -STOP $N; echo congelado $N'; "
+               "pm install -r /data/local/tmp/app.apk", timeout=120)
+        dato("actualizar con el proceso congelado", " ".join(r.split())[-120:])
+        esperar(lambda s: s.get("tunnel"), 60)
+        t = esperar(lambda s: s.get("acc"), 30)
+        if t is None:
+            break
+    if t is not None:
+        dato("accesibilidad trabada", "no se pudo provocar")
+        return
+    control("logout")
+    ajuste = "settings get secure enabled_accessibility_services"
+    dato("Android la tiene por prendida", sh(ajuste))
+    # Lo que hacía falta saber: ni el ajuste ni reinstalar la arreglan.
+    sh("settings put secure enabled_accessibility_services ''; sleep 2")
+    esperar(lambda s: PKG in sh(ajuste), 30)
+    dato("apagar y prender el ajuste la trae de vuelta (segundos)", esperar(lambda s: s.get("acc"), 15))
+    dato("reinstalar la trae de vuelta (segundos)", ("Success" in sh("pm install -r /data/local/tmp/app.apk", timeout=120), esperar(lambda s: s.get("acc"), 20)))
+    control("logout")
+    boton = None
+    t = time.time()
+    while time.time() - t < 400 and not boton:   # se ofrece al minuto, y nunca antes de los 4 de encendido
+        time.sleep(10)
+        v = leer_con_uiautomator()
+        boton = next((v[k] for k in v if re.search("(?i)reiniciar el celular|restart the phone", k)), None)
+    if not ok(boton, "la pantalla roja ofrece reiniciar (segundos)", round(time.time() - t) if boton else (actividad(), list(v)[:8])):
+        return
+    a = actividad()
+    v = re.findall(r"ActivityRecord\{(\w+) \S+ \S+BlockAccessibilityActivity", sh("dumpsys activity activities"))
+    time.sleep(12)
+    w = re.findall(r"ActivityRecord\{(\w+) \S+ \S+BlockAccessibilityActivity", sh("dumpsys activity activities"))
+    ok(v and w and v[0] == w[0], "mientras se la lee no se arma de nuevo", (a, v[:1], w[:1]))
+    abrir("ui.emergency.BlockAccessibilityActivity")   # así se deja fotografiar
+    time.sleep(pausa())
+    foto("Accesibilidad trabada")
+    prendido = float(sh("cat /proc/uptime").split()[0])
+    sh(f"input tap {boton[0]} {boton[1]}")
+    time.sleep(10)
+    adb("wait-for-device", timeout=240)
+    t = esperar(lambda s: s.get("acc") and s.get("tunnel"), 240, 2)
+    ok(t is not None and float(sh("cat /proc/uptime").split()[0]) < prendido, "con ese botón el celular se reinicia y vuelve con todo (segundos)", t)
+    sh("input keyevent 82; wm dismiss-keyguard")
 
 
 def perfil_interrumpido():
@@ -1401,7 +1472,8 @@ def dedos_locos(vueltas=1):
 
 def cierre():
     for tipo in TIPOS_DE_CAIDA[:3]:
-        e = caidas_guardadas(tipo)
+        # «Proceso mal nacido» también hace nacer mal a la ventana de Verificación Google, y ahí se cae: es lo que se provoca.
+        e = [x for x in caidas_guardadas(tipo) if PARTE != "equipo" or f"Process: {PKG}:verificacion" not in x]
         ok(not e, f"LockSuite no se cayó ({tipo})", len(e))
         for x in e[:3]:
             contar_caida(x)
@@ -1429,7 +1501,8 @@ if __name__ == "__main__":
     ]
     equipo = [
         ("App no permitida", app_no_permitida), ("Reinicio", reinicio), ("Reinicio con clave", reinicio_con_clave),
-        ("Se cura sola", se_cura_sola), ("Apagar su pantalla de inicio", apagar_su_inicio), ("Proceso mal nacido", mal_nacido),
+        ("Se cura sola", se_cura_sola), ("Apagar su pantalla de inicio", apagar_su_inicio), ("Accesibilidad trabada", accesibilidad_trabada),
+        ("Proceso mal nacido", mal_nacido),
         ("Perfil interrumpido", perfil_interrumpido), ("Gracia que vence apagado", gracia_que_vence_apagado), ("Perfil estricto", perfil_estricto),
         ("Instalar con todo cerrado", instalar_con_todo_cerrado),
     ]
