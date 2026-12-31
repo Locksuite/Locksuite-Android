@@ -1,6 +1,5 @@
 package com.ejemplo.locksuite.emu
 
-import android.app.Activity
 import android.app.Application
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
@@ -13,12 +12,10 @@ import android.net.ConnectivityManager
 import android.net.ProxyInfo
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebView
@@ -27,6 +24,7 @@ import com.ejemplo.locksuite.LockSuiteApplication
 import com.ejemplo.locksuite.dns.RuleType
 import com.ejemplo.locksuite.mdm.EnrollmentProfiles
 import com.ejemplo.locksuite.mdm.GracePeriodManager
+import com.ejemplo.locksuite.mdm.Layer3Audit
 import com.ejemplo.locksuite.mdm.PolicyManager
 import com.ejemplo.locksuite.provisioning.LocalProvisioningProbe
 import com.ejemplo.locksuite.receiver.BootReceiver
@@ -59,7 +57,6 @@ class EmuDriver : BroadcastReceiver() {
     companion object {
         @Volatile private var busy: String? = null
         @Volatile private var last: String = ""
-        private var photographable = false
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -149,9 +146,10 @@ class EmuDriver : BroadcastReceiver() {
                     ComponentName(ctx.packageName, a),
                     PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP
                 )
-                ctx.startActivity(
-                    Intent().setClassName(ctx, a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                )
+                val open = Intent().setClassName(ctx, a)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                if (b.isNotEmpty()) open.putExtra("verification_url", b)
+                ctx.startActivity(open)
                 "OK"
             }
             "diag" -> diag(ctx, a.toIntOrNull() ?: 40)
@@ -178,6 +176,16 @@ class EmuDriver : BroadcastReceiver() {
                 Handler(Looper.getMainLooper()).postDelayed({ throw IllegalStateException("falla de prueba") }, 500L)
                 "OK"
             }
+            // Desde el próximo arranque, el proceso nace como a veces en Android 11 (ver BadStart). Con «ver», cómo está este.
+            "badstart" -> {
+                if (a == "on") BadStart.flag(ctx).createNewFile() else if (a == "off") BadStart.flag(ctx).delete()
+                BadStart.check(ctx)
+            }
+            "spy" -> {
+                if (a == "on") DependencySpy.flag(ctx).createNewFile() else if (a == "off") DependencySpy.flag(ctx).delete()
+                DependencySpy.loaded()
+            }
+            "audit" -> Layer3Audit.instantanea(ctx).joinToString(" / ") { "${it.origen}: ${it.motivo}" }
             "restrictions" -> {
                 val r = ctx.getSystemService(UserManager::class.java).userRestrictions
                 r.keySet().filter { r.getBoolean(it) }.sorted().joinToString(" ")
@@ -237,22 +245,6 @@ class EmuDriver : BroadcastReceiver() {
         File(if (own) ctx.applicationInfo.sourceDir else apk).copyTo(copy, overwrite = true)
         val pkg = if (own) ctx.packageName else ctx.packageManager.getPackageArchiveInfo(copy.path, 0)!!.packageName
         return runBlocking { SelfUpdater.commitLocalApkFiles(ctx, pkg, "Prueba", listOf("base.apk" to copy)) } ?: "OK"
-    }
-
-    /** El panel y el PIN no se dejan fotografiar (`FLAG_SECURE`). Acá sí, para poder mirarlos. */
-    private fun allowPhotos(app: Application) {
-        if (photographable) return
-        photographable = true
-        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
-            override fun onActivityStarted(activity: Activity) = Unit
-            override fun onActivityResumed(activity: Activity) =
-                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            override fun onActivityPaused(activity: Activity) = Unit
-            override fun onActivityStopped(activity: Activity) = Unit
-            override fun onActivitySaveInstanceState(activity: Activity, out: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
-        })
     }
 
     /** El perfil entero menos el bloqueo de depuración, que dejaría a la prueba sin ADB. */

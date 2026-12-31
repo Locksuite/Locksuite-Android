@@ -52,6 +52,8 @@ class EmuKeeper : ContentProvider() {
     }
 
     override fun onCreate(): Boolean {
+        BadStart.applyIfAsked(context!!)
+        DependencySpy.installIfAsked(context!!)
         start(context!!.applicationContext ?: context!!, remember = false)
         return true
     }

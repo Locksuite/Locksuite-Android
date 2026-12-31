@@ -13,5 +13,10 @@
             android:authorities="com.ejemplo.locksuite.emu"
             android:directBootAware="true"
             android:exported="false" />
+        <provider
+            android:name="com.ejemplo.locksuite.emu.EmuAside"
+            android:authorities="com.ejemplo.locksuite.emu.aside"
+            android:exported="false"
+            android:process=":verificacion" />
     </application>
 </manifest>

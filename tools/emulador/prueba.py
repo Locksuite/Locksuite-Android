@@ -464,11 +464,22 @@ def dns_privado():
     filtro(" después del DNS privado")
 
 
+def avisos_de_cambio(desde):
+    """Lo que LockSuite anotó, desde la hora [desde], cada vez que empezó a salir por otra red."""
+    return [l.split("sale por ")[1].split(";")[0] for l in sh(f"logcat -v time -s KosherVPN:I -t '{desde}'").splitlines() if "Ahora se sale por" in l]
+
+
 def cambio_de_red():
-    antes = estado()
+    antes, desde = estado(), hora_del_celular()
     b, f, h, fugas, redes = cambios_de_red(3)
     s = estado()
-    ok(len(set(redes)) > 1, "la red cambió de verdad", redes)
+    if hay_wifi():
+        ok(len(set(redes)) > 1, "la red cambió de verdad", redes)
+        cambios = sum(a != b for a, b in zip(redes, redes[1:]))
+        avisos = avisos_de_cambio(desde)
+        ok(MODO == "vieja" or len(avisos) >= cambios, f"LockSuite se entera de cada cambio ({cambios})", avisos)
+    else:
+        dato("este Android emulado no tiene Wi-Fi: se cortan y vuelven los datos", redes)
     dato("con LockSuite (buenas, fallidas, mayor hueco ms)", (b, f, h))
     base = BASE.get("cambio", (0, 0, 0, []))[2]
     ok(h <= base + 3500, f"el hueco sin internet es el de la red misma (sin LockSuite: {base} ms)", f"{h} ms")
@@ -489,9 +500,9 @@ def cambio_de_red():
     p.wait(timeout=60)
     r = sh(f"cat {arch}").splitlines()
     ok(any(l.startswith("SIGUE") for l in r), "la conexión abierta sobrevive a volver al Wi-Fi", r)
-    time.sleep(45)  # la comprobación de los 45 s tampoco la tiene que rehacer
+    time.sleep(45)   # la vigilancia, que repara una VPN sorda, no se tiene que confundir
     s = estado()
-    ok(s.get("readyAt") == antes.get("readyAt"), "a los 45 s sigue siendo la misma VPN", s.get("health"))
+    ok(s.get("readyAt") == antes.get("readyAt"), "un rato después sigue siendo la misma VPN", s.get("health"))
     filtro(" después de los cambios")
 
 
@@ -502,6 +513,8 @@ def sin_ninguna_red():
     time.sleep(6)
     r = sonda("dns", nombre(BUENO))
     ok(not r.startswith("OK") and ms(r) < 12000, "sin red, la consulta falla sin quedarse colgada", r)
+    r = sh("ping -c 1 -W 3 8.8.8.8")
+    ok("1 received" not in r, "sin red, LockSuite no contesta el ping como si hubiera", r.splitlines()[-2:])
     time.sleep(12)
     sh("svc data enable; svc wifi enable")
     t = time.time()
@@ -638,11 +651,11 @@ PANTALLAS = [
 PESTANAS = ["Inicio", "Aplicaciones", "Bloqueo de apps", "Políticas", "DNS", "Servicios", "Perfiles"]
 
 
-def abrir(p):
+def abrir(p, direccion=""):
     """Abre una pantalla de LockSuite. La de inicio solo se queda abierta si está activada."""
     if "KosherLauncher" in p:
         control("launcher", "true")
-    return control("open", f"{PKG}.{p}")
+    return control("open", f"{PKG}.{p}", direccion)
 
 
 def cerrar(p):
@@ -664,6 +677,87 @@ def fondo_de_pantalla():
     sh("wm dismiss-keyguard")
     control("launcher", "false")
     ok(len(caidas()) == antes, "sin trabas ni cierres de LockSuite", caidas()[-2:])
+
+
+VERIFICACION = "ui.verification.GoogleVerificationActivity"
+
+
+def verificacion_aparte():
+    """La ventana de Verificación Google usa el motor de Chrome: tiene su propio proceso, y lo que le pase no toca al filtro."""
+    if MODO == "vieja":
+        dato("Verificación Google", "en la versión publicada comparte proceso con la VPN")
+        return
+    antes = estado()
+    abrir(VERIFICACION, "https://g.co/verifyaccount")
+    time.sleep(12)
+    foto("Verificacion Google")
+    aparte = sh(f"pidof {PKG}:verificacion")
+    ok(aparte not in ("", str(antes.get("pid"))), "corre en un proceso aparte", (aparte, antes.get("pid")))
+    sh(f"su 0 kill -9 {aparte}")
+    time.sleep(3)
+    s = estado()
+    ok(all(s.get(k) == antes.get(k) for k in ("pid", "readyAt", "acc")), "si se cae, el filtro ni se entera", {k: (antes.get(k), s.get(k)) for k in ("pid", "readyAt", "acc")})
+    # Lo que esa ventana le pide al proceso principal: anotar un bloqueo y sacar su ícono.
+    abrir(VERIFICACION, "https://www.example.com/")
+    time.sleep(pausa())
+    ok("verificacion-google" in control("audit"), "lo que bloquea queda anotado para el panel", control("audit")[-300:])
+    abrir(VERIFICACION)
+    time.sleep(pausa())
+    for _ in range(4):
+        t = textos()
+        if any(k.startswith("Ícono en pantalla de inicio") for k in t):
+            break
+        sh("input swipe 360 1000 360 300 200")
+        time.sleep(1.5)
+    y = next((v[1] for k, v in textos().items() if k.startswith("Ícono en pantalla de inicio")), None)
+    if ok(y, "se ve el interruptor de su ícono", list(textos())[:20]):
+        sh(f"input tap 650 {y + 15}")
+        time.sleep(3)
+        ok(control("pref", "user_google_verify_icon_visible") == "false", "sacar su ícono desde esa ventana queda guardado")
+    # Android 7 a 9 cierra a toda app que haya usado el motor de Chrome cuando ese motor se actualiza.
+    motor = next(iter(re.findall(r"(?i)current webview package[^:]*: \(([\w.]+),", sh("dumpsys webviewupdate"))), "")
+    ruta = sh(f"pm path {motor} | head -1").replace("package:", "")
+    if API <= 28 and motor and ruta:
+        antes = pid_vivo()
+        r = sh(f"cp {ruta} /data/local/tmp/motor.apk; pm install -r -d /data/local/tmp/motor.apk; rm -f /data/local/tmp/motor.apk", timeout=240)
+        time.sleep(5)
+        ok("Success" in r and pid_vivo() == antes, f"actualizar {motor} no cierra a LockSuite", (r[-80:], antes, pid_vivo()))
+    cerrar(VERIFICACION)
+
+
+def mal_nacido():
+    """Android 11: si a un proceso le llega un cambio de proxy mientras nace, Android le niega para siempre preguntar por la red. Se provoca."""
+    if API != 30:
+        dato("proceso mal nacido", "le pasa solo a Android 11")
+        return
+    sh("settings put global hidden_api_policy 1")
+    time.sleep(2)
+    control("badstart", "on")
+    sh(f"su 0 kill -9 {pid_vivo()}")
+    t = esperar(lambda s: s.get("tunnel"), 90, 0.5)
+    ok(t is not None, "mal nacido, la VPN levanta igual (segundos)", t)
+    if "mal nacido" not in control("badstart", "ver"):
+        ok(False, "no se pudo provocar", control("badstart", "ver"))
+        return
+    esperar(lambda s: s.get("acc"), 60)
+    filtro(" con el proceso mal nacido")
+    antes, desde = estado(), hora_del_celular()
+    b, f, h, fugas, redes = cambios_de_red(1)
+    ok(b > f and not fugas, "mal nacido, internet anda al cambiar de red (buenas, fallidas, hueco ms, bloqueados que pasaron)", (b, f, h, fugas[:3]))
+    dato("se entera del cambio de red", (redes, avisos_de_cambio(desde)))
+    filtro(" después de cambiar de red mal nacido")
+    abrir(VERIFICACION, "https://g.co/verifyaccount")
+    time.sleep(15)
+    foto("Verificacion Google mal nacida")
+    s = estado()
+    ok(all(s.get(k) == antes.get(k) for k in ("pid", "readyAt", "acc")), "mal nacido, abrir Verificación Google no tira abajo el filtro",
+       {k: (antes.get(k), s.get(k)) for k in ("pid", "readyAt", "acc")})
+    dato("proceso de Verificación Google", sh(f"pidof {PKG}:verificacion"))
+    cerrar(VERIFICACION)
+    control("badstart", "off")
+    sh("settings delete global hidden_api_policy")
+    sh(f"su 0 kill -9 {pid_vivo()}")
+    ok(esperar(lambda s: s.get("tunnel") and s.get("acc"), 120, 0.5) is not None, "y vuelve a nacer bien", control("badstart", "ver"))
 
 
 def app_colgada():
@@ -692,10 +786,15 @@ def app_colgada():
 
 
 def pantallas():
+    # Que Android cierre sin preguntar a las apps suyas que se traban acá: el cartel taparía las fotos. Las de LockSuite quedan anotadas igual.
+    sh("settings put global hide_error_dialogs 1; settings put system font_scale 1.1; sleep 2; settings put system font_scale 1.0")
     pid = estado().get("pid")
     for m in ("", "MercadoLibre", "Shein", "AliExpress", "Amazon", "Airbnb", "Booking"):
         control("set", f"setSafeShopping{m}Enabled", "true")
     for p in PANTALLAS:
+        if repetidas and "shopping" in p:
+            dato(f"abrir {p.split('.')[-1]}", "no se repite: con las tiendas abiertas se cierra este Android emulado entero")
+            continue
         antes = len(caidas())
         r = abrir(p)
         time.sleep(13 if "shopping" in p else pausa())
@@ -841,8 +940,11 @@ def faltan_candados():
 def gracia_que_vence_apagado():
     """El período de gracia vence mientras el celular se reinicia: al volver se tiene que cerrar solo (B.173)."""
     dato("mantener ADB", control("keepadb"))
+    antes, desde = pid_vivo(), hora_del_celular()
     r = control("grace", "60", espera=240)   # apaga la depuración un momento: la respuesta puede perderse
     ok(esperar(lambda s: s.get("grace"), 60) is not None, "empieza el período de gracia", r)
+    if not ok(pid_vivo() == antes, "aplicar el perfil no cierra a LockSuite", (antes, pid_vivo())):
+        print("\n".join("        " + l for l in por_que_murio(desde)))
     dato("candados durante la gracia", candados())
     p, arch = reiniciar(60)
     sh("input keyevent 82; wm dismiss-keyguard")
@@ -867,6 +969,49 @@ def hora_del_celular():
     return sh("date '+%m-%d %H:%M:%S.000'").strip()
 
 
+def ataduras(cuando):
+    """A qué otras apps tiene atado Android el proceso de LockSuite: si cierra una, los cierra a los dos."""
+    r = sh(f"dumpsys activity processes {PKG} | grep -E 'packageDependencies|removed='")
+    dato(f"ataduras, {cuando}", (pid_vivo(), " ".join(r.split())[:300], control("spy")))
+    r = sh("logcat -d -v time -s Espia:V | tail -60")
+    if "atado" in r:
+        print("\n".join("        " + l[:200] for l in r.splitlines()))
+    sh("logcat -c")
+
+
+def quien_ata():
+    """Paso a paso, qué ata a LockSuite con otra app."""
+    sh("settings put global hidden_api_policy 1; settings put global hidden_api_policy_pre_p_apps 1; settings put global hidden_api_policy_p_apps 1")
+    control("spy", "on")
+    ataduras("antes")
+    sh(f"su 0 kill -9 {pid_vivo()}")
+    time.sleep(8)
+    ataduras("recién nacido")
+    sh("input keyevent HOME")
+    time.sleep(pausa())
+    ataduras("con la pantalla de inicio de fábrica")
+    control("launcher", "true")
+    ataduras("al activar su pantalla de inicio")
+    sh("input keyevent HOME")
+    time.sleep(pausa() + 4)
+    ataduras("con su pantalla de inicio abierta")
+    control("crash")
+    time.sleep(10)
+    ataduras("después de una falla con su pantalla de inicio abierta")
+    control("launcher", "false")
+    time.sleep(3)
+    ataduras("al sacar su pantalla de inicio")
+    sh("settings put secure accessibility_enabled 0; settings put secure enabled_accessibility_services ''")
+    time.sleep(2)
+    esperar(lambda s: s.get("acc"), 60, 0.5)
+    ataduras("con la accesibilidad recién prendida")
+    for otra in ("com.android.calculator2", "com.google.android.calculator", "com.google.android.deskclock", "com.android.deskclock"):
+        antes = pid_vivo()
+        sh(f"am force-stop {otra}")
+        time.sleep(1)
+        dato(f"detener {otra}", (antes, pid_vivo()))
+
+
 def gracia_varias_veces():
     """Aplicar la gracia no puede cerrar a LockSuite: se repite con el proceso recién nacido, ya andando, y con la accesibilidad recién prendida."""
     sh(f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS")
@@ -884,6 +1029,7 @@ def gracia_varias_veces():
             sh("settings put secure accessibility_enabled 0; settings put secure enabled_accessibility_services ''")
             time.sleep(1)
             esperar(lambda s: s.get("acc"), 60, 0.5)
+        ataduras("antes de la gracia")
         antes, desde = pid_vivo(), hora_del_celular()
         r = control("grace", "600", espera=60)
         time.sleep(6)
@@ -1072,7 +1218,7 @@ def navegador():
         dato("Chrome, sitio permitido y bloqueado (se mira en las fotos)", (a[:200], b[:200]))
     else:
         ok("Example Domain" in a, "Chrome abre un sitio permitido", a[:300])
-        ok(re.search("ERR_(NAME_NOT_RESOLVED|ADDRESS|CONNECTION)", b), "Chrome no abre uno bloqueado", b[:300])
+        ok(re.search("ERR_(NAME_NOT_RESOLVED|ADDRESS|CONNECTION)|rechazó la conexión", b), "Chrome no abre uno bloqueado", b[:300])
     sh("am clear-debug-app; rm -f /data/local/tmp/chrome-command-line; input keyevent HOME")
 
 
@@ -1292,8 +1438,10 @@ def cierre():
             contar_caida(x)
     s = estado()
     ok(s.get("tunnel"), "al final la VPN sigue arriba", {k: s.get(k) for k in ("health", "heals", "in", "fwd", "up", "blk", "out")})
+    registro = control("diag", "400").splitlines()
+    dato("veces que la VPN se rehízo desde que se instaló", sum("Reestableciendo túnel" in x for x in registro))
     print("\n-- registro propio de LockSuite (lo último)")
-    print("\n".join("      " + x[:260] for x in control("diag", "60").splitlines()))
+    print("\n".join("      " + x[:1500 if "\terr\t" in x else 260] for x in registro[-60:]))
 
 
 if __name__ == "__main__":
@@ -1303,7 +1451,8 @@ if __name__ == "__main__":
         ("Proxy en el Wi-Fi", proxy_wifi), ("Suspender y volver", suspender),
     ]
     pantalla = [
-        ("Accesibilidad", accesibilidad), ("Pantallas", pantallas), ("Fondo de pantalla", fondo_de_pantalla), ("App colgada", app_colgada),
+        ("Accesibilidad", accesibilidad), ("Pantallas", pantallas), ("Verificación Google", verificacion_aparte),
+        ("Fondo de pantalla", fondo_de_pantalla), ("App colgada", app_colgada),
         ("Panel", panel),
         ("Letra grande y acostado", letra_grande),
         ("Puertas cerradas", puertas_cerradas), ("Chrome", navegador), ("Perfil estricto", perfil_estricto),
@@ -1311,12 +1460,13 @@ if __name__ == "__main__":
     ]
     equipo = [
         ("App no permitida", app_no_permitida), ("Reinicio", reinicio), ("Reinicio con clave", reinicio_con_clave),
-        ("Se cura sola", se_cura_sola), ("Gracia que vence apagado", gracia_que_vence_apagado), ("Perfil estricto", perfil_estricto),
+        ("Se cura sola", se_cura_sola), ("Proceso mal nacido", mal_nacido),
+        ("Gracia que vence apagado", gracia_que_vence_apagado), ("Perfil estricto", perfil_estricto),
         ("Instalar con todo cerrado", instalar_con_todo_cerrado),
     ]
     pasos = [("Sin LockSuite", sin_locksuite), ("Alta", alta)]
     azar = [("Toques al azar", lambda: dedos_locos(3 if PARTE == "dedos" else 1))]
-    gracia = [("Se cura sola", se_cura_sola), ("Gracia, varias veces", gracia_varias_veces)]
+    gracia = [("Quién ata", quien_ata), ("Se cura sola", se_cura_sola), ("Gracia, varias veces", gracia_varias_veces)]
     pasos += {"red": red, "pantallas": pantalla, "equipo": equipo, "dedos": azar, "gracia": gracia}.get(PARTE, red + pantalla + equipo) + [("Cierre", cierre)]
     if PARTE == "gracia":
         pasos = pasos[1:]
