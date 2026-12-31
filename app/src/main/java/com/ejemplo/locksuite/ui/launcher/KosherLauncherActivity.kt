@@ -66,6 +66,21 @@ data class AppItem(
 
 class KosherLauncherActivity : ComponentActivity() {
 
+    companion object {
+        private var current = java.lang.ref.WeakReference<KosherLauncherActivity>(null)
+
+        /**
+         * Cierra esta pantalla si está abierta. Va siempre junto con deshabilitarla (31/12/2026, B.173).
+         *
+         * Android avisa que se deshabilitó 10 segundos después, y si la encuentra todavía abierta, de Android 7 a 9
+         * deja marcado al proceso de LockSuite como si ya estuviera cerrado (`ProcessRecord.removed`). Con esa marca,
+         * la próxima app que se oculte, se actualice o se detenga lo cierra también a él, con la VPN y la accesibilidad.
+         */
+        fun closeOpen() {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { current.get()?.finish() }
+        }
+    }
+
     private var batteryPercent by mutableIntStateOf(100)
     private var isBluetoothEnabled by mutableStateOf(false)
     private var currentTime by mutableStateOf("")
@@ -170,6 +185,7 @@ class KosherLauncherActivity : ComponentActivity() {
     @SuppressLint("MissingPermission")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        current = java.lang.ref.WeakReference(this)
 
         // Guarda defensiva: si el launcher kosher no debe estar activo (p. ej. apagado,
         // suspendido o purgado tras actualizar desde una versión anterior con priority="1000"),

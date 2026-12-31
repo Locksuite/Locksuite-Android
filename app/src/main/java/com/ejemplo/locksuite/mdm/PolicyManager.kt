@@ -22,6 +22,8 @@ class PolicyManager(private val context: Context) {
         /** Lock compartido de ciclo de vida para serializar reapplyAllRestrictions, setLockSuiteSuspended y clearAllRestrictions. */
         private val policyLifecycleLock = Any()
         private val initialProvisionLock = Any()
+        /** Un perfil por vez. Adentro no se llama a nada que tome el candado de [GracePeriodManager]. */
+        private val profileLock = Any()
 
         /**
          * true si cualquier flujo activo (actualización por Play, ventana quirúrgica,
@@ -1210,6 +1212,7 @@ class PolicyManager(private val context: Context) {
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             }
             pm.setComponentEnabledSetting(component, targetState, PackageManager.DONT_KILL_APP)
+            if (!enabled) com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.closeOpen()
             true
         } catch (e: Exception) {
             android.util.Log.w(
@@ -3479,7 +3482,60 @@ class PolicyManager(private val context: Context) {
     fun importPolicyPresetJson(
         jsonString: String,
         applyDefaultWebViewBlocks: Boolean = true
-    ): Boolean {
+    ): Boolean = applyNoted(
+        UnfinishedProfile(json = jsonString, defaultWebViewBlocks = applyDefaultWebViewBlocks)
+    )
+
+    /** Aplica un perfil dejándolo anotado mientras dura (ver [UnfinishedProfile]). */
+    private fun applyNoted(job: UnfinishedProfile): Boolean = synchronized(profileLock) {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        prefs.edit().putString(UnfinishedProfile.KEY, job.encode()).commit()
+        try {
+            if (job.masterId.isEmpty()) applyPreset(job.json, job.defaultWebViewBlocks)
+            else applyMaster(job.masterId, job.withPostEnrollment)
+        } finally {
+            prefs.edit().remove(UnfinishedProfile.KEY).apply()
+        }
+    }
+
+    /**
+     * Termina el perfil que quedó por la mitad porque el proceso murió mientras lo aplicaba. Casi siempre no hay
+     * ninguno y es una sola lectura. Si otro hilo está aplicando uno ahora, espera, y al volver a mirar ya no está.
+     */
+    fun resumeInterruptedProfile() {
+        val prefs = PrefsHelper.getMdmPrefs(context)
+        if (!prefs.contains(UnfinishedProfile.KEY) || isLockSuiteSuspended() ||
+            prefs.getBoolean("locksuite_purged", false)
+        ) return
+        // Una gracia que venció con el celular apagado se tiene que cerrar, no abrir.
+        GracePeriodManager.checkAndHarden(context)
+        synchronized(profileLock) {
+            val saved = prefs.getString(UnfinishedProfile.KEY, null) ?: return
+            val job = UnfinishedProfile.decode(saved)?.next()?.takeUnless {
+                it.masterId == EnrollmentProfiles.LEVEL_GRACE && !GracePeriodManager.isActive(context)
+            }
+            if (job == null) {
+                com.ejemplo.locksuite.diag.DiagLog.e(
+                    "perfil", "Un perfil quedó aplicado por la mitad y no se pudo terminar: hay que aplicarlo de nuevo"
+                )
+                prefs.edit().remove(UnfinishedProfile.KEY).apply()
+                return
+            }
+            val ok = try {
+                applyNoted(job)
+            } catch (e: Exception) {
+                false
+            }
+            com.ejemplo.locksuite.diag.DiagLog.w(
+                "perfil",
+                "LockSuite se había cerrado mientras aplicaba el perfil «${job.masterId.ifEmpty { "importado" }}». " +
+                    if (ok) "Ya lo terminó." else "No se pudo terminar: hay que aplicarlo de nuevo."
+            )
+        }
+        com.ejemplo.locksuite.util.FirebaseDeviceSync.requestSync(context)
+    }
+
+    private fun applyPreset(jsonString: String, applyDefaultWebViewBlocks: Boolean): Boolean {
         try {
             val rootObj = org.json.JSONObject(jsonString)
             val dataObj = rootObj.getJSONObject("data")
@@ -3879,7 +3935,7 @@ class PolicyManager(private val context: Context) {
         graceTarget: String = EnrollmentProfiles.LEVEL_STRICT,
         incluirPostAlta: Boolean = true
     ): Boolean {
-        val data = EnrollmentProfiles.buildData(profileId, incluirPostAlta) ?: run {
+        if (profileId == null || EnrollmentProfiles.buildData(profileId, incluirPostAlta) == null) {
             android.util.Log.w("PolicyManager", "Perfil maestro desconocido: $profileId")
             return false
         }
@@ -3894,6 +3950,17 @@ class PolicyManager(private val context: Context) {
         ) {
             GracePeriodManager.cancel(context, "reemplazado por el perfil '$profileId'")
         }
+        // El vencimiento se anota ANTES de abrir el equipo (31/12/2026, B.173). Se hacía después, y si el
+        // proceso moría en el medio —alcanzaba con apagar el celular— quedaba abierto y no se cerraba nunca.
+        // Si aplicar la gracia falla, el vencimiento también queda: lo que haya llegado a abrirse se cierra.
+        if (profileId == EnrollmentProfiles.LEVEL_GRACE && graceDurationMs > 0L) {
+            GracePeriodManager.start(context, graceDurationMs, graceTarget)
+        }
+        return applyNoted(UnfinishedProfile(masterId = profileId, withPostEnrollment = incluirPostAlta))
+    }
+
+    private fun applyMaster(profileId: String, incluirPostAlta: Boolean): Boolean {
+        val data = EnrollmentProfiles.buildData(profileId, incluirPostAlta) ?: return false
         return try {
             val rootObj = org.json.JSONObject()
             rootObj.put("presetName", EnrollmentProfiles.presetNameFor(profileId))
@@ -3901,7 +3968,7 @@ class PolicyManager(private val context: Context) {
             rootObj.put("version", 1)
             rootObj.put("data", data)
             rootObj.put("signature", computeHmacSha256(canonicalizeJson(data)))
-            val applied = importPolicyPresetJson(
+            val applied = applyPreset(
                 rootObj.toString(),
                 applyDefaultWebViewBlocks = (profileId != EnrollmentProfiles.LEVEL_BASE)
             )
@@ -3936,14 +4003,6 @@ class PolicyManager(private val context: Context) {
                         !incluirPostAlta && EnrollmentProfiles.pendientesDeAlta(profileId).isNotEmpty()
                     )
                     .apply()
-
-                // El temporizador arranca DESPUÉS de aplicar, no antes: si aplicar
-                // fallara, quedaría un equipo sin las políticas de la gracia pero con la
-                // cuenta regresiva corriendo, y a los dos días se "cerraría" algo que
-                // nunca se abrió.
-                if (profileId == EnrollmentProfiles.LEVEL_GRACE && graceDurationMs > 0L) {
-                    GracePeriodManager.start(context, graceDurationMs, graceTarget)
-                }
             }
             applied
         } catch (e: Exception) {

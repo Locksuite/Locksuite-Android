@@ -150,8 +150,8 @@ object GracePeriodManager {
     }
 
     /**
-     * Arranca el período de gracia. Lo llama `PolicyManager.applyMasterProfile()` cuando el
-     * perfil aplicado es el de gracia.
+     * Arranca el período de gracia. Lo llama `PolicyManager.applyMasterProfile()` justo antes de
+     * aplicar el perfil de gracia; por eso queda en disco antes de volver.
      *
      * @param durationMs cuánto dura.
      * @param targetProfile qué perfil se aplica al cerrar (por omisión, Kosher estricto).
@@ -227,7 +227,7 @@ object GracePeriodManager {
             .putLong(KEY_STARTED_AT, ahora)
             .putString(KEY_TARGET_PROFILE, targetProfile)
             .remove(KEY_LAST_CLOSE_REASON)
-            .apply()
+            .commit()
         Log.i(TAG, "Período de gracia iniciado: ${durationMs / 60000} min, cierra con '$targetProfile'.")
     }
 
