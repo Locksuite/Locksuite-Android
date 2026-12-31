@@ -27,6 +27,7 @@ import com.ejemplo.locksuite.dns.RuleType
 import com.ejemplo.locksuite.mdm.EnrollmentProfiles
 import com.ejemplo.locksuite.mdm.GracePeriodManager
 import com.ejemplo.locksuite.mdm.PolicyManager
+import com.ejemplo.locksuite.provisioning.LocalProvisioningProbe
 import com.ejemplo.locksuite.receiver.BootReceiver
 import com.ejemplo.locksuite.security.PinManager
 import com.ejemplo.locksuite.security.SessionManager
@@ -155,9 +156,27 @@ class EmuDriver : BroadcastReceiver() {
             "diag" -> diag(ctx, a.toIntOrNull() ?: 40)
             "texts" -> texts()
             "logout" -> { SessionManager.closeSession(); "OK" }
-            // Deja instalar solo [a]: es el modo en que filtra PackageReceiver y no el sistema.
+            "launcher" -> pm.setKosherLauncherEnabled(a == "true", false).toString()
+            // Una falla de verdad en el hilo principal, un instante después de contestar.
+            "crash" -> {
+                Handler(Looper.getMainLooper()).postDelayed({ throw IllegalStateException("falla de prueba") }, 500L)
+                "OK"
+            }
+            "restrictions" -> {
+                val r = ctx.getSystemService(UserManager::class.java).userRestrictions
+                r.keySet().filter { r.getBoolean(it) }.sorted().joinToString(" ")
+            }
+            // La activación desde el propio celular le pregunta cosas a la consola de Android.
+            "probe" -> {
+                val sdk = LocalProvisioningProbe.readProcessOutputBounded(
+                    ProcessBuilder("getprop", "ro.build.version.sdk").start(), 3_000L
+                )
+                "sdk=${sdk?.trim()} ${runBlocking { LocalProvisioningProbe.run(ctx) }.recommendedPath}"
+            }
+            // Deja instalar solo [a]: es el modo en que filtra PackageReceiver y no el sistema. Sin [a], nada.
             "onlyinstall" -> {
-                PrefsHelper.getMdmPrefs(ctx).edit().putStringSet("allowed_packages", setOf(a)).commit()
+                PrefsHelper.getMdmPrefs(ctx).edit()
+                    .putStringSet("allowed_packages", if (a.isEmpty()) emptySet() else setOf(a)).commit()
                 pm.setInstallAppsBlocked(true).toString()
             }
             "install" -> install(ctx, a)

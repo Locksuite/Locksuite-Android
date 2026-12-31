@@ -1,11 +1,11 @@
 import android.os.SystemClock;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
-import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -27,7 +27,7 @@ public class Sonda {
             case "tcp": r = raw(a[1], a[2], a.length > 3 ? Integer.parseInt(a[3]) : 1, true); break;
             case "connect": r = connect(a[1], Integer.parseInt(a[2]), Integer.parseInt(a[3])); break;
             case "http": r = http(a[1]); break;
-            case "loop": loop(Integer.parseInt(a[1]), Integer.parseInt(a[2]), a[3], a[4]); return;
+            case "loop": loop(Integer.parseInt(a[1]), Integer.parseInt(a[2]), a[3], a[4], a[5]); return;
             case "hold": hold(a[1], Integer.parseInt(a[2]), Integer.parseInt(a[3])); return;
             default: r = "orden desconocida";
         }
@@ -132,31 +132,43 @@ public class Sonda {
         }
     }
 
+    /** Pide una página http con un socket a mano: el cliente web de Android 16 se cuelga en un proceso como este. */
     static String http(String url) {
         long t = SystemClock.elapsedRealtime();
+        StringBuilder errors = new StringBuilder();
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(10000);
-            c.setReadTimeout(10000);
-            int code = c.getResponseCode();
-            long total = 0;
-            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
-            if (in != null) { byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) total += n; }
-            return "HTTP " + code + " " + total + "b " + (SystemClock.elapsedRealtime() - t) + "ms";
+            URL u = new URL(url);
+            for (InetAddress i : InetAddress.getAllByName(u.getHost())) {
+                try (Socket s = new Socket()) {
+                    s.connect(new InetSocketAddress(i, 80), 5000);
+                    s.setSoTimeout(8000);
+                    s.getOutputStream().write(("GET " + u.getFile() + " HTTP/1.1\r\nHost: " + u.getHost()
+                        + "\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
+                    String line = new BufferedReader(new InputStreamReader(s.getInputStream(), "US-ASCII")).readLine();
+                    return "HTTP " + line.split(" ")[1] + " " + i.getHostAddress() + " " + (SystemClock.elapsedRealtime() - t) + "ms";
+                } catch (Throwable e) {
+                    errors.append(i.getHostAddress()).append(' ').append(e.getClass().getSimpleName()).append(' ');
+                }
+            }
         } catch (Throwable e) {
-            return "NO " + e.getClass().getSimpleName() + " " + e.getMessage() + " " + (SystemClock.elapsedRealtime() - t) + "ms";
+            errors.append(e.getClass().getSimpleName()).append(' ');
         }
+        return "NO " + errors + (SystemClock.elapsedRealtime() - t) + "ms";
     }
 
     static synchronized void line(String s) { System.out.println(s); System.out.flush(); }
 
-    /** Consulta sin parar un dominio permitido y uno bloqueado, con nombres que no se repiten. */
-    static void loop(int seconds, int period, final String good, final String bad) throws Exception {
+    /**
+     * Consulta sin parar un dominio permitido (P) y uno bloqueado por una regla (B), con nombres que no se repiten,
+     * y a la vez uno que LockSuite frena siempre (C): ese dice si las consultas ya pasan por ella.
+     */
+    static void loop(int seconds, int period, final String good, final String bad, final String always) throws Exception {
         long end = SystemClock.elapsedRealtime() + seconds * 1000L;
         while (SystemClock.elapsedRealtime() < end) {
-            for (final String[] x : new String[][] {{"P", good}, {"B", bad}}) {
-                final long at = SystemClock.elapsedRealtime();
-                new Thread(() -> line(at + " " + x[0] + " " + resolve("x" + Integer.toHexString(RND.nextInt()) + "." + x[1]))).start();
+            final long at = SystemClock.elapsedRealtime();
+            final String unique = "x" + Integer.toHexString(RND.nextInt()) + ".";
+            for (final String[] x : new String[][] {{"P", unique + good}, {"B", unique + bad}, {"C", always}}) {
+                new Thread(() -> line(at + " " + x[0] + " " + resolve(x[1]))).start();
             }
             Thread.sleep(period);
         }

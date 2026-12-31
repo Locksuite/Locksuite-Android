@@ -93,6 +93,11 @@ jobs:
           - { api: 30, modo: vieja, parte: red }
           - { api: 30, modo: vieja, parte: pantallas }
           - { api: 30, modo: vieja, parte: equipo }
+          # Más vueltas de toques al azar: buscan pantallas que se cierren o se traben.
+          - { api: 28, modo: nueva, parte: dedos }
+          - { api: 30, modo: nueva, parte: dedos }
+          - { api: 33, modo: nueva, parte: dedos }
+          - { api: 30, modo: vieja, parte: dedos }
     name: API ${{ matrix.api }} ${{ matrix.modo }} ${{ matrix.parte }}
     steps:
       - uses: actions/checkout@v4

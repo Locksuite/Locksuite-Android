@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Baja $IMAGEN, crea el Android emulado, espera a que prenda y corre prueba.py.
-# Uso: encender.sh <carpeta de compilar.sh> nueva|vieja red|pantallas|equipo|todo
+# Uso: encender.sh <carpeta de compilar.sh> nueva|vieja red|pantallas|equipo|dedos|todo
 #      encender.sh solo    (nada más que prenderlo: para saber en pocos minutos si el emulador anda)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-LOG="$RUNNER_TEMP/emulador.log"
+export LOG="$RUNNER_TEMP/emulador.log"
+# prueba.py vuelve a correr esto mismo si el emulador se cierra solo a mitad de camino.
+export PRENDER="emulator -avd prueba -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 # En GitHub está definida XDG_CONFIG_HOME, y con eso `avdmanager` guarda el emulador en una carpeta
 # y `emulator` lo busca en otra: «Unknown AVD name» y se cierra. Así miran las dos la misma.
@@ -26,8 +28,7 @@ yes 2> /dev/null | sdkmanager --licenses > /dev/null 2>&1 || true
 sdkmanager --install emulator platform-tools "$IMAGEN" > /dev/null
 echo no | avdmanager create avd -n prueba -k "$IMAGEN" --force > /dev/null
 { echo "hw.ramSize=3072"; echo "hw.cpu.ncore=3"; echo "disk.dataPartition.size=4G"; echo "hw.keyboard=yes"; echo "hw.lcd.width=720"; echo "hw.lcd.height=1280"; echo "hw.lcd.density=320"; } >> "$ANDROID_AVD_HOME/prueba.avd/config.ini"
-emulator -avd prueba -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
-  -camera-back none -camera-front none > "$LOG" 2>&1 &
+$PRENDER > "$LOG" 2>&1 &
 EMU=$!
 
 fallo() { echo "El Android emulado no prendió: $1"; tail -60 "$LOG"; exit 1; }
@@ -40,15 +41,24 @@ esperar_que_prenda() {
     sleep 2
   done
 }
+# Recién prendido, ADB corta algunas órdenes («unable to connect for root: closed»).
+insistir() {
+  local vez
+  for vez in 1 2 3 4 5; do
+    if timeout 30 "$@" > /dev/null 2>&1; then sleep 3; timeout 60 adb wait-for-device; return; fi
+    sleep 4
+  done
+  fallo "no anduvo «$*»"
+}
 esperar_que_prenda 480
 echo "Prendió a los $SECONDS segundos."
 
 # En español, como los celulares de la flota: varias protecciones leen lo que dice la pantalla.
-adb root > /dev/null; sleep 3; timeout 60 adb wait-for-device
-adb shell setprop persist.sys.locale es-AR
+insistir adb root
+insistir adb shell setprop persist.sys.locale es-AR
 adb reboot; sleep 8
 esperar_que_prenda 300
-adb unroot > /dev/null; sleep 3; timeout 60 adb wait-for-device
+insistir adb unroot
 echo "En español a los $SECONDS segundos: $(adb shell getprop persist.sys.locale)"
 
 if [ "$1" = solo ]; then
