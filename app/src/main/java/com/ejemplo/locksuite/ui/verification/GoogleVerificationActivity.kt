@@ -85,7 +85,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -396,20 +395,12 @@ class GoogleVerificationActivity : ComponentActivity() {
             }
         })
 
+        com.ejemplo.locksuite.ui.theme.LockSuiteMode.init(this)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFFFF9100),
-                    background = Color(0xFF121212),
-                    surface = Color(0xFF1E1E1E),
-                    onPrimary = Color.Black,
-                    onBackground = Color.White,
-                    onSurface = Color.White
-                )
-            ) {
+            com.ejemplo.locksuite.ui.theme.LockSuiteM3Theme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().bg
                 ) {
                     val currentMode by mode
                     val currentUrl by webUrl
@@ -1056,16 +1047,18 @@ fun GoogleVerificationScreen(
     webViewHost: VerificationWebViewHost
 ) {
     var progress by remember { mutableFloatStateOf(0f) }
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF121212))
+            .background(ls.bg)
     ) {
         // ── TOP BAR NATIVO CON INDICADOR DE ENTORNO SEGURO ──
         Surface(
-            color = Color(0xFF1A1A1A),
-            tonalElevation = 4.dp,
+            color = ls.surface,
+            tonalElevation = 2.dp,
+            shadowElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
@@ -1080,7 +1073,7 @@ fun GoogleVerificationScreen(
                             Icon(
                                 imageVector = Icons.Default.Home,
                                 contentDescription = "Inicio",
-                                tint = Color(0xFFFFB74D)
+                                tint = ls.acc
                             )
                         }
                     }
@@ -1089,7 +1082,7 @@ fun GoogleVerificationScreen(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Cerrar",
-                            tint = Color.White
+                            tint = ls.ink
                         )
                     }
 
@@ -1100,32 +1093,32 @@ fun GoogleVerificationScreen(
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = Color(0xFF00E676),
+                                tint = ls.ok,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Verificación Google",
-                                color = Color.White,
+                                color = ls.ink,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
                             text = if (hasSavedAccount) "Cuenta guardada · Solo verificación" else "Solo verificación (Confinado)",
-                            color = if (hasSavedAccount) Color(0xFF81C784) else Color(0xFF9E9E9E),
+                            color = if (hasSavedAccount) ls.okText else ls.muted,
                             fontSize = 12.sp
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .background(Color(0xFF263238), RoundedCornerShape(4.dp))
+                            .background(ls.goldSoft, RoundedCornerShape(6.dp))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "KOSHER",
-                            color = Color(0xFFFFB300),
+                            color = ls.goldText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1137,8 +1130,8 @@ fun GoogleVerificationScreen(
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFFFF9100),
-                        trackColor = Color(0xFF2C2C2C)
+                        color = ls.acc,
+                        trackColor = ls.surfaceSub
                     )
                 }
 
@@ -1147,20 +1140,20 @@ fun GoogleVerificationScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF3E1A1A))
+                            .background(ls.dangerSoft)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Warning,
                             contentDescription = null,
-                            tint = Color(0xFFFF8A80),
+                            tint = ls.danger,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Bloqueado por seguridad: $lastBlockedUrl",
-                            color = Color(0xFFFFCDD2),
+                            color = ls.dangerText,
                             fontSize = 11.sp,
                             lineHeight = 14.sp,
                             modifier = Modifier.weight(1f)
@@ -1172,7 +1165,7 @@ fun GoogleVerificationScreen(
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Ocultar aviso",
-                                tint = Color(0xFFFFCDD2),
+                                tint = ls.dangerText,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1222,6 +1215,7 @@ private fun VerificationStartPanel(
     onOpenDeviceCode: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
     var inputUrl by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showManual by remember { mutableStateOf(false) }
@@ -1255,9 +1249,9 @@ private fun VerificationStartPanel(
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            containerColor = Color(0xFF1E1E1E),
-            titleContentColor = Color.White,
-            textContentColor = Color(0xFFB0B0B0),
+            containerColor = ls.surface,
+            titleContentColor = ls.ink,
+            textContentColor = ls.muted,
             title = { Text("¿Cerrar sesión de Google?", fontWeight = FontWeight.Bold) },
             text = {
                 Text("Se borrará la cuenta guardada en Verificación Google y tendrás que volver a iniciar sesión la próxima vez.")
@@ -1269,12 +1263,12 @@ private fun VerificationStartPanel(
                         onSignOut()
                     }
                 ) {
-                    Text("Cerrar sesión", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+                    Text("Cerrar sesión", color = ls.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmSignOut = false }) {
-                    Text("Cancelar", color = Color(0xFFB0B0B0))
+                    Text("Cancelar", color = ls.muted)
                 }
             }
         )
@@ -1291,9 +1285,13 @@ private fun VerificationStartPanel(
         // ── TARJETA DE ESTADO DE CUENTA GUARDADA ──
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = if (hasSavedAccount) Color(0xFF162B1E) else Color(0xFF1E1E1E)
+                containerColor = if (hasSavedAccount) ls.okSoft else ls.surface
             ),
-            shape = RoundedCornerShape(14.dp),
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (hasSavedAccount) ls.okLine else ls.line
+            ),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
@@ -1301,14 +1299,14 @@ private fun VerificationStartPanel(
                     Icon(
                         imageVector = if (hasSavedAccount) Icons.Default.CheckCircle else Icons.Default.AccountCircle,
                         contentDescription = null,
-                        tint = if (hasSavedAccount) Color(0xFF00E676) else Color(0xFFFFB74D),
+                        tint = if (hasSavedAccount) ls.ok else ls.gold,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (hasSavedAccount) "Cuenta de Google guardada" else "Sin cuenta conectada",
-                            color = Color.White,
+                            color = if (hasSavedAccount) ls.okText else ls.ink,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1318,7 +1316,7 @@ private fun VerificationStartPanel(
                             } else {
                                 "Iniciá sesión una vez para no volver a poner tu clave."
                             },
-                            color = Color(0xFFB0B0B0),
+                            color = if (hasSavedAccount) ls.okText.copy(alpha = 0.8f) else ls.muted,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
                         )
@@ -1335,13 +1333,13 @@ private fun VerificationStartPanel(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Logout,
                             contentDescription = null,
-                            tint = Color(0xFFFF8A80),
+                            tint = ls.danger,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Cerrar sesión / cambiar cuenta",
-                            color = Color(0xFFFF8A80),
+                            color = ls.danger,
                             fontSize = 12.sp
                         )
                     }
@@ -1349,18 +1347,19 @@ private fun VerificationStartPanel(
                     OutlinedButton(
                         onClick = onOpenWebApproval,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp)
+                        border = androidx.compose.foundation.BorderStroke(1.dp, ls.acc.copy(alpha = 0.4f)),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.AccountCircle,
                             contentDescription = null,
-                            tint = Color(0xFFFFB74D),
+                            tint = ls.acc,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Iniciar sesión en tu cuenta de Google",
-                            color = Color(0xFFFFB74D),
+                            color = ls.acc,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
@@ -1373,8 +1372,9 @@ private fun VerificationStartPanel(
 
         // ── TARJETA PRINCIPAL DE VERIFICACIONES ──
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
-            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = ls.surface),
+            border = androidx.compose.foundation.BorderStroke(1.dp, ls.line),
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -1384,7 +1384,7 @@ private fun VerificationStartPanel(
                 Icon(
                     imageVector = Icons.Default.QrCodeScanner,
                     contentDescription = null,
-                    tint = Color(0xFFFF9100),
+                    tint = ls.acc,
                     modifier = Modifier.size(44.dp)
                 )
 
@@ -1392,7 +1392,7 @@ private fun VerificationStartPanel(
 
                 Text(
                     text = "Verificación de Google",
-                    color = Color.White,
+                    color = ls.ink,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -1401,7 +1401,7 @@ private fun VerificationStartPanel(
 
                 Text(
                     text = "Usá esta app solo para verificaciones de Google: códigos QR (SMS, video selfie o Passkeys Bluetooth) y aprobaciones al entrar a tu cuenta desde otro equipo.",
-                    color = Color(0xFFB0B0B0),
+                    color = ls.muted,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
                 )
@@ -1413,19 +1413,19 @@ private fun VerificationStartPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(scanFocus),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100)),
-                    shape = RoundedCornerShape(8.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = ls.acc, contentColor = ls.onAcc),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.QrCodeScanner,
                         contentDescription = null,
-                        tint = Color.Black,
+                        tint = ls.onAcc,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Escanear código QR",
-                        color = Color.Black,
+                        color = ls.onAcc,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1435,19 +1435,19 @@ private fun VerificationStartPanel(
                 Button(
                     onClick = onOpenWebApproval,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0)),
-                    shape = RoundedCornerShape(8.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = ls.goldSoft, contentColor = ls.goldText),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.VerifiedUser,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = ls.goldText,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Aprobar ingreso en otro equipo",
-                        color = Color.White,
+                        color = ls.goldText,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1457,18 +1457,19 @@ private fun VerificationStartPanel(
                 OutlinedButton(
                     onClick = onOpenDeviceCode,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp)
+                    border = androidx.compose.foundation.BorderStroke(1.dp, ls.lineStrong),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Devices,
                         contentDescription = null,
-                        tint = Color(0xFFCFD8DC),
+                        tint = ls.ink,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Ingresar código (google.com/device)",
-                        color = Color(0xFFCFD8DC),
+                        color = ls.ink,
                         fontSize = 13.sp
                     )
                 }
@@ -1477,7 +1478,7 @@ private fun VerificationStartPanel(
 
                 Text(
                     text = "No permite navegar sitios externos ni escribir otras páginas: solo admite QR y verificaciones oficiales de Google.",
-                    color = Color(0xFF9E9E9E),
+                    color = ls.muted,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
                 )
@@ -1487,7 +1488,7 @@ private fun VerificationStartPanel(
                 TextButton(onClick = { showManual = !showManual }) {
                     Text(
                         text = if (showManual) "Ocultar enlace del QR" else "¿No anda la cámara? Pegar enlace del QR",
-                        color = Color(0xFFFFB74D),
+                        color = ls.accText,
                         fontSize = 13.sp
                     )
                 }
@@ -1509,12 +1510,7 @@ private fun VerificationStartPanel(
                                 imeAction = ImeAction.Go
                             ),
                             keyboardActions = KeyboardActions(onGo = { submitManual() }),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFFFF9100),
-                                unfocusedBorderColor = Color(0xFF424242),
-                                focusedLabelColor = Color(0xFFFF9100),
-                                cursorColor = Color(0xFFFF9100)
-                            )
+                            colors = com.ejemplo.locksuite.ui.theme.lockSuiteTextFieldColors()
                         )
 
                         if (errorMessage != null) {
@@ -1523,13 +1519,13 @@ private fun VerificationStartPanel(
                                 Icon(
                                     imageVector = Icons.Default.Warning,
                                     contentDescription = null,
-                                    tint = Color(0xFFFF5252),
+                                    tint = ls.danger,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = errorMessage ?: "",
-                                    color = Color(0xFFFF5252),
+                                    color = ls.danger,
                                     fontSize = 12.sp
                                 )
                             }
@@ -1540,12 +1536,12 @@ private fun VerificationStartPanel(
                         Button(
                             onClick = submitManual,
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF424242)),
-                            shape = RoundedCornerShape(8.dp)
+                            colors = ButtonDefaults.buttonColors(containerColor = ls.surfaceSub, contentColor = ls.ink),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Text(
                                 text = "Abrir enlace de verificación",
-                                color = Color.White,
+                                color = ls.ink,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1559,8 +1555,9 @@ private fun VerificationStartPanel(
         // ── VISIBILIDAD DEL ÍCONO EN PANTALLA (usuario sin PIN) ──
         val uiLang = com.ejemplo.locksuite.util.LocaleManager.getLang()
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
-            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = ls.surface),
+            border = androidx.compose.foundation.BorderStroke(1.dp, ls.line),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -1575,7 +1572,7 @@ private fun VerificationStartPanel(
                         text = if (uiLang == "he") "סמל במסך הבית"
                             else if (uiLang == "en") "Icon on home screen"
                             else "Ícono en pantalla de inicio",
-                        color = Color.White,
+                        color = ls.ink,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1583,14 +1580,15 @@ private fun VerificationStartPanel(
                         text = if (uiLang == "he") "אם תסתיר אותו, תמיד ניתן לפתוח או להחזיר אותו דרך LockSuite."
                             else if (uiLang == "en") "If you hide it, you can always open or restore it from LockSuite."
                             else "Si lo sacás, siempre podés abrirlo o volver a mostrarlo desde LockSuite.",
-                        color = Color(0xFFB0B0B0),
+                        color = ls.muted,
                         fontSize = 11.sp,
                         lineHeight = 15.sp
                     )
                 }
                 Switch(
                     checked = showLauncherIcon,
-                    onCheckedChange = onToggleLauncherIcon
+                    onCheckedChange = onToggleLauncherIcon,
+                    colors = com.ejemplo.locksuite.ui.theme.lockSuiteSwitchColors()
                 )
             }
         }

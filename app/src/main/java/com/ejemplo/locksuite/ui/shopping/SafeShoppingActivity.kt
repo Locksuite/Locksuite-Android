@@ -250,9 +250,13 @@ abstract class SafeShoppingActivity : ComponentActivity() {
             }
         })
 
+        com.ejemplo.locksuite.ui.theme.LockSuiteMode.init(this)
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF6F7F9)) {
+            com.ejemplo.locksuite.ui.theme.LockSuiteM3Theme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().bg
+                ) {
                     SafeShoppingRoot()
                 }
             }

@@ -53,11 +53,13 @@ class EmergencyActivity : ComponentActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
 
         setContent {
-            EmergencyScreen(
-                onPurgeSuccess = {
-                    executeFullPurge()
-                }
-            )
+            com.ejemplo.locksuite.ui.theme.LockSuiteM3Theme {
+                EmergencyScreen(
+                    onPurgeSuccess = {
+                        executeFullPurge()
+                    }
+                )
+            }
         }
     }
 
@@ -218,21 +220,24 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
         return
     }
 
-    val alertDarkRed = Color(0xFF7B241C)
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
+    val alertDarkRed = Color(0xFF7B1D1D)
+    val alertDeepRed = Color(0xFF450A0A)
     val accentYellow = Color(0xFFF5C438)
 
     if (showSosPasteDialog) {
         AlertDialog(
             onDismissRequest = { showSosPasteDialog = false },
-            containerColor = Color(0xFF1A222C),
+            containerColor = ls.surface,
+            shape = RoundedCornerShape(24.dp),
             title = {
-                Text("Pegar respuesta SOS", color = accentYellow, fontWeight = FontWeight.Bold)
+                Text("Pegar respuesta SOS", color = ls.ink, fontWeight = FontWeight.Bold)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Pegá el código firmado que empieza con LSOS1R:.",
-                        color = Color.White,
+                        color = ls.muted,
                         fontSize = 13.sp
                     )
                     OutlinedTextField(
@@ -241,12 +246,8 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                         placeholder = { Text("LSOS1R:...") },
                         singleLine = false,
                         maxLines = 4,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = accentYellow,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = com.ejemplo.locksuite.ui.theme.lockSuiteTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -260,12 +261,12 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                         verifySos(payload)
                     }
                 ) {
-                    Text("Verificar SOS", color = accentYellow, fontWeight = FontWeight.Bold)
+                    Text("Verificar SOS", color = ls.acc, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showSosPasteDialog = false }) {
-                    Text("Cancelar", color = Color.LightGray)
+                    Text("Cancelar", color = ls.muted)
                 }
             }
         )
@@ -276,40 +277,52 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(alertDarkRed)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(alertDarkRed, alertDeepRed)
+                )
+            )
             .imePadding()
             .verticalScroll(scrollState)
-            .padding(24.dp),
+            .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         // Encabezado
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = 24.dp)
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.Black.copy(alpha = 0.24f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
         ) {
-            Text(
-                text = LocaleManager.t("emerg_title"),
-                color = accentYellow,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = if (LocaleManager.getLang() == "he") "אזהרה" else if (LocaleManager.getLang() == "en") "WARNING" else "ADVERTENCIA",
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = LocaleManager.t("emerg_warning"),
-                color = Color.LightGray,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center
-            )
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = LocaleManager.t("emerg_title"),
+                    color = accentYellow,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = if (LocaleManager.getLang() == "he") "אזהרה" else if (LocaleManager.getLang() == "en") "WARNING" else "ADVERTENCIA",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = LocaleManager.t("emerg_warning"),
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
 
         // Campo de entrada de contraseña QWERTY seguro (principal — intacto)
@@ -324,19 +337,21 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                     errorMessage = ""
                 },
                 enabled = lockoutTimeRemaining <= 0,
-                label = { Text(LocaleManager.t("emerg_pin"), color = Color.White.copy(alpha = 0.8f)) },
+                label = { Text(LocaleManager.t("emerg_pin"), color = Color.White.copy(alpha = 0.88f)) },
                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accentYellow,
                     unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
                     focusedLabelColor = accentYellow,
-                    unfocusedLabelColor = Color.White,
+                    unfocusedLabelColor = Color.White.copy(alpha = 0.85f),
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    disabledTextColor = Color.Gray,
+                    disabledTextColor = Color.White.copy(alpha = 0.45f),
                     disabledBorderColor = Color.White.copy(alpha = 0.2f),
-                    disabledLabelColor = Color.Gray
+                    disabledLabelColor = Color.White.copy(alpha = 0.45f),
+                    cursorColor = accentYellow
                 ),
                 trailingIcon = {
                     val label = if (passwordVisible) {
@@ -347,15 +362,13 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                     TextButton(onClick = { passwordVisible = !passwordVisible }, enabled = lockoutTimeRemaining <= 0) {
                         Text(
                             text = label,
-                            color = if (lockoutTimeRemaining <= 0) accentYellow else Color.Gray,
+                            color = if (lockoutTimeRemaining <= 0) accentYellow else Color.White.copy(alpha = 0.4f),
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
                         )
                     }
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                modifier = Modifier.fillMaxWidth()
             )
 
             if (errorMessage.isNotEmpty()) {
@@ -373,7 +386,8 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
         // Botón de ejecución (principal — intacto)
         Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
                 onClick = {
@@ -381,8 +395,6 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                         val pwd = inputPassword
                         verifying = true
                         verifyScope.launch {
-                            // El bloqueo por intentos lo decide PinManager con lo guardado, no esta
-                            // pantalla (30/12/2026, B.173).
                             val result = try {
                                 withContext(Dispatchers.IO) {
                                     PinManager.tryMasterPassword(context.applicationContext, pwd)
@@ -407,24 +419,21 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                 enabled = lockoutTimeRemaining <= 0 && !verifying,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentYellow,
-                    contentColor = alertDarkRed,
-                    disabledContainerColor = Color.Gray,
-                    disabledContentColor = Color.DarkGray
+                    contentColor = alertDeepRed,
+                    disabledContainerColor = Color.White.copy(alpha = 0.25f),
+                    disabledContentColor = Color.White.copy(alpha = 0.55f)
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 16.dp)
+                    .height(54.dp)
             ) {
                 Text(
                     text = LocaleManager.t("emerg_wipe"),
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
 
             TextButton(
                 onClick = {
@@ -440,7 +449,7 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                 }
             ) {
                 Text(
-                    text = "📞 " + LocaleManager.t("emergency_call"),
+                    text = LocaleManager.t("emergency_call"),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
@@ -450,12 +459,10 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
 
         // Alternativa secundaria: Liberación SOS sin conexión (Ed25519)
         if (sosConfigured) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.28f)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
+            Surface(
+                color = Color.Black.copy(alpha = 0.28f),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -477,7 +484,7 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                     if (sosExpanded) {
                         Text(
                             text = "Alternativa offline si no tenés el código de recuperación: mostrá este QR al soporte para recibir una respuesta firmada LSOS1R: de un solo uso.",
-                            color = Color.LightGray,
+                            color = Color.White.copy(alpha = 0.82f),
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
                         )
@@ -488,7 +495,7 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                                 contentDescription = "Desafío SOS",
                                 modifier = Modifier
                                     .size(216.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(Color.White)
                                     .padding(8.dp)
                             )
@@ -535,7 +542,7 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                             ) {
                                 Text(
                                     "Regenerar",
-                                    color = if (sosLockoutRemaining <= 0) accentYellow else Color.Gray,
+                                    color = if (sosLockoutRemaining <= 0) accentYellow else Color.White.copy(alpha = 0.4f),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
@@ -557,9 +564,9 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                             enabled = sosLockoutRemaining <= 0 && !verifyingSos,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accentYellow,
-                                contentColor = alertDarkRed
+                                contentColor = alertDeepRed
                             ),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Escanear respuesta QR", fontWeight = FontWeight.Bold)
@@ -568,7 +575,7 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
                         OutlinedButton(
                             onClick = { if (sosLockoutRemaining <= 0 && !verifyingSos) { sosError = ""; showSosPasteDialog = true } },
                             enabled = sosLockoutRemaining <= 0 && !verifyingSos,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Pegar código LSOS1R:", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -578,6 +585,6 @@ fun EmergencyScreen(onPurgeSuccess: () -> Unit) {
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }

@@ -138,6 +138,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- Configuración inicial guiada post-PIN -->
+        <activity
+            android:name=".ui.auth.InitialProfileSetupActivity"
+            android:exported="false"
+            android:theme="@style/Theme.LockSuite" />
+
         <!-- SECRET CODE RECEIVER (Marcador telefónico) -->
         <receiver
             android:name=".receiver.SecretCodeReceiver"

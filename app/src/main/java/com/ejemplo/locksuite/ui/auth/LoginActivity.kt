@@ -119,14 +119,16 @@ class LoginActivity : ComponentActivity() {
         }
 
         setContent {
-            LoginScreen(
-                openOldStoreState = openOldStoreState,
-                onLoginSuccess = {
-                    SessionManager.openSession()
-                    startActivity(Intent(this, DashboardActivity::class.java))
-                    finish()
-                }
-            )
+            com.ejemplo.locksuite.ui.theme.LockSuiteM3Theme {
+                LoginScreen(
+                    openOldStoreState = openOldStoreState,
+                    onLoginSuccess = {
+                        SessionManager.openSession()
+                        startActivity(Intent(this, DashboardActivity::class.java))
+                        finish()
+                    }
+                )
+            }
         }
     }
 
@@ -309,12 +311,13 @@ fun LoginScreen(
         }
     }
 
-    // Colores Dark-mode Premium
-    val navyDark = Color(0xFF0E141B)
-    val compacto = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenWidthDp < 360 || it.screenHeightDp < 600 }
-    val navyMedium = Color(0xFF1A222C)
-    val accentOrange = Color(0xFFF5C438)
-    val alertRed = Color(0xFFF87171)
+    // Tokens Material You (Azul Zafiro + Dorado, Claro por defecto + Oscuro)
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
+    val navyDark = ls.bg
+    val compacto = com.ejemplo.locksuite.ui.theme.isCompactScreen()
+    val navyMedium = ls.surface
+    val accentOrange = ls.acc
+    val alertRed = ls.danger
 
     val scrollState = rememberScrollState()
     val focusRequester = remember { FocusRequester() }
@@ -379,8 +382,8 @@ fun LoginScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(navyDark)
-                    .padding(24.dp)
+                    .background(ls.bg)
+                    .padding(horizontal = if (compacto) 16.dp else 22.dp, vertical = 16.dp)
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
@@ -389,13 +392,10 @@ fun LoginScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
+                        .padding(top = 6.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Llamada de emergencia: esta pantalla bloquea el botón Atrás
-                    // (ver onBackPressedDispatcher en onCreate), así que necesita una
-                    // salida real para poder llamar a emergencias si hace falta.
                     if (!isOfflineRom) {
                         IconButton(
                             onClick = {
@@ -409,37 +409,42 @@ fun LoginScreen(
                                 }
                             },
                             modifier = Modifier
-                                .size(48.dp)
-                                .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
+                                .size(40.dp)
+                                .background(ls.surfaceSub, shape = CircleShape)
                         ) {
-                            Text("📞", fontSize = 18.sp)
+                            Text("📞", fontSize = 16.sp)
                         }
 
                         Spacer(modifier = Modifier.width(8.dp))
                     }
+
+                    com.ejemplo.locksuite.ui.theme.LockSuiteThemeToggleButton(context = context)
+
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     // Selector de idioma (Mundo)
                     Box {
                         IconButton(
                             onClick = { showLanguageMenu = true },
                             modifier = Modifier
-                                .size(48.dp)
-                                .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
+                                .size(40.dp)
+                                .background(ls.surfaceSub, shape = CircleShape)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Language,
                                 contentDescription = "Idioma / Language / שפה",
-                                tint = Color.White
+                                tint = ls.acc,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
                         DropdownMenu(
                             expanded = showLanguageMenu,
                             onDismissRequest = { showLanguageMenu = false },
-                            modifier = Modifier.background(navyMedium)
+                            modifier = Modifier.background(ls.surface)
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Español", color = Color.White) },
+                                text = { Text("Español", color = ls.ink) },
                                 onClick = {
                                     LocaleManager.setLang(context, "es")
                                     langUpdateKey++
@@ -447,7 +452,7 @@ fun LoginScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("English", color = Color.White) },
+                                text = { Text("English", color = ls.ink) },
                                 onClick = {
                                     LocaleManager.setLang(context, "en")
                                     langUpdateKey++
@@ -455,7 +460,7 @@ fun LoginScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("עברית", color = Color.White) },
+                                text = { Text("עברית", color = ls.ink) },
                                 onClick = {
                                     LocaleManager.setLang(context, "he")
                                     langUpdateKey++
@@ -467,56 +472,58 @@ fun LoginScreen(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    // Icono de configuración
+                    // Icono de configuración (acceso Admin con PIN)
                     IconButton(
                         onClick = { showPinInput = true },
                         modifier = Modifier
-                            .size(48.dp)
-                            .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
+                            .size(40.dp)
+                            .background(ls.accSoft, shape = CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = LocaleManager.t("settings"),
-                            tint = Color.White
+                            tint = ls.accText,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(if (compacto) 16.dp else 24.dp))
 
-                // Logo central
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                // Logo central con tarjeta Hero Material You
+                Surface(
+                    shape = RoundedCornerShape(if (compacto) 24.dp else 28.dp),
+                    color = ls.surface,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_logo),
-                        contentDescription = "LockSuite Logo",
+                    Column(
                         modifier = Modifier
-                            .size(if (compacto) 84.dp else 132.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(navyMedium)
-                            .padding(20.dp)
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Text(
-                        text = LocaleManager.t("app_name"),
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = LocaleManager.t("active_protection"),
-                        color = Color(0xFF2ECC71),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center
-                    )
+                            .fillMaxWidth()
+                            .background(ls.heroBrush)
+                            .padding(if (compacto) 20.dp else 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        com.ejemplo.locksuite.ui.theme.LockSuiteBrandBadge(
+                            size = if (compacto) 64.dp else 82.dp,
+                            filled = true
+                        )
+                        Text(
+                            text = LocaleManager.t("app_name"),
+                            color = ls.heroInk,
+                            fontSize = if (compacto) 24.sp else 28.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center
+                        )
+                        com.ejemplo.locksuite.ui.theme.LockSuiteStatusPill(
+                            text = LocaleManager.t("active_protection"),
+                            containerColor = if (isDeviceOwner) ls.okSoft else ls.warnSoft,
+                            contentColor = if (isDeviceOwner) ls.okText else ls.goldText
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(48.dp))
+                Spacer(modifier = Modifier.height(if (compacto) 20.dp else 32.dp))
 
                 // Botones y versión al fondo
                 Column(
@@ -548,13 +555,14 @@ fun LoginScreen(
                             onClick = {
                                 context.startActivity(com.ejemplo.locksuite.ui.playstore.PlayStoreActivity.intent(context))
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = navyDark),
-                            modifier = Modifier.fillMaxWidth(0.85f),
-                            shape = RoundedCornerShape(12.dp)
+                            colors = ButtonDefaults.buttonColors(containerColor = ls.acc, contentColor = ls.onAcc),
+                            modifier = Modifier.fillMaxWidth().height(if (compacto) 46.dp else 52.dp),
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Text(
                                 text = if (LocaleManager.getLang() == "he") "חנות" else if (LocaleManager.getLang() == "en") "App Store" else "Tienda",
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (compacto) 14.sp else 15.sp
                             )
                         }
 
@@ -565,10 +573,10 @@ fun LoginScreen(
                                 modifier = Modifier.padding(top = 0.dp)
                             ) {
                                 Text(
-                                    text = if (LocaleManager.getLang() == "he") "📦 חנות קלאסית (הורדה ישירה)"
-                                        else if (LocaleManager.getLang() == "en") "📦 Classic Store (Direct APKs)"
-                                        else "📦 Tienda clásica (APKs directos)",
-                                    color = Color.White.copy(alpha = 0.65f),
+                                    text = if (LocaleManager.getLang() == "he") "חנות קלאסית (הורדה ישירה)"
+                                        else if (LocaleManager.getLang() == "en") "Classic Store (Direct APKs)"
+                                        else "Tienda clásica (APKs directos)",
+                                    color = ls.muted,
                                     fontSize = 12.sp
                                 )
                             }
@@ -586,11 +594,12 @@ fun LoginScreen(
                             modifier = Modifier.heightIn(min = 32.dp)
                         ) {
                             Text(
-                                text = if (LocaleManager.getLang() == "he") "📱 סמלים במסך הבית"
-                                    else if (LocaleManager.getLang() == "en") "📱 Home screen icons"
-                                    else "📱 Íconos en pantalla",
-                                color = Color.White.copy(alpha = 0.80f),
-                                fontSize = 12.sp
+                                text = if (LocaleManager.getLang() == "he") "סמלים במסך הבית"
+                                    else if (LocaleManager.getLang() == "en") "Home screen icons"
+                                    else "Íconos en pantalla",
+                                color = ls.accText,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp
                             )
                         }
 
@@ -598,9 +607,10 @@ fun LoginScreen(
                             val lang = LocaleManager.getLang()
                             AlertDialog(
                                 onDismissRequest = { showIconsDialog = false },
-                                containerColor = navyMedium,
-                                titleContentColor = Color.White,
-                                textContentColor = Color.White,
+                                containerColor = ls.surface,
+                                titleContentColor = ls.ink,
+                                textContentColor = ls.ink,
+                                shape = RoundedCornerShape(24.dp),
                                 title = {
                                     Text(
                                         text = if (lang == "he") "סמלים במסך הבית"
@@ -618,7 +628,7 @@ fun LoginScreen(
                                             text = if (lang == "he") "ניתן לבחור אילו סמלים להציג במסך הבית (ללא וידג׳ט). גם אם מסירים סמל, ניתן לפתוח או להחזיר אותו מכאן."
                                                 else if (lang == "en") "Choose which icons appear on your home screen (no widget needed). Even if hidden, you can still open or restore them here."
                                                 else "Elegí qué íconos se muestran en la pantalla de inicio (sin widget). Aunque los saques, podés abrirlos o restaurarlos desde acá.",
-                                            color = Color.White.copy(alpha = 0.78f),
+                                            color = ls.muted,
                                             fontSize = 12.sp,
                                             lineHeight = 16.sp
                                         )
@@ -626,9 +636,9 @@ fun LoginScreen(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(navyDark.copy(alpha = 0.65f))
-                                                .padding(10.dp),
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(ls.surfaceSub)
+                                                .padding(12.dp),
                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Row(
@@ -640,13 +650,14 @@ fun LoginScreen(
                                                     text = if (lang == "he") "אימות Google"
                                                         else if (lang == "en") "Google Verification"
                                                         else "Verificación Google",
-                                                    color = Color.White,
+                                                    color = ls.ink,
                                                     fontSize = 14.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Switch(
                                                     checked = googleVerifyIconVisible,
+                                                    colors = com.ejemplo.locksuite.ui.theme.lockSuiteSwitchColors(),
                                                     onCheckedChange = { checked ->
                                                         googleVerifyIconVisible = checked
                                                         com.ejemplo.locksuite.mdm.LauncherIconsManager
@@ -675,7 +686,7 @@ fun LoginScreen(
                                                     text = if (lang == "he") "פתח אימות Google"
                                                         else if (lang == "en") "Open"
                                                         else "Abrir",
-                                                    color = accentOrange,
+                                                    color = ls.acc,
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
@@ -685,9 +696,9 @@ fun LoginScreen(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(navyDark.copy(alpha = 0.65f))
-                                                .padding(10.dp),
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(ls.surfaceSub)
+                                                .padding(12.dp),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Row(
@@ -700,7 +711,7 @@ fun LoginScreen(
                                                         text = if (lang == "he") "חנות"
                                                             else if (lang == "en") "App Store"
                                                             else "Tienda",
-                                                        color = Color.White,
+                                                        color = ls.ink,
                                                         fontSize = 14.sp,
                                                         fontWeight = FontWeight.SemiBold
                                                     )
@@ -714,13 +725,14 @@ fun LoginScreen(
                                                             else if (lang == "en") "Store is closed by administrator"
                                                             else "La tienda está cerrada por el administrador"
                                                         },
-                                                        color = Color.White.copy(alpha = 0.65f),
+                                                        color = ls.muted,
                                                         fontSize = 11.sp
                                                     )
                                                 }
                                                 Switch(
                                                     checked = isStoreOpen && playStoreIconVisible,
                                                     enabled = isStoreOpen,
+                                                    colors = com.ejemplo.locksuite.ui.theme.lockSuiteSwitchColors(),
                                                     onCheckedChange = { checked ->
                                                         playStoreIconVisible = checked
                                                         com.ejemplo.locksuite.mdm.LauncherIconsManager
@@ -737,7 +749,7 @@ fun LoginScreen(
                                             text = if (lang == "he") "סגור"
                                                 else if (lang == "en") "Close"
                                                 else "Cerrar",
-                                            color = accentOrange,
+                                            color = ls.acc,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
@@ -746,21 +758,19 @@ fun LoginScreen(
                         }
 
                         // Botón para Actualizar LockSuite
-                        Button(
+                        FilledTonalButton(
                             onClick = {
-                                // 19/11/2026 (B.125, T4): en el scope de PROCESO, no en el de la
-                                // pantalla: salir de acá ya no cancela la actualización.
                                 com.ejemplo.locksuite.util.StoreInstallManager.selfUpdate(context, true)
                             },
                             enabled = !installBusy,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accentOrange,
-                                contentColor = navyDark,
-                                disabledContainerColor = Color.White.copy(alpha = 0.1f),
-                                disabledContentColor = Color.White.copy(alpha = 0.4f)
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = ls.surfaceSub,
+                                contentColor = ls.ink,
+                                disabledContainerColor = ls.surfaceSub.copy(alpha = 0.5f),
+                                disabledContentColor = ls.muted
                             ),
-                            modifier = Modifier.fillMaxWidth(0.85f),
-                            shape = RoundedCornerShape(12.dp)
+                            modifier = Modifier.fillMaxWidth().height(if (compacto) 44.dp else 48.dp),
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Text(
                                 text = if (updateProgress != null) {
@@ -768,7 +778,7 @@ fun LoginScreen(
                                 } else {
                                     if (LocaleManager.getLang() == "he") "עדכן אפליקציה" else if (LocaleManager.getLang() == "en") "Update App" else "Actualizar Aplicación"
                                 },
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
 
@@ -787,8 +797,8 @@ fun LoginScreen(
                                 text = if (LocaleManager.getLang() == "he") "עדכון בטא"
                                     else if (LocaleManager.getLang() == "en") "Beta Update"
                                     else "Actualización Beta",
-                                color = Color.White.copy(alpha = 0.50f),
-                                fontSize = 11.sp
+                                color = ls.muted,
+                                fontSize = 11.5.sp
                             )
                         }
                     }
@@ -801,11 +811,16 @@ fun LoginScreen(
                                 betaCodeInput = ""
                                 betaCodeError = null
                             },
+                            containerColor = ls.surface,
+                            titleContentColor = ls.ink,
+                            textContentColor = ls.ink,
+                            shape = RoundedCornerShape(24.dp),
                             title = {
                                 Text(
                                     text = if (lang == "he") "עדכון בטא"
                                         else if (lang == "en") "Beta Update"
-                                        else "Actualización Beta"
+                                        else "Actualización Beta",
+                                    fontWeight = FontWeight.Bold
                                 )
                             },
                             text = {
@@ -814,6 +829,7 @@ fun LoginScreen(
                                         text = if (lang == "he") "הזן קוד כדי לעדכן לגרסת הבטא:"
                                             else if (lang == "en") "Enter code to update to Beta:"
                                             else "Ingresá la clave para actualizar a Beta:",
+                                        color = ls.muted,
                                         fontSize = 13.sp
                                     )
                                     OutlinedTextField(
@@ -827,12 +843,14 @@ fun LoginScreen(
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                         isError = betaCodeError != null,
                                         placeholder = { Text("••••") },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = com.ejemplo.locksuite.ui.theme.lockSuiteTextFieldColors(),
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     if (betaCodeError != null) {
                                         Text(
                                             text = betaCodeError ?: "",
-                                            color = MaterialTheme.colorScheme.error,
+                                            color = ls.danger,
                                             fontSize = 12.sp
                                         )
                                     }
@@ -856,7 +874,9 @@ fun LoginScreen(
                                     Text(
                                         text = if (lang == "he") "עדכן"
                                             else if (lang == "en") "Update"
-                                            else "Actualizar"
+                                            else "Actualizar",
+                                        color = ls.acc,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             },
@@ -871,7 +891,8 @@ fun LoginScreen(
                                     Text(
                                         text = if (lang == "he") "ביטול"
                                             else if (lang == "en") "Cancel"
-                                            else "Cancelar"
+                                            else "Cancelar",
+                                        color = ls.muted
                                     )
                                 }
                             }
@@ -882,14 +903,14 @@ fun LoginScreen(
                         Button(
                             onClick = { showMultimediaDialog = true },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF2A3647),
-                                contentColor = accentOrange
+                                containerColor = ls.goldSoft,
+                                contentColor = ls.goldText
                             ),
-                            modifier = Modifier.fillMaxWidth(0.85f),
-                            shape = RoundedCornerShape(12.dp)
+                            modifier = Modifier.fillMaxWidth().height(if (compacto) 44.dp else 48.dp),
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Text(
-                                text = if (LocaleManager.getLang() == "he") "🚗 התקנה קלה (מולטימדיה / ללא מחשב)" else if (LocaleManager.getLang() == "en") "🚗 Easy Setup (Car Multimedia / No PC)" else "🚗 Instalación fácil (Multimedia / Sin PC)",
+                                text = if (LocaleManager.getLang() == "he") "התקנה קלה (מולטימדיה / ללא מחשב)" else if (LocaleManager.getLang() == "en") "Easy Setup (Car Multimedia / No PC)" else "Instalación fácil (Multimedia / Sin PC)",
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
@@ -907,12 +928,12 @@ fun LoginScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     // Información de versión
                     Text(
                         text = "LockSuite v$currentVersionName ($currentVersionCode)",
-                        color = Color.White.copy(alpha = 0.5f),
+                        color = ls.muted,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
                     )
@@ -922,7 +943,7 @@ fun LoginScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(navyDark)
+                    .background(ls.bg)
                     .verticalScroll(scrollState)
                     .focusRequester(focusRequester)
                     .focusable()
@@ -971,9 +992,9 @@ fun LoginScreen(
                             false
                         }
                     }
-                    .padding(24.dp),
+                    .padding(horizontal = if (compacto) 16.dp else 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (compacto) 12.dp else 28.dp)
+                verticalArrangement = Arrangement.spacedBy(if (compacto) 12.dp else 20.dp)
             ) {
                 // Barra superior con botón de regreso
                 Row(
@@ -984,35 +1005,36 @@ fun LoginScreen(
                     IconButton(
                         onClick = { closePinInput() },
                         modifier = Modifier
-                            .size(48.dp)
-                            .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
+                            .size(40.dp)
+                            .background(ls.surfaceSub, shape = CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Default.ArrowBack,
                             contentDescription = LocaleManager.t("back"),
-                            tint = Color.White
+                            tint = ls.ink
                         )
                     }
 
-                    // Llamada de emergencia: la pantalla de PIN bloquea el botón Atrás
-                    // del sistema, así que necesita su propia salida a emergencias.
-                    if (!isOfflineRom) {
-                        IconButton(
-                            onClick = {
-                                try {
-                                    val dialIntent = Intent(Intent.ACTION_DIAL).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        com.ejemplo.locksuite.ui.theme.LockSuiteThemeToggleButton(context = context)
+                        if (!isOfflineRom) {
+                            IconButton(
+                                onClick = {
+                                    try {
+                                        val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(dialIntent)
+                                    } catch (e: Exception) {
+                                        e.printStackTrace()
                                     }
-                                    context.startActivity(dialIntent)
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                }
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(navyMedium.copy(alpha = 0.5f), shape = CircleShape)
-                        ) {
-                            Text("📞", fontSize = 18.sp)
+                                },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(ls.surfaceSub, shape = CircleShape)
+                            ) {
+                                Text("📞", fontSize = 16.sp)
+                            }
                         }
                     }
                 }
@@ -1020,137 +1042,75 @@ fun LoginScreen(
                 // Cabecera con Logo
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(top = 24.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = if (compacto) 4.dp else 12.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_logo),
-                        contentDescription = "LockSuite Logo",
-                        modifier = Modifier
-                            .size(if (compacto) 64.dp else 96.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(navyMedium)
-                            .padding(12.dp)
+                    com.ejemplo.locksuite.ui.theme.LockSuiteBrandBadge(
+                        size = if (compacto) 52.dp else 64.dp,
+                        filled = true
                     )
-                    
-                    Spacer(modifier = Modifier.height(16.dp))
-                    
+
                     Text(
                         text = LocaleManager.t("app_name"),
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
+                        color = ls.ink,
+                        fontSize = if (compacto) 21.sp else 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
+
                     if (lockoutTimeRemaining > 0) {
                         val sec = (lockoutTimeRemaining / 1000) % 60
                         val min = (lockoutTimeRemaining / 1000 / 60)
                         Text(
                             text = LocaleManager.t("try_again_in") + "%02d:%02d".format(min, sec),
-                            color = alertRed,
-                            fontSize = 16.sp,
+                            color = ls.danger,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
                         )
                     } else {
                         Text(
                             text = LocaleManager.t("enter_pin"),
-                            color = Color.LightGray,
-                            fontSize = 16.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                    
-                    if (warningText.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = warningText,
-                            color = if (lockoutTimeRemaining > 0) alertRed else accentOrange,
+                            color = ls.muted,
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center
                         )
                     }
-                }
 
-                // Círculos del PIN (adaptativo para pantallas pequeñas de 2.8" con PINs largos)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val length = inputPin.length
-                    val displayLength = if (length > 4) length else 4
-                    val dotSize = if (displayLength > 8) 10.dp else 14.dp
-                    val dotMargin = if (displayLength > 8) 2.dp else 4.dp
-                    for (i in 0 until displayLength) {
-                        val filled = i < length
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = dotMargin)
-                                .size(dotSize)
-                                .clip(CircleShape)
-                                .background(if (filled) accentOrange else navyMedium)
+                    if (warningText.isNotEmpty()) {
+                        Text(
+                            text = warningText,
+                            color = if (lockoutTimeRemaining > 0) ls.danger else ls.warn,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
 
-                // Teclado Numérico
-                Column(
-                    modifier = Modifier.padding(bottom = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    val keys = listOf(
-                        listOf("1", "2", "3"),
-                        listOf("4", "5", "6"),
-                        listOf("7", "8", "9"),
-                        listOf("C", "0", "OK")
-                    )
-
-                    keys.forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            row.forEach { key ->
-                                val isLocked = lockoutTimeRemaining > 0
-                                Button(
-                                    onClick = {
-                                        if (isLocked) return@Button
-                                        when (key) {
-                                            "C" -> inputPin = ""
-                                            "OK" -> submitPin()
-                                            else -> {
-                                                if (inputPin.length < 16) {
-                                                    inputPin += key
-                                                }
-                                            }
-                                        }
-                                    },
-                                    enabled = !isLocked,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (key == "OK") accentOrange else navyMedium,
-                                        contentColor = if (key == "OK") navyDark else Color.White,
-                                        disabledContainerColor = navyMedium.copy(alpha = 0.3f),
-                                        disabledContentColor = Color.Gray
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .size(if (compacto) 58.dp else 72.dp)
-                                        .padding(4.dp)
-                                ) {
-                                    Text(
-                                        text = key,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
+                com.ejemplo.locksuite.ui.theme.LockSuitePinDots(
+                    length = inputPin.length,
+                    minSlots = 4,
+                    onBackspace = {
+                        if (lockoutTimeRemaining <= 0 && inputPin.isNotEmpty()) {
+                            inputPin = inputPin.dropLast(1)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
                     }
-                }
+                )
+
+                com.ejemplo.locksuite.ui.theme.LockSuitePinKeypad(
+                    compact = compacto,
+                    enabled = lockoutTimeRemaining <= 0 && !verifyingPin,
+                    onDigit = { key ->
+                        if (lockoutTimeRemaining <= 0 && inputPin.length < 16) {
+                            inputPin += key
+                        }
+                    },
+                    onClear = {
+                        if (lockoutTimeRemaining <= 0) inputPin = ""
+                    },
+                    onConfirm = { submitPin() }
+                )
             }
         }
     }
@@ -1265,7 +1225,7 @@ fun LoginScreen(
             title = {
                 Text(
                     text = if (LocaleManager.getLang() == "he") "חנות אפליקציות" else if (LocaleManager.getLang() == "en") "App Store" else "Tienda",
-                    color = Color.White,
+                    color = ls.ink,
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp
                 )
@@ -1300,7 +1260,7 @@ fun LoginScreen(
                     } else if (visibleStoreApps.isEmpty()) {
                         Text(
                             text = if (LocaleManager.getLang() == "he") "אין אפליקציות מורשות בחנות כרגע" else if (LocaleManager.getLang() == "en") "No permitted apps available in store" else "No hay aplicaciones permitidas disponibles en la tienda.",
-                            color = Color.White.copy(alpha = 0.7f),
+                            color = ls.muted,
                             textAlign = TextAlign.Center
                         )
                     } else {
@@ -1337,7 +1297,7 @@ fun LoginScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(navyMedium.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
+                                        .background(ls.surfaceSub, shape = RoundedCornerShape(12.dp))
                                         .padding(12.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
@@ -1350,9 +1310,9 @@ fun LoginScreen(
                                     // proyecto viene pagando (B.28, B.42, B.57).
                                     val hasChecksum = app.sha256.isNotBlank()
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(app.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                        Text(app.label, color = ls.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                         Spacer(modifier = Modifier.height(2.dp))
-                                        Text(app.packageName, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+                                        Text(app.packageName, color = ls.muted, fontSize = 11.sp)
                                         val showBlockNet = app.blockInternet &&
                                             com.ejemplo.locksuite.mdm.PerAppInternetBlockPolicy.isSupported(app.packageName)
                                         val isSplitEntry = app.splitCount > 1 ||
@@ -1370,7 +1330,7 @@ fun LoginScreen(
                                                 if (app.blockWebView) "Sin WebView" else null,
                                                 if (showBlockNet) "Sin Internet" else null
                                             ).joinToString(" · ")
-                                            Text(restr, color = Color(0xFF93C5FD), fontSize = 10.sp)
+                                            Text(restr, color = ls.accText, fontSize = 10.sp)
                                         }
                                         if (!hasChecksum) {
                                             Spacer(modifier = Modifier.height(4.dp))
@@ -1378,7 +1338,7 @@ fun LoginScreen(
                                                 if (LocaleManager.getLang() == "he") "⚠ חסר אימות — פנה למנהל"
                                                 else if (LocaleManager.getLang() == "en") "⚠ Not verifiable — ask your administrator"
                                                 else "⚠ Sin verificación — avisale al administrador",
-                                                color = Color(0xFFF1C40F),
+                                                color = ls.goldText,
                                                 fontSize = 11.sp
                                             )
                                         }
@@ -1394,7 +1354,7 @@ fun LoginScreen(
                                                     else if (LocaleManager.getLang() == "en") "⚠ The real app is installed — uninstall it first (LockSuite → Applications)"
                                                     else "⚠ Está instalada la app real — primero desinstalala (LockSuite → Aplicaciones)"
                                                 },
-                                                color = Color(0xFFF1C40F),
+                                                color = ls.goldText,
                                                 fontSize = 11.sp
                                             )
                                         }
@@ -1422,10 +1382,10 @@ fun LoginScreen(
                                         enabled = isAllowed && hasChecksum && !stubTapadoPorAppReal &&
                                             (!installBusy || isDownloadingThis),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = accentOrange,
-                                            contentColor = navyDark,
-                                            disabledContainerColor = Color.White.copy(alpha = 0.1f),
-                                            disabledContentColor = Color.White.copy(alpha = 0.4f)
+                                            containerColor = ls.acc,
+                                            contentColor = ls.onAcc,
+                                            disabledContainerColor = ls.line,
+                                            disabledContentColor = ls.muted
                                         ),
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -1453,12 +1413,12 @@ fun LoginScreen(
                 TextButton(onClick = { showStoreDialog = false }) {
                     Text(
                         text = if (LocaleManager.getLang() == "he") "סגור" else if (LocaleManager.getLang() == "en") "Close" else "Cerrar",
-                        color = accentOrange,
+                        color = ls.acc,
                         fontWeight = FontWeight.Bold
                     )
                 }
             },
-            containerColor = navyDark,
+            containerColor = ls.surface,
             shape = RoundedCornerShape(18.dp)
         )
     }
@@ -1495,10 +1455,8 @@ fun LoginScreen(
 
     if (showAppUpdateDialog) {
         val filtered = remember(updatableApps, appUpdateSearch) {
-            val q = appUpdateSearch.trim().lowercase()
-            if (q.isEmpty()) updatableApps
-            else updatableApps.filter {
-                it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+            updatableApps.filter {
+                com.ejemplo.locksuite.util.AppSearchMatcher.matches(appUpdateSearch, it.label, it.packageName)
             }
         }
 
@@ -1507,7 +1465,7 @@ fun LoginScreen(
             title = {
                 Text(
                     text = if (LocaleManager.getLang() == "he") "עדכון אפליקציות" else if (LocaleManager.getLang() == "en") "Update apps" else "Actualizar apps",
-                    color = Color.White,
+                    color = ls.ink,
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp
                 )
@@ -1521,7 +1479,7 @@ fun LoginScreen(
                             "The screen stays covered while it updates. When it finishes, the Play Store closes and the blocks come back on."
                         else
                             "La pantalla queda tapada mientras se actualiza. Al terminar, Google Play se cierra y los bloqueos vuelven solos.",
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = ls.muted,
                         fontSize = 12.sp
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -1529,7 +1487,7 @@ fun LoginScreen(
                     if (!accessibilityReady) {
                         Text(
                             text = "⚠ El servicio de accesibilidad de LockSuite no está activo. Sin él la pantalla no se puede tapar, así que la actualización queda deshabilitada.",
-                            color = Color(0xFFE67E22),
+                            color = ls.warn,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1543,15 +1501,10 @@ fun LoginScreen(
                         placeholder = {
                             Text(
                                 if (LocaleManager.getLang() == "en") "Search app..." else "Buscar aplicación...",
-                                color = Color.Gray
+                                color = ls.muted
                             )
                         },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = accentOrange,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.4f),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
+                        colors = com.ejemplo.locksuite.ui.theme.lockSuiteTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -1570,7 +1523,7 @@ fun LoginScreen(
                         } else if (filtered.isEmpty()) {
                             Text(
                                 text = if (LocaleManager.getLang() == "en") "No apps found." else "No se encontraron aplicaciones.",
-                                color = Color.White.copy(alpha = 0.7f),
+                                color = ls.muted,
                                 textAlign = TextAlign.Center
                             )
                         } else {
@@ -1583,15 +1536,15 @@ fun LoginScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(navyMedium.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
+                                            .background(ls.surfaceSub, shape = RoundedCornerShape(12.dp))
                                             .padding(12.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(app.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                            Text(app.label, color = ls.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                             Spacer(modifier = Modifier.height(2.dp))
-                                            Text(app.packageName, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+                                            Text(app.packageName, color = ls.muted, fontSize = 11.sp)
                                         }
                                         Button(
                                             onClick = {
@@ -1609,10 +1562,10 @@ fun LoginScreen(
                                             },
                                             enabled = accessibilityReady,
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = accentOrange,
-                                                contentColor = navyDark,
-                                                disabledContainerColor = Color.White.copy(alpha = 0.1f),
-                                                disabledContentColor = Color.White.copy(alpha = 0.4f)
+                                                containerColor = ls.acc,
+                                                contentColor = ls.onAcc,
+                                                disabledContainerColor = ls.line,
+                                                disabledContentColor = ls.muted
                                             ),
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -1634,12 +1587,12 @@ fun LoginScreen(
                 TextButton(onClick = { showAppUpdateDialog = false }) {
                     Text(
                         text = if (LocaleManager.getLang() == "he") "סגור" else if (LocaleManager.getLang() == "en") "Close" else "Cerrar",
-                        color = accentOrange,
+                        color = ls.acc,
                         fontWeight = FontWeight.Bold
                     )
                 }
             },
-            containerColor = navyDark,
+            containerColor = ls.surface,
             shape = RoundedCornerShape(18.dp)
         )
     }

@@ -65,7 +65,9 @@ class BlockAccessibilityActivity : ComponentActivity() {
         })
 
         setContent {
-            BlockAccessibilityScreen()
+            com.ejemplo.locksuite.ui.theme.LockSuiteM3Theme {
+                BlockAccessibilityScreen()
+            }
         }
     }
 }
@@ -73,8 +75,10 @@ class BlockAccessibilityActivity : ComponentActivity() {
 @Composable
 fun BlockAccessibilityScreen() {
     val context = LocalContext.current
-    val alertDarkRed = Color(0xFF7B241C)
-    val accentYellow = Color(0xFFF1C40F)
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
+    val alertDarkRed = Color(0xFF7B1D1D)
+    val alertDeepRed = Color(0xFF450A0A)
+    val accentYellow = Color(0xFFF5C438)
     var isZombie by remember { mutableStateOf(com.ejemplo.locksuite.util.AccessibilityEnforcer.isZombie(context)) }
     // Android 7 a 9: hay un caso en que ni LockSuite ni el usuario pueden volver a prenderla sin reiniciar.
     var needsReboot by remember { mutableStateOf(com.ejemplo.locksuite.util.AccessibilityZombieHealer.needsReboot()) }
@@ -120,128 +124,143 @@ fun BlockAccessibilityScreen() {
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(alertDarkRed)
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(alertDarkRed, alertDeepRed)
+                )
+            )
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = (if (isZombie) LocaleManager.t("block_acc_zombie_title") else LocaleManager.t("block_acc_title")).uppercase(),
-            color = accentYellow,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
-        
-        Spacer(modifier = Modifier.height(20.dp))
-        
-        Text(
-            text = LocaleManager.t(
-                when {
-                    isZombie && needsReboot -> "block_acc_reboot_desc"
-                    isZombie -> "block_acc_zombie_desc"
-                    else -> "block_acc_desc"
-                }
-            ),
-            color = Color.White,
-            fontSize = 15.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
-        )
-        
-        Spacer(modifier = Modifier.height(32.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Black.copy(alpha = 0.25f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = (if (isZombie) LocaleManager.t("block_acc_zombie_title") else LocaleManager.t("block_acc_title")).uppercase(),
+                        color = accentYellow,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
 
-        if (isZombie && needsReboot) {
+                    Text(
+                        text = LocaleManager.t(
+                            when {
+                                isZombie && needsReboot -> "block_acc_reboot_desc"
+                                isZombie -> "block_acc_zombie_desc"
+                                else -> "block_acc_desc"
+                            }
+                        ),
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            if (isZombie && needsReboot) {
+                Button(
+                    onClick = {
+                        try {
+                            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                            dpm.reboot(ComponentName(context, com.ejemplo.locksuite.receiver.DeviceAdminReceiver::class.java))
+                        } catch (e: Exception) {   // en plena llamada Android no deja reiniciar
+                            Toast.makeText(context, LocaleManager.t("block_acc_reboot_fail"), Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentYellow,
+                        contentColor = alertDeepRed
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                ) {
+                    Text(
+                        text = LocaleManager.t("block_acc_reboot_btn").uppercase(),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
             Button(
                 onClick = {
+                    // Pausar temporalmente el re-lanzamiento de la pantalla roja por 60 segundos para permitir la navegación en Ajustes
+                    com.ejemplo.locksuite.service.WatchdogForegroundService.temporaryPauseUntil =
+                        android.os.SystemClock.elapsedRealtime() + 60 * 1000L
                     try {
-                        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
-                        dpm.reboot(ComponentName(context, com.ejemplo.locksuite.receiver.DeviceAdminReceiver::class.java))
-                    } catch (e: Exception) {   // en plena llamada Android no deja reiniciar
-                        Toast.makeText(context, LocaleManager.t("block_acc_reboot_fail"), Toast.LENGTH_LONG).show()
+                        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        Toast.makeText(context, "Error al abrir Ajustes", Toast.LENGTH_SHORT).show()
                     }
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentYellow,
-                    contentColor = alertDarkRed
+                    contentColor = alertDeepRed
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 56.dp)
+                    .height(54.dp)
             ) {
                 Text(
-                    text = LocaleManager.t("block_acc_reboot_btn").uppercase(),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
+                    text = LocaleManager.t("block_acc_btn").uppercase(),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
 
-        Button(
-            onClick = {
-                // Pausar temporalmente el re-lanzamiento de la pantalla roja por 60 segundos para permitir la navegación en Ajustes
-                com.ejemplo.locksuite.service.WatchdogForegroundService.temporaryPauseUntil = 
-                    android.os.SystemClock.elapsedRealtime() + 60 * 1000L
-                try {
-                    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Botón de llamada de emergencia: esta pantalla bloquea el botón Atrás y se
+            // relanza sola cada 15s mientras la Accesibilidad esté apagada, así que
+            // necesita una salida real para poder llamar a emergencias si hace falta.
+            TextButton(
+                onClick = {
+                    // Pausar temporalmente el re-lanzamiento de la pantalla roja por 120 s para permitir la llamada.
+                    com.ejemplo.locksuite.service.WatchdogForegroundService.temporaryPauseUntil =
+                        android.os.SystemClock.elapsedRealtime() + 120 * 1000L
+                    try {
+                        val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(dialIntent)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        Toast.makeText(context, "Error al abrir el marcador", Toast.LENGTH_SHORT).show()
                     }
-                    context.startActivity(intent)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    Toast.makeText(context, "Error al abrir Ajustes", Toast.LENGTH_SHORT).show()
                 }
-            },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = accentYellow,
-                contentColor = alertDarkRed
-            ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-        ) {
-            Text(
-                text = LocaleManager.t("block_acc_btn").uppercase(),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Botón de llamada de emergencia: esta pantalla bloquea el botón Atrás y se
-        // relanza sola cada 15s mientras la Accesibilidad esté apagada, así que
-        // necesita una salida real para poder llamar a emergencias si hace falta.
-        TextButton(
-            onClick = {
-                // Pausar temporalmente el re-lanzamiento de la pantalla roja por 120 s para permitir la llamada.
-                com.ejemplo.locksuite.service.WatchdogForegroundService.temporaryPauseUntil =
-                    android.os.SystemClock.elapsedRealtime() + 120 * 1000L
-                try {
-                    val dialIntent = Intent(Intent.ACTION_DIAL).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(dialIntent)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    Toast.makeText(context, "Error al abrir el marcador", Toast.LENGTH_SHORT).show()
-                }
+            ) {
+                Text(
+                    text = LocaleManager.t("emergency_call"),
+                    color = if (ls.isDark) Color.White else Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
             }
-        ) {
-            Text(
-                text = "📞 " + LocaleManager.t("emergency_call"),
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            )
         }
     }
 }

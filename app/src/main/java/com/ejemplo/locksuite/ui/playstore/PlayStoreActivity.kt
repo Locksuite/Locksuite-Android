@@ -107,26 +107,27 @@ class PlayStoreActivity : Activity() {
         val storeIconVisible: Boolean
     )
 
-    private val colorBgTop = 0xFF0E141B.toInt()
-    private val colorBgBottom = 0xFF080C11.toInt()
-    private val colorCard = 0xFF1A222C.toInt()
-    private val colorSearch = 0xFF141B24.toInt()
-    private val colorTextPrimary = 0xFFFFFFFF.toInt()
-    private val colorTextSecondary = 0xFF9FB0C8.toInt()
-    private val colorGreen = 0xFF22C55E.toInt()
-    private val colorGreenText = 0xFF04210F.toInt()
-    private val colorBlue = 0xFF3B82F6.toInt()
-    private val colorAmber = 0xFFF5C438.toInt()
-    private val colorAmberText = 0xFF1F1300.toInt()
-    private val colorCyan = 0xFF06B6D4.toInt()
-    private val colorCyanText = 0xFF032029.toInt()
-    private val colorDisabled = 0xFF334155.toInt()
-    private val colorDisabledText = 0xFF94A3B8.toInt()
-    private val colorBadge = 0xFF1E3A5F.toInt()
-    private val colorBadgeText = 0xFF93C5FD.toInt()
-    private val colorDanger = 0xFFDC2626.toInt()
-    private val colorQueueBg = 0xFF334155.toInt()
-    private val colorQueueText = 0xFFFDE68A.toInt()
+    private val isDarkTheme: Boolean get() = com.ejemplo.locksuite.ui.theme.LockSuiteMode.isDark
+    private val colorBgTop: Int get() = (if (isDarkTheme) 0xFF0B101B else 0xFFF4F6FB).toInt()
+    private val colorBgBottom: Int get() = (if (isDarkTheme) 0xFF080C15 else 0xFFEAF0FA).toInt()
+    private val colorCard: Int get() = (if (isDarkTheme) 0xFF141C2B else 0xFFFFFFFF).toInt()
+    private val colorSearch: Int get() = (if (isDarkTheme) 0xFF1C273B else 0xFFFFFFFF).toInt()
+    private val colorTextPrimary: Int get() = (if (isDarkTheme) 0xFFEBF1FA else 0xFF0F172A).toInt()
+    private val colorTextSecondary: Int get() = (if (isDarkTheme) 0xFF96A7C2 else 0xFF4F5E78).toInt()
+    private val colorGreen: Int get() = (if (isDarkTheme) 0xFF22C55E else 0xFF15803D).toInt()
+    private val colorGreenText: Int get() = (if (isDarkTheme) 0xFF04210F else 0xFFFFFFFF).toInt()
+    private val colorBlue: Int get() = (if (isDarkTheme) 0xFF60A5FA else 0xFF1D4ED8).toInt()
+    private val colorAmber: Int get() = (if (isDarkTheme) 0xFFF5C438 else 0xFFB7791F).toInt()
+    private val colorAmberText: Int get() = (if (isDarkTheme) 0xFF261900 else 0xFFFFFFFF).toInt()
+    private val colorCyan: Int get() = (if (isDarkTheme) 0xFF38BDF8 else 0xFF0284C7).toInt()
+    private val colorCyanText: Int get() = (if (isDarkTheme) 0xFF032029 else 0xFFFFFFFF).toInt()
+    private val colorDisabled: Int get() = (if (isDarkTheme) 0xFF2F3E58 else 0xFFE2E8F0).toInt()
+    private val colorDisabledText: Int get() = (if (isDarkTheme) 0xFF94A3B8 else 0xFF64748B).toInt()
+    private val colorBadge: Int get() = (if (isDarkTheme) 0xFF172D54 else 0xFFDBEAFE).toInt()
+    private val colorBadgeText: Int get() = (if (isDarkTheme) 0xFFBFDBFE else 0xFF1E3A8A).toInt()
+    private val colorDanger: Int get() = 0xFFDC2626.toInt()
+    private val colorQueueBg: Int get() = (if (isDarkTheme) 0xFF3D2E05 else 0xFFFEF3C7).toInt()
+    private val colorQueueText: Int get() = (if (isDarkTheme) 0xFFFDE68A else 0xFF78350F).toInt()
 
     private val ui = Handler(Looper.getMainLooper())
     /** Arma la lista. Solo trabajo LOCAL: nada que espere a la red. */
@@ -204,6 +205,13 @@ class PlayStoreActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.ejemplo.locksuite.ui.theme.LockSuiteMode.init(this)
+        window.statusBarColor = colorBgTop
+        window.navigationBarColor = colorBgBottom
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isDarkTheme
+            isAppearanceLightNavigationBars = !isDarkTheme
+        }
         lang = LocaleManager.getLang()
         rtl = PlayStoreText.isRtl(lang)
         worker = Executors.newSingleThreadExecutor()
@@ -976,13 +984,11 @@ class PlayStoreActivity : Activity() {
 
     private fun renderCurrent() {
         val s = snapshot ?: return
-        val q = filterQuery.lowercase(Locale.ROOT)
-        val visibleRows = if (q.isEmpty()) {
+        val visibleRows = if (filterQuery.isBlank()) {
             s.rows
         } else {
             s.rows.filter {
-                it.label.lowercase(Locale.ROOT).contains(q) ||
-                    it.packageName.lowercase(Locale.ROOT).contains(q)
+                com.ejemplo.locksuite.util.AppSearchMatcher.matches(filterQuery, it.label, it.packageName)
             }
         }
         val updatable = UnifiedStoreLogic.silentUpdatableRows(s.rows)

@@ -384,6 +384,12 @@ class LockSuiteApplication : Application(), Configuration.Provider {
             e.printStackTrace()
         }
 
+        try {
+            com.ejemplo.locksuite.ui.theme.LockSuiteMode.init(this)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+
         val purged = try {
             com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(this)
                 .getBoolean("locksuite_purged", false)
