@@ -316,9 +316,11 @@ fun DashboardScreen(
     var reauthError by remember { mutableStateOf("") }
     var reauthBusy by remember { mutableStateOf(false) }
 
-    val navyDark = Color(0xFF0E141B)
-    val navyMedium = Color(0xFF1A222C)
-    val accentOrange = Color(0xFFF5C438)
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
+    val compact = com.ejemplo.locksuite.ui.theme.isCompactScreen()
+    val navyDark = ls.bg
+    val navyMedium = ls.surface
+    val accentOrange = ls.acc
 
     if (showReauthDialogForPermissions || showReauthDialogForUninstall) {
         val actionText = if (showReauthDialogForPermissions) "revocar todos los privilegios" else "desinstalar la aplicación"
@@ -332,13 +334,13 @@ fun DashboardScreen(
                 }
             },
             title = {
-                Text("Re-autenticación Requerida", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Re-autenticación Requerida", color = ls.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "Para $actionText, ingrese el PIN de administrador para confirmar su identidad.",
-                        color = Color.LightGray,
+                        color = ls.muted,
                         fontSize = 13.sp
                     )
                     OutlinedTextField(
@@ -348,21 +350,14 @@ fun DashboardScreen(
                             reauthError = ""
                         },
                         enabled = !reauthBusy,
-                        label = { Text("PIN de Administrador", color = Color.White.copy(alpha = 0.8f)) },
+                        label = { Text("PIN de Administrador") },
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = accentOrange,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
-                            focusedLabelColor = accentOrange,
-                            unfocusedLabelColor = Color.White,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
+                        colors = com.ejemplo.locksuite.ui.theme.lockSuiteTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (reauthError.isNotEmpty()) {
-                        Text(reauthError, color = Color.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(reauthError, color = ls.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             },
@@ -421,7 +416,7 @@ fun DashboardScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = navyDark)
+                    colors = ButtonDefaults.buttonColors(containerColor = ls.acc, contentColor = ls.onAcc)
                 ) {
                     Text("Confirmar", fontWeight = FontWeight.Bold)
                 }
@@ -435,40 +430,54 @@ fun DashboardScreen(
                         reauthError = ""
                     }
                 ) {
-                    Text("Cancelar", color = Color.White)
+                    Text("Cancelar", color = ls.muted)
                 }
             },
-            containerColor = navyMedium
+            containerColor = ls.surface,
+            shape = RoundedCornerShape(20.dp)
         )
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { 
-                    Text(
-                        LocaleManager.t("Panel de Administración"), 
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp
-                    ) 
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
+                    ) {
+                        if (!compact) {
+                            com.ejemplo.locksuite.ui.theme.LockSuiteBrandBadge(size = 32.dp)
+                        }
+                        Column {
+                            Text(
+                                LocaleManager.t("Panel de Administración"),
+                                color = ls.ink,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (compact) 16.sp else 18.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = navyDark,
-                    titleContentColor = Color.White
+                    containerColor = ls.surface,
+                    titleContentColor = ls.ink
                 ),
                 actions = {
+                    com.ejemplo.locksuite.ui.theme.LockSuiteThemeToggleButton(context = context)
                     IconButton(onClick = onLogout) {
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = "Cerrar Sesión",
-                            tint = accentOrange
+                            tint = ls.acc
                         )
                     }
                 }
             )
         },
-        containerColor = navyDark
+        containerColor = ls.bg
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -478,14 +487,16 @@ fun DashboardScreen(
             val selectedIndex = visibleTabs.indexOf(selectedTab).coerceAtLeast(0)
             ScrollableTabRow(
                 selectedTabIndex = selectedIndex,
-                containerColor = navyDark,
-                contentColor = accentOrange,
-                edgePadding = 0.dp,
+                containerColor = ls.surface,
+                contentColor = ls.acc,
+                edgePadding = if (compact) 4.dp else 10.dp,
+                divider = { HorizontalDivider(color = ls.line, thickness = 1.dp) },
                 indicator = { tabPositions ->
                     if (selectedIndex < tabPositions.size) {
                         TabRowDefaults.SecondaryIndicator(
                             modifier = Modifier.tabIndicatorOffset(tabPositions[selectedIndex]),
-                            color = accentOrange
+                            color = ls.acc,
+                            height = 3.dp
                         )
                     }
                 }
@@ -498,7 +509,10 @@ fun DashboardScreen(
                         text = {
                             Text(
                                 LocaleManager.t(tab.label),
-                                color = if (isSel) accentOrange else Color.Gray
+                                color = if (isSel) ls.accText else ls.muted,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = if (compact) 12.sp else 13.sp,
+                                maxLines = 1
                             )
                         }
                     )
@@ -566,17 +580,26 @@ fun HomeTabContent(
     val prefs = remember { PrefsHelper.getMdmPrefs(context) }
     val homeScope = rememberCoroutineScope()
     var refreshKey by remember { mutableIntStateOf(0) }
+    var showTempSuspendDialog by remember { mutableStateOf(false) }
+    var suspendBusy by remember { mutableStateOf(false) }
 
-    val accentOrange = Color(0xFFF5C438)
-    val navyMedium = Color(0xFF1A222C)
-    val rojo = Color(0xFFEF4444)
-    val verde = Color(0xFF10B981)
-    val amarillo = Color(0xFFF59E0B)
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
+    val compact = com.ejemplo.locksuite.ui.theme.isCompactScreen()
+    val rojo = ls.danger
+    val verde = ls.ok
+    val amarillo = ls.warn
 
-    // Se releen en cada refresco y no en un ciclo propio: esta pantalla se mira unos
-    // segundos, no se deja abierta. Un `LaunchedEffect` con `delay` acá sería un
-    // despertar más por nada — el criterio de batería que dejó B.30.
     val suspendido = remember(refreshKey) { policyManager.isLockSuiteSuspended() }
+    val tempSuspendActive = remember(refreshKey) {
+        try { com.ejemplo.locksuite.mdm.TempSuspendManager.isActive(context) }
+        catch (_: Exception) { false }
+    }
+    val tempSuspendMinsLeft = remember(refreshKey) {
+        if (tempSuspendActive) {
+            try { com.ejemplo.locksuite.mdm.TempSuspendManager.remainingMinutesCeil(context) }
+            catch (_: Exception) { 0L }
+        } else 0L
+    }
     val accesibilidadOk = remember(refreshKey) {
         try { com.ejemplo.locksuite.util.AccessibilityEnforcer.isServiceRunning(context) }
         catch (e: Exception) { true }
@@ -597,9 +620,54 @@ fun HomeTabContent(
     }
     val nombreEquipo = remember(refreshKey) { prefs.getString("device_name", "") ?: "" }
 
-    // Los avisos: SOLO lo que está mal ahora, ordenado por gravedad.
+    if (showTempSuspendDialog) {
+        TempSuspendDurationDialog(
+            busy = suspendBusy,
+            onDismiss = { showTempSuspendDialog = false },
+            onStartTimed = { minutes ->
+                showTempSuspendDialog = false
+                suspendBusy = true
+                homeScope.launch {
+                    val deadline = try {
+                        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                            com.ejemplo.locksuite.mdm.TempSuspendManager.start(context, minutes)
+                        }
+                    } finally {
+                        suspendBusy = false
+                    }
+                    Toast.makeText(
+                        context,
+                        if (deadline > 0L) "LockSuite suspendido temporalmente por $minutes min."
+                        else "No se pudo iniciar la suspensión temporal.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    refreshKey++
+                }
+            },
+            onStartIndefinite = {
+                showTempSuspendDialog = false
+                suspendBusy = true
+                homeScope.launch {
+                    val ok = try {
+                        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                            policyManager.setLockSuiteSuspended(true)
+                        }
+                    } finally {
+                        suspendBusy = false
+                    }
+                    Toast.makeText(
+                        context,
+                        if (ok) "LockSuite suspendido manualmente." else "No se pudo suspender LockSuite.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    refreshKey++
+                }
+            }
+        )
+    }
+
     val avisos = buildList {
-        if (suspendido) add(Triple(rojo, "LockSuite está suspendido",
+        if (suspendido && !tempSuspendActive) add(Triple(rojo, "LockSuite está suspendido",
             "No hay ninguna protección activa. Se puede desinstalar y restaurar de fábrica."))
         if (!accesibilidadOk) add(Triple(rojo, "El filtro visual está caído",
             "El servicio de Accesibilidad no está corriendo: no se tapan imágenes ni se rebota nada."))
@@ -615,53 +683,146 @@ fun HomeTabContent(
             "Registra qué bloquearía, pero todavía no bloquea nada."))
         if (graciaActiva) {
             val horas = graciaRestanteMs / 3_600_000L
-            add(Triple(accentOrange, "Período de gracia activo",
+            add(Triple(ls.goldText, "Período de gracia activo",
                 "Faltan aproximadamente $horas h para que se cierre solo."))
         }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(if (compact) 12.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
     ) {
         item {
-            Text(
-                if (nombreEquipo.isNotBlank()) nombreEquipo else LocaleManager.t("Este celular"),
-                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (nombreEquipo.isNotBlank()) nombreEquipo else LocaleManager.t("Este celular"),
+                    color = ls.ink,
+                    fontSize = if (compact) 19.sp else 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                com.ejemplo.locksuite.ui.theme.LockSuiteStatusPill(
+                    text = if (suspendido || tempSuspendActive) "Suspendido"
+                        else if (avisos.isEmpty()) "Protegido"
+                        else "Revisar",
+                    containerColor = if (suspendido || tempSuspendActive) ls.dangerSoft
+                        else if (avisos.isEmpty()) ls.okSoft
+                        else ls.warnSoft,
+                    contentColor = if (suspendido || tempSuspendActive) ls.dangerText
+                        else if (avisos.isEmpty()) ls.okText
+                        else ls.warn
+                )
+            }
+        }
+
+        // ── Alerta destacada de suspensión activa / temporal ──
+        if (suspendido || tempSuspendActive) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = ls.dangerSoft),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, ls.dangerLine),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(if (compact) 12.dp else 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            if (tempSuspendActive) "⏸ Suspensión temporal activa (${tempSuspendMinsLeft} min restantes)"
+                            else "⚠ Protección suspendida manualmente",
+                            color = ls.dangerText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (compact) 14.sp else 15.sp
+                        )
+                        Text(
+                            if (tempSuspendActive)
+                                "Las restricciones volverán automáticamente al vencer el temporizador (doble reloj anti-trampa)."
+                            else
+                                "El equipo está sin protección hasta que reanudes manualmente.",
+                            color = ls.dangerText.copy(alpha = 0.85f),
+                            fontSize = 12.sp
+                        )
+                        Button(
+                            enabled = !suspendBusy,
+                            onClick = {
+                                suspendBusy = true
+                                homeScope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                                            if (tempSuspendActive) {
+                                                com.ejemplo.locksuite.mdm.TempSuspendManager.cancel(context)
+                                            } else {
+                                                policyManager.setLockSuiteSuspended(false)
+                                            }
+                                        }
+                                    } finally {
+                                        suspendBusy = false
+                                    }
+                                    Toast.makeText(context, "Protección reanudada.", Toast.LENGTH_LONG).show()
+                                    refreshKey++
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ls.danger, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Reanudar protección ahora", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
 
         // ── Estado ──
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = navyMedium),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(LocaleManager.t("Estado"), color = accentOrange,
-                        fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    if (avisos.isEmpty()) {
+            com.ejemplo.locksuite.ui.theme.LockSuiteCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        LocaleManager.t("Estado"),
+                        color = ls.accText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    if (avisos.isEmpty() && !tempSuspendActive) {
                         Text(
                             "✓ " + LocaleManager.t("Todo en orden: filtro visual activo, túnel DNS filtrando y ninguna protección levantada."),
                             color = verde, fontSize = 13.sp
                         )
-                    } else {
+                    } else if (avisos.isNotEmpty()) {
                         avisos.forEach { (color, titulo, detalle) ->
                             Column {
                                 Text("• " + LocaleManager.t(titulo), color = color,
                                     fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text(LocaleManager.t(detalle),
-                                    color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                                Text(LocaleManager.t(detalle), color = ls.muted, fontSize = 12.sp)
                             }
                         }
                     }
-                    TextButton(onClick = { refreshKey++ }) {
-                        Text(LocaleManager.t("Volver a chequear"), color = accentOrange, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { refreshKey++ }) {
+                            Text(LocaleManager.t("Volver a chequear"), color = ls.acc, fontSize = 13.sp)
+                        }
+                        if (!suspendido && !tempSuspendActive) {
+                            Spacer(modifier = Modifier.weight(1f))
+                            OutlinedButton(
+                                enabled = !suspendBusy,
+                                onClick = { showTempSuspendDialog = true },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, ls.warnLine),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("Suspensión temporal...", color = ls.warn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
@@ -669,26 +830,25 @@ fun HomeTabContent(
 
         // ── Modo Lista blanca (oculto hasta que se active acá) ──
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = navyMedium),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            com.ejemplo.locksuite.ui.theme.LockSuiteCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "🛡️ Activar modo lista blanca",
-                                color = accentOrange,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "🛡️ Activar modo lista blanca",
+                                    color = ls.accText,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                                com.ejemplo.locksuite.ui.theme.LockSuiteHelpIconButton(
+                                    title = "Modo lista blanca",
+                                    message = "En modo estricto solo resuelven los dominios permitidos explícitamente. En simulación solo registra qué bloquearía."
+                                )
+                            }
                             Text(
                                 if (listaBlancaOn) {
                                     if (simulando) "Activo (simulación). La pestaña Lista blanca está habilitada para este equipo."
@@ -696,7 +856,7 @@ fun HomeTabContent(
                                 } else {
                                     "Apagado: el celular funciona en modo lista negra normal y la sección Lista blanca permanece oculta."
                                 },
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = ls.muted,
                                 fontSize = 12.sp
                             )
                         }
@@ -716,15 +876,12 @@ fun HomeTabContent(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF0E141B),
-                                checkedTrackColor = accentOrange
-                            )
+                            colors = com.ejemplo.locksuite.ui.theme.lockSuiteSwitchColors()
                         )
                     }
                     if (listaBlancaOn) {
                         TextButton(onClick = { onIrA(DashboardTab.WHITELIST) }) {
-                            Text("Abrir Lista blanca →", color = accentOrange, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Abrir Lista blanca →", color = ls.acc, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
@@ -738,8 +895,12 @@ fun HomeTabContent(
 
         // ── A dónde ir ──
         item {
-            Text(LocaleManager.t("Configurar"), color = Color.White,
-                fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(
+                LocaleManager.t("Configurar"),
+                color = ls.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
         }
 
         val destinos = buildList {
@@ -761,16 +922,17 @@ fun HomeTabContent(
 
         items(destinos) { (destino, titulo, detalle) ->
             Card(
-                colors = CardDefaults.cardColors(containerColor = navyMedium),
+                colors = CardDefaults.cardColors(containerColor = ls.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, ls.line),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onIrA(destino) },
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(16.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(titulo, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Column(modifier = Modifier.padding(if (compact) 12.dp else 14.dp)) {
+                    Text(titulo, color = ls.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Spacer(Modifier.height(3.dp))
-                    Text(detalle, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                    Text(detalle, color = ls.muted, fontSize = 12.sp)
                 }
             }
         }
@@ -779,7 +941,123 @@ fun HomeTabContent(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TempSuspendDurationDialog(
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onStartTimed: (minutes: Int) -> Unit,
+    onStartIndefinite: () -> Unit
+) {
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
+    var selectedMinutes by remember { mutableIntStateOf(30) }
+    var customText by remember { mutableStateOf("") }
+    var indefinite by remember { mutableStateOf(false) }
+
+    val parsedMinutes = if (customText.isNotBlank()) customText.trim().toIntOrNull() else selectedMinutes
+    val isValid = indefinite || (parsedMinutes != null &&
+        parsedMinutes in com.ejemplo.locksuite.mdm.TempSuspendManager.MIN_DURATION_MIN..com.ejemplo.locksuite.mdm.TempSuspendManager.MAX_DURATION_MIN)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ls.surface,
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Text("¿Suspender LockSuite?", color = ls.ink, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Se levantan TODAS las restricciones mientras dure la suspensión. Al vencer el temporizador (doble reloj anti-trampa), la protección vuelve sola.",
+                    color = ls.muted,
+                    fontSize = 12.sp
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    com.ejemplo.locksuite.mdm.TempSuspendManager.DURATION_PRESETS_MIN.forEach { mins ->
+                        val label = when {
+                            mins < 60 -> "${mins} min"
+                            mins % 60 == 0 -> "${mins / 60} h"
+                            else -> "${mins} m"
+                        }
+                        FilterChip(
+                            selected = !indefinite && customText.isBlank() && selectedMinutes == mins,
+                            onClick = {
+                                indefinite = false
+                                customText = ""
+                                selectedMinutes = mins
+                            },
+                            label = { Text(label, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ls.acc,
+                                selectedLabelColor = ls.onAcc,
+                                containerColor = ls.surfaceSub,
+                                labelColor = ls.ink
+                            )
+                        )
+                    }
+                    FilterChip(
+                        selected = indefinite,
+                        onClick = { indefinite = true },
+                        label = { Text("Sin límite (manual)", fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ls.dangerSoft,
+                            selectedLabelColor = ls.dangerText,
+                            containerColor = ls.surfaceSub,
+                            labelColor = ls.ink
+                        )
+                    )
+                }
+                if (!indefinite) {
+                    OutlinedTextField(
+                        value = customText,
+                        onValueChange = { txt -> customText = txt.filter { it.isDigit() }.take(5) },
+                        singleLine = true,
+                        label = { Text("Minutos personalizados (1–43200)") },
+                        placeholder = { Text("Ej: 45") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = com.ejemplo.locksuite.ui.theme.lockSuiteTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        "⚠ Sin límite: el equipo queda desprotegido hasta que alguien lo reactive a mano.",
+                        color = ls.danger,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy && isValid,
+                onClick = {
+                    if (indefinite) onStartIndefinite()
+                    else onStartTimed(parsedMinutes ?: 30)
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (indefinite) ls.danger else ls.warn,
+                    contentColor = Color.White
+                )
+            ) {
+                Text(
+                    if (indefinite) "Suspender sin límite" else "Suspender (${parsedMinutes ?: selectedMinutes} min)",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = ls.muted)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PoliciesTabContent(
     context: Context,
@@ -1312,8 +1590,8 @@ fun PoliciesTabContent(
                 OutlinedTextField(
                     value = policySearchQuery,
                     onValueChange = { policySearchQuery = it },
-                    placeholder = { Text("Buscar política...", color = Color.Gray) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFFF5C438)) },
+                    placeholder = { Text("Buscar política...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc) },
                     trailingIcon = {
                         if (policySearchQuery.isNotEmpty()) {
                             IconButton(onClick = { policySearchQuery = "" }) {
@@ -1323,12 +1601,12 @@ fun PoliciesTabContent(
                     },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFFF5C438),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.4f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedContainerColor = Color(0xFF1A222C),
-                        unfocusedContainerColor = Color(0xFF1A222C)
+                        focusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                        unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                        focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                        unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                        focusedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
+                        unfocusedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
                     ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1343,15 +1621,15 @@ fun PoliciesTabContent(
                         onClick = { onlyEnabledPolicies = !onlyEnabledPolicies },
                         label = { Text("Solo encendidas", fontSize = 12.sp) },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color(0xFF1A222C),
+                            containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
                             labelColor = Color.White.copy(alpha = 0.85f),
-                            selectedContainerColor = Color(0xFFF5C438),
-                            selectedLabelColor = Color(0xFF0E141B)
+                            selectedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                            selectedLabelColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc
                         )
                     )
                     Text(
                         text = "$activeCount/$totalCount encendidas",
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 12.sp
                     )
                 }
@@ -1369,7 +1647,7 @@ fun PoliciesTabContent(
             item(key = "suspend_locksuite_card") {
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isSuspendedNow) Color(0xFF7F3B12) else Color(0xFF1A222C)
+                        containerColor = if (isSuspendedNow) Color(0xFF7F3B12) else com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
                     ),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -1377,7 +1655,7 @@ fun PoliciesTabContent(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             if (isSuspendedNow) "⚠ LockSuite SUSPENDIDO" else "Suspender LockSuite",
-                            color = if (isSuspendedNow) Color.White else Color(0xFFF5C438),
+                            color = if (isSuspendedNow) Color.White else com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp
                         )
@@ -1386,14 +1664,14 @@ fun PoliciesTabContent(
                                 "Todas las restricciones están levantadas y todas las aplicaciones desbloqueadas. El equipo está funcionando como si LockSuite no estuviera instalado — incluido poder desinstalarlo o restaurarlo de fábrica. Desactivá la suspensión para que todo vuelva exactamente a como estaba."
                             else
                                 "Levanta temporalmente TODAS las restricciones y desbloquea todas las aplicaciones, como si LockSuite no estuviera instalado. Al desactivarla, todo vuelve exactamente a como estaba: no hace falta reconfigurar nada.",
-                            color = Color.White.copy(alpha = 0.8f),
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                             fontSize = 12.sp
                         )
                         if (isSuspendedNow && suspendedSince > 0L) {
                             Text(
                                 "Suspendido desde: " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
                                     .format(java.util.Date(suspendedSince)),
-                                color = Color.White.copy(alpha = 0.7f),
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 11.sp
                             )
                         }
@@ -1402,20 +1680,24 @@ fun PoliciesTabContent(
                                 label = if (suspendBusy) "Suspensión activa (aplicando...)" else "Suspensión activa",
                                 isChecked = isSuspendedNow,
                                 enabled = !suspendBusy,
+                                helpText = "Desactiva temporal o manualmente todas las protecciones. En modo temporizado, el doble reloj anti-trampa reactiva LockSuite solo al vencer.",
                                 onCheckedChange = { wantSuspend ->
                                     if (suspendBusy) {
                                         false
                                     } else if (wantSuspend) {
-                                        // Confirmación obligatoria: es destructivo en el
-                                        // sentido de que deja el equipo completamente abierto.
                                         pendingSuspendConfirm = true
-                                        false // el switch se mueve recién si el admin confirma
+                                        false
                                     } else {
                                         suspendBusy = true
                                         policyScope.launch {
                                             val ok = try {
                                                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                                                    policyManager.setLockSuiteSuspended(false)
+                                                    if (com.ejemplo.locksuite.mdm.TempSuspendManager.isActive(context)) {
+                                                        com.ejemplo.locksuite.mdm.TempSuspendManager.cancel(context)
+                                                        true
+                                                    } else {
+                                                        policyManager.setLockSuiteSuspended(false)
+                                                    }
                                                 }
                                             } finally {
                                                 suspendBusy = false
@@ -1441,12 +1723,12 @@ fun PoliciesTabContent(
         if (showSetupCards) {
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                    colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Identificación del Dispositivo", color = Color(0xFFF5C438), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Identificación del Dispositivo", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1455,13 +1737,13 @@ fun PoliciesTabContent(
                         OutlinedTextField(
                             value = deviceNameInput,
                             onValueChange = { deviceNameInput = it },
-                            placeholder = { Text("Nombre del dispositivo", color = Color.Gray) },
+                            placeholder = { Text("Nombre del dispositivo", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFFF5C438),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
+                                focusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                                unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                                focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                                unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -1477,7 +1759,7 @@ fun PoliciesTabContent(
                                 com.ejemplo.locksuite.util.FirebaseDeviceSync.pushDeviceName(context, deviceNameInput)
                                 android.widget.Toast.makeText(context, "Nombre guardado con éxito", android.widget.Toast.LENGTH_SHORT).show()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C438), contentColor = Color(0xFF0E141B))
+                            colors = ButtonDefaults.buttonColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc)
                         ) {
                             Text("Guardar", fontWeight = FontWeight.Bold)
                         }
@@ -1503,7 +1785,7 @@ fun PoliciesTabContent(
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 "ADVERTENCIA: La app no está configurada como Device Owner. Actívelo desde aquí mismo sin PC o mediante ADB.",
-                                color = Color.White,
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1513,8 +1795,8 @@ fun PoliciesTabContent(
                                 showMultimediaDialog = true
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFF5C438),
-                                contentColor = Color(0xFF0E141B)
+                                containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                                contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1541,13 +1823,13 @@ fun PoliciesTabContent(
         if (filteredSections.isEmpty() && !showSuspendCard && !showTempInstallCard) {
             item(key = "policy_empty_state") {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                    colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(
                         text = "Ninguna política coincide.",
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 14.sp,
                         modifier = Modifier.padding(16.dp)
                     )
@@ -1557,8 +1839,8 @@ fun PoliciesTabContent(
 
         item(key = "go_to_app_blocks") {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF5C438).copy(alpha = 0.45f)),
+                colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onIrABloqueoApps() },
@@ -1574,19 +1856,19 @@ fun PoliciesTabContent(
                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                         Text(
                             text = "🔐 Bloqueo por app",
-                            color = Color(0xFFF5C438),
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
                         Text(
                             text = "Los controles por app (WhatsApp, Maps, Spotify, ML, MP, Santander, SHEIN, AliExpress, Amazon, Airbnb, Booking, Cookidoo, ZonaProp, MyHeritage, InShot, Chrome, Play Store…) están agrupados con sus íconos en «Bloqueo de apps».",
-                            color = Color.LightGray,
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                             fontSize = 11.5.sp
                         )
                     }
                     Text(
                         text = "Abrir →",
-                        color = Color(0xFFF5C438),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp
                     )
@@ -1609,22 +1891,37 @@ fun PoliciesTabContent(
                             isChecked = switchItem.isChecked,
                             subtitle = switchItem.subtitle,
                             enabled = switchItem.enabled,
+                            helpText = policyHelpText(switchItem.key),
                             onCheckedChange = switchItem.onCheckedChange
                         )
                         if (switchItem.key == "watermarkEnabled" && switchItem.isChecked) {
+                            val lsWm = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
                             val wmStyle = com.ejemplo.locksuite.mdm.WatermarkConfig.getStyle(context)
                             val wmPos = com.ejemplo.locksuite.mdm.WatermarkConfig.getPosition(context)
+                            val wmSize = com.ejemplo.locksuite.mdm.WatermarkConfig.getSize(context)
+                            val wmEligibility = remember(refreshKey) {
+                                com.ejemplo.locksuite.mdm.WatermarkConfig.checkEligibility(context)
+                            }
                             var wmOpacity by remember(refreshKey) {
                                 mutableFloatStateOf(com.ejemplo.locksuite.mdm.WatermarkConfig.getOpacity(context).toFloat())
                             }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                                    .padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Estilo de marca de agua", color = Color(0xFFF5C438), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val eligLabel = when {
+                                    wmEligibility.allowed -> "✓ Sello kosher elegible"
+                                    else -> "⚠ Sello en aviso (${wmEligibility.reason.name})"
+                                }
+                                com.ejemplo.locksuite.ui.theme.LockSuiteStatusPill(
+                                    text = eligLabel,
+                                    containerColor = if (wmEligibility.allowed) lsWm.okSoft else lsWm.warnSoft,
+                                    contentColor = if (wmEligibility.allowed) lsWm.okText else lsWm.warn
+                                )
+                                Text("Estilo de marca de agua", color = lsWm.accText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf(
                                         com.ejemplo.locksuite.mdm.WatermarkConfig.Style.CIRCLE to "Sello",
                                         com.ejemplo.locksuite.mdm.WatermarkConfig.Style.LABEL to "Etiqueta",
@@ -1639,15 +1936,40 @@ fun PoliciesTabContent(
                                             },
                                             label = { Text(label, fontSize = 11.sp) },
                                             colors = FilterChipDefaults.filterChipColors(
-                                                labelColor = Color.White.copy(alpha = 0.85f),
-                                                selectedContainerColor = Color(0xFFF5C438),
-                                                selectedLabelColor = Color(0xFF0E141B)
+                                                containerColor = lsWm.surfaceSub,
+                                                labelColor = lsWm.ink,
+                                                selectedContainerColor = lsWm.acc,
+                                                selectedLabelColor = lsWm.onAcc
                                             )
                                         )
                                     }
                                 }
-                                Text("Esquina en pantalla", color = Color(0xFFF5C438), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Tamaño", color = lsWm.accText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Size.SMALL to "Chico",
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Size.MEDIUM to "Mediano",
+                                        com.ejemplo.locksuite.mdm.WatermarkConfig.Size.LARGE to "Grande"
+                                    ).forEach { (size, label) ->
+                                        FilterChip(
+                                            selected = wmSize == size,
+                                            onClick = {
+                                                com.ejemplo.locksuite.mdm.WatermarkConfig.setSize(context, size)
+                                                com.ejemplo.locksuite.service.WatermarkService.refresh(context)
+                                                refreshKey++
+                                            },
+                                            label = { Text(label, fontSize = 11.sp) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = lsWm.surfaceSub,
+                                                labelColor = lsWm.ink,
+                                                selectedContainerColor = lsWm.acc,
+                                                selectedLabelColor = lsWm.onAcc
+                                            )
+                                        )
+                                    }
+                                }
+                                Text("Esquina en pantalla", color = lsWm.accText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     listOf(
                                         com.ejemplo.locksuite.mdm.WatermarkConfig.Position.TOP_START to "Arr-Izq",
                                         com.ejemplo.locksuite.mdm.WatermarkConfig.Position.TOP_END to "Arr-Der",
@@ -1663,14 +1985,15 @@ fun PoliciesTabContent(
                                             },
                                             label = { Text(label, fontSize = 10.sp) },
                                             colors = FilterChipDefaults.filterChipColors(
-                                                labelColor = Color.White.copy(alpha = 0.85f),
-                                                selectedContainerColor = Color(0xFFF5C438),
-                                                selectedLabelColor = Color(0xFF0E141B)
+                                                containerColor = lsWm.surfaceSub,
+                                                labelColor = lsWm.ink,
+                                                selectedContainerColor = lsWm.acc,
+                                                selectedLabelColor = lsWm.onAcc
                                             )
                                         )
                                     }
                                 }
-                                Text("Opacidad: ${wmOpacity.toInt()}%", color = Color.LightGray, fontSize = 12.sp)
+                                Text("Opacidad: ${wmOpacity.toInt()}%", color = lsWm.muted, fontSize = 12.sp)
                                 Slider(
                                     value = wmOpacity,
                                     onValueChange = { wmOpacity = it },
@@ -1702,48 +2025,49 @@ fun PoliciesTabContent(
     }
 
     if (pendingSuspendConfirm) {
-        AlertDialog(
-            onDismissRequest = { pendingSuspendConfirm = false },
-            containerColor = Color(0xFF0E141B),
-            title = { Text("¿Suspender LockSuite?", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Se van a levantar TODAS las restricciones y a desbloquear todas las aplicaciones de este equipo, incluidas las protecciones que impiden desinstalar LockSuite y restaurar de fábrica.\n\n" +
-                        "Mientras dure la suspensión el equipo queda sin ninguna protección. Al desactivarla, todo vuelve exactamente a como estaba.",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 13.sp
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !suspendBusy,
-                    onClick = {
-                        pendingSuspendConfirm = false
-                        suspendBusy = true
-                        policyScope.launch {
-                            val ok = try {
-                                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                                    policyManager.setLockSuiteSuspended(true)
-                                }
-                            } finally {
-                                suspendBusy = false
-                            }
-                            Toast.makeText(
-                                context,
-                                if (ok) "LockSuite suspendido. El equipo quedó sin restricciones." else "No se pudo suspender LockSuite.",
-                                Toast.LENGTH_LONG
-                            ).show()
-                            suspendSwitchSyncKey++
-                            refreshKey++
+        TempSuspendDurationDialog(
+            busy = suspendBusy,
+            onDismiss = { pendingSuspendConfirm = false },
+            onStartTimed = { minutes ->
+                pendingSuspendConfirm = false
+                suspendBusy = true
+                policyScope.launch {
+                    val deadline = try {
+                        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                            com.ejemplo.locksuite.mdm.TempSuspendManager.start(context, minutes)
                         }
+                    } finally {
+                        suspendBusy = false
                     }
-                ) {
-                    Text("Sí, suspender", color = Color(0xFFE67E22), fontWeight = FontWeight.Bold)
+                    Toast.makeText(
+                        context,
+                        if (deadline > 0L) "LockSuite suspendido temporalmente por $minutes min."
+                        else "No se pudo iniciar la suspensión temporal.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    suspendSwitchSyncKey++
+                    refreshKey++
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingSuspendConfirm = false }) {
-                    Text("Cancelar", color = Color.White.copy(alpha = 0.7f))
+            onStartIndefinite = {
+                pendingSuspendConfirm = false
+                suspendBusy = true
+                policyScope.launch {
+                    val ok = try {
+                        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                            policyManager.setLockSuiteSuspended(true)
+                        }
+                    } finally {
+                        suspendBusy = false
+                    }
+                    Toast.makeText(
+                        context,
+                        if (ok) "LockSuite suspendido. El equipo quedó sin restricciones."
+                        else "No se pudo suspender LockSuite.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    suspendSwitchSyncKey++
+                    refreshKey++
                 }
             }
         )
@@ -1752,13 +2076,13 @@ fun PoliciesTabContent(
     if (pendingKioskConfirm) {
         AlertDialog(
             onDismissRequest = { pendingKioskConfirm = false },
-            containerColor = Color(0xFF0E141B),
-            title = { Text("¿Anclar equipo al launcher kosher?", color = Color.White, fontWeight = FontWeight.Bold) },
+            containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
+            title = { Text("¿Anclar equipo al launcher kosher?", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "Android va a permitir abrir ÚNICAMENTE las apps de la lista permitida. Ninguna notificación ni enlace va a poder abrir otra cosa.\n\n" +
                         "⚠️ IMPORTANTE: si el marcador telefónico NO está en la lista permitida, en este equipo no se va a poder marcar el código de recuperación *#*#9999#*#*.",
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                     fontSize = 13.sp
                 )
             },
@@ -1776,7 +2100,7 @@ fun PoliciesTabContent(
             },
             dismissButton = {
                 TextButton(onClick = { pendingKioskConfirm = false }) {
-                    Text("Cancelar", color = Color.White.copy(alpha = 0.7f))
+                    Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted)
                 }
             }
         )
@@ -1785,14 +2109,14 @@ fun PoliciesTabContent(
     if (pendingNokiaTouchOffConfirm) {
         AlertDialog(
             onDismissRequest = { pendingNokiaTouchOffConfirm = false },
-            containerColor = Color(0xFF0E141B),
-            title = { Text("¿Apagar el táctil del launcher?", color = Color.White, fontWeight = FontWeight.Bold) },
+            containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
+            title = { Text("¿Apagar el táctil del launcher?", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "La pantalla de inicio va a responder únicamente a las teclas físicas.\n\n" +
                         "⚠️ Si este celular NO tiene cruceta ni teclas de navegación, la pantalla de inicio va a quedar manejable solo desde el panel.\n\n" +
                         "Salida de emergencia en el equipo: mantener 3 segundos el dedo en la esquina superior derecha.",
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                     fontSize = 13.sp
                 )
             },
@@ -1807,7 +2131,7 @@ fun PoliciesTabContent(
             },
             dismissButton = {
                 TextButton(onClick = { pendingNokiaTouchOffConfirm = false }) {
-                    Text("Cancelar", color = Color.White.copy(alpha = 0.7f))
+                    Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted)
                 }
             }
         )
@@ -1816,13 +2140,13 @@ fun PoliciesTabContent(
     if (pendingIabEnforceConfirm) {
         AlertDialog(
             onDismissRequest = { pendingIabEnforceConfirm = false },
-            containerColor = Color(0xFF0E141B),
-            title = { Text("¿Bloquear navegadores embebidos?", color = Color.White, fontWeight = FontWeight.Bold) },
+            containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
+            title = { Text("¿Bloquear navegadores embebidos?", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "A partir de ahora el detector de navegadores embebidos (IAB) va a BLOQUEAR de verdad en este celular.\n\n" +
                         "Si venís probando apps, revisá primero la auditoría en el panel: un falso positivo puede dejar una app sin funcionar sin mensaje que lo explique.",
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                     fontSize = 13.sp
                 )
             },
@@ -1837,7 +2161,7 @@ fun PoliciesTabContent(
             },
             dismissButton = {
                 TextButton(onClick = { pendingIabEnforceConfirm = false }) {
-                    Text("Cancelar", color = Color.White.copy(alpha = 0.7f))
+                    Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted)
                 }
             }
         )
@@ -1877,22 +2201,43 @@ private fun setStealthModeEnabled(context: Context, enabled: Boolean): Boolean {
 }
 
 
+private fun policyHelpText(key: String): String? = when (key) {
+    "kioskLockTaskEnabled" -> "Ancla la pantalla al launcher kosher (LockTask). Confirmá que el marcador telefónico esté permitido para poder marcar *#*#9999#*#*."
+    "nokiaKeypadMode" -> "Activa la navegación por teclado físico D-Pad y atajos estilo Nokia en equipos con teclas."
+    "nokiaTouchEnabled" -> "Si se desactiva en un equipo sin teclas físicas, solo se podrá manejar desde el panel web."
+    "accBounceSettings" -> "Expulsa inmediatamente de Ajustes cuando la Accesibilidad detecta un intento de manipulación."
+    "accNag" -> "Muestra un aviso persistente si se apaga el servicio de Accesibilidad."
+    "accSuspendAll" -> "Medida estricta: si la Accesibilidad se apaga, suspende todas las apps del usuario hasta reactivarla."
+    "bootGateEnabled" -> "Bloquea el uso al reiniciar hasta que los servicios de protección arranquen por completo."
+    "bootGateWaitAccessibility" -> "Mantiene la pantalla bloqueada en el arranque hasta confirmar que Accesibilidad está activa."
+    "iabFinderEnabled" -> "Detecta navegadores incrustados (WebView / Custom Tabs) dentro de otras apps."
+    "iabFinderStrict" -> "Aplica bloqueo más estricto en apps con navegador interno detectado."
+    "iabFinderEnforce" -> "Si está apagado, solo registra hallazgos (simulación). Al encenderlo, bloquea activamente."
+    "watermarkEnabled" -> "Muestra el sello visual de protección kosher en pantalla. Cambia a rojo si LockSuite está suspendido."
+    "stealthModeEnabled" -> "Oculta el ícono de LockSuite del cajón de apps al salir del panel (diferido en onStop para no cerrar flujos activos)."
+    "whitelistEnabled" -> "En modo estricto solo permite dominios declarados en la Lista blanca."
+    else -> null
+}
+
 @Composable
 fun PolicyGroupCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
+    val compact = com.ejemplo.locksuite.ui.theme.isCompactScreen()
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+        colors = CardDefaults.cardColors(containerColor = ls.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, ls.line),
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(18.dp)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp)
+            modifier = Modifier.padding(if (compact) 12.dp else 16.dp)
         ) {
             Text(
                 text = LocaleManager.t(title),
-                color = Color(0xFFF5C438),
-                fontSize = 16.sp,
+                color = ls.accText,
+                fontSize = if (compact) 14.sp else 16.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 12.dp)
+                modifier = Modifier.padding(bottom = if (compact) 8.dp else 12.dp)
             )
             content()
         }
@@ -1905,9 +2250,10 @@ fun PolicySwitchRow(
     isChecked: Boolean,
     subtitle: String? = null,
     enabled: Boolean = true,
+    helpText: String? = null,
     onCheckedChange: (Boolean) -> Boolean   // devuelve true si el DPM aceptó el cambio
 ) {
-    // Estado local para dar feedback visual instantáneo; se revierte si el DPM rechaza
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
     var checked by remember(isChecked) { mutableStateOf(isChecked) }
 
     Row(
@@ -1920,17 +2266,29 @@ fun PolicySwitchRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 12.dp)
+                .padding(end = 10.dp)
         ) {
-            Text(
-                text = LocaleManager.t(label),
-                color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
-                fontSize = 14.sp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = LocaleManager.t(label),
+                    color = if (enabled) ls.ink else ls.muted.copy(alpha = 0.55f),
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!helpText.isNullOrBlank()) {
+                    com.ejemplo.locksuite.ui.theme.LockSuiteHelpIconButton(
+                        title = LocaleManager.t(label),
+                        message = helpText
+                    )
+                }
+            }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    color = Color.White.copy(alpha = if (enabled) 0.6f else 0.35f),
+                    color = if (enabled) ls.muted else ls.muted.copy(alpha = 0.45f),
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
                     modifier = Modifier.padding(top = 2.dp)
@@ -1941,20 +2299,11 @@ fun PolicySwitchRow(
             checked = checked,
             enabled = enabled,
             onCheckedChange = { newValue ->
-                checked = newValue          // movimiento optimista
+                checked = newValue
                 val accepted = onCheckedChange(newValue)
-                if (!accepted) checked = !newValue  // revertir si falló
+                if (!accepted) checked = !newValue
             },
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF0E141B),
-                checkedTrackColor = Color(0xFFF5C438),
-                uncheckedThumbColor = Color.Gray,
-                uncheckedTrackColor = Color(0xFF0E141B),
-                disabledCheckedThumbColor = Color(0xFF0E141B).copy(alpha = 0.5f),
-                disabledCheckedTrackColor = Color(0xFFF5C438).copy(alpha = 0.4f),
-                disabledUncheckedThumbColor = Color.Gray.copy(alpha = 0.4f),
-                disabledUncheckedTrackColor = Color(0xFF0E141B).copy(alpha = 0.5f)
-            )
+            colors = com.ejemplo.locksuite.ui.theme.lockSuiteSwitchColors()
         )
     }
 }
@@ -2051,8 +2400,11 @@ fun AppManagerTabContent(context: Context) {
     // Filtrar por texto Y por categoría
     val filteredApps = remember(appsList, searchQuery, selectedFilter) {
         appsList.filter { app ->
-            val matchesSearch = app.label.lowercase().contains(searchQuery.lowercase()) ||
-                    app.packageName.lowercase().contains(searchQuery.lowercase())
+            val matchesSearch = com.ejemplo.locksuite.util.AppSearchMatcher.matches(
+                searchQuery,
+                app.label,
+                app.packageName
+            )
             val matchesFilter = when (selectedFilter) {
                 "Todas" -> true
                 "Bloqueadas" -> app.isHidden || app.isSuspended || app.isWebViewBlocked ||
@@ -2144,7 +2496,7 @@ fun AppManagerTabContent(context: Context) {
             // Interruptor maestro: Bloquear apps populares no kosher
             item(key = "cab_populares") {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                    colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -2158,7 +2510,7 @@ fun AppManagerTabContent(context: Context) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 text = "Bloquear apps populares no kosher",
-                                color = Color.White,
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = if (compacto) 13.sp else 14.sp
                             )
@@ -2167,14 +2519,14 @@ fun AppManagerTabContent(context: Context) {
                                     "Oculta navegadores, tiendas, redes y bloatware. Después podés desbloquear una por una."
                                 else
                                     "Oculta en el momento navegadores, tiendas no kosher, redes y bloatware. Podés desbloquear individualmente las que necesites.",
-                                color = Color.LightGray,
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 11.sp
                             )
                         }
                         if (isUpdatingPopular) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(24.dp),
-                                color = Color(0xFFF5C438),
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                                 strokeWidth = 2.dp
                             )
                         } else {
@@ -2198,8 +2550,8 @@ fun AppManagerTabContent(context: Context) {
                                     }
                                 },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF0E141B),
-                                    checkedTrackColor = Color(0xFFF5C438)
+                                    checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+                                    checkedTrackColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                                 )
                             )
                         }
@@ -2212,16 +2564,16 @@ fun AppManagerTabContent(context: Context) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar aplicación...", color = Color.Gray) },
-                    leadingIcon = { Icon(Icons.Default.Search, "Buscar", tint = Color.Gray) },
+                    placeholder = { Text("Buscar aplicación...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
+                    leadingIcon = { Icon(Icons.Default.Search, "Buscar", tint = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFFF5C438),
-                        unfocusedBorderColor = Color(0xFF1A222C),
-                        focusedContainerColor = Color(0xFF1A222C).copy(alpha = 0.3f),
-                        unfocusedContainerColor = Color(0xFF1A222C).copy(alpha = 0.3f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        focusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                        unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
+                        focusedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface.copy(alpha = 0.3f),
+                        unfocusedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface.copy(alpha = 0.3f),
+                        focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                        unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                     ),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -2258,9 +2610,9 @@ fun AppManagerTabContent(context: Context) {
                             onClick = { selectedFilter = filterKey },
                             label = { Text(filterLabel, fontSize = 12.sp) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFFF5C438),
-                                selectedLabelColor = Color(0xFF0E141B),
-                                containerColor = Color(0xFF1A222C).copy(alpha = 0.5f),
+                                selectedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                                selectedLabelColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+                                containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface.copy(alpha = 0.5f),
                                 labelColor = Color.White
                             )
                         )
@@ -2277,7 +2629,7 @@ fun AppManagerTabContent(context: Context) {
                             .height(160.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = Color(0xFFF5C438))
+                        CircularProgressIndicator(color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc)
                     }
                 }
             } else {
@@ -2286,7 +2638,7 @@ fun AppManagerTabContent(context: Context) {
                     item(key = "recargando") {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
-                            color = Color(0xFFF5C438)
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                         )
                     }
                 }
@@ -2298,7 +2650,7 @@ fun AppManagerTabContent(context: Context) {
                                 "No hay aplicaciones que coincidan con la búsqueda o el filtro."
                             else
                                 "No se encontraron aplicaciones.",
-                            color = Color.LightGray,
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(vertical = 16.dp)
                         )
@@ -2310,7 +2662,7 @@ fun AppManagerTabContent(context: Context) {
                     item(key = "sec_administrables") {
                         Text(
                             text = "Aplicaciones Administrables (${normalApps.size})",
-                            color = Color(0xFFF5C438),
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             modifier = Modifier.padding(top = 4.dp)
@@ -2425,7 +2777,7 @@ fun AppManagerTabContent(context: Context) {
                     item(key = "sec_criticas") {
                         Text(
                             text = "Herramientas Críticas del Sistema (No Bloqueables)",
-                            color = Color.LightGray,
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             modifier = Modifier.padding(top = 12.dp)
@@ -2488,7 +2840,7 @@ fun AppRowItem(
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+        colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp)
     ) {
@@ -2532,7 +2884,7 @@ fun AppRowItem(
             ) {
                 Text(
                     text = app.label,
-                    color = Color.White,
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                     fontWeight = FontWeight.Bold,
                     fontSize = if (compacto) 14.sp else 15.sp,
                     maxLines = if (compacto) 1 else 2,
@@ -2540,7 +2892,7 @@ fun AppRowItem(
                 )
                 Text(
                     text = app.packageName,
-                    color = Color.LightGray,
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                     fontSize = if (compacto) 11.sp else 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2555,7 +2907,7 @@ fun AppRowItem(
                     if (badgeLabel.isNotEmpty()) {
                         Text(
                             text = badgeLabel,
-                            color = Color(0xFFF5C438),
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2570,7 +2922,7 @@ fun AppRowItem(
                         imageVector = Icons.Default.Settings,
                         contentDescription = "Configuración Avanzada",
                         tint = if (perAppNetState || webViewModeState != EmbeddedBrowserDetector.APP_MODE_INHERIT) {
-                            Color(0xFFF5C438)
+                            com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                         } else {
                             Color.White
                         }
@@ -2588,7 +2940,7 @@ fun AppRowItem(
         }
         
         if (!app.isCritical) {
-            HorizontalDivider(color = Color(0xFF0E141B), thickness = 1.dp)
+            HorizontalDivider(color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub, thickness = 1.dp)
 
             if (compacto) {
                 // Pantalla chica: chips deslizables de costado (ver el KDoc de arriba).
@@ -2622,7 +2974,7 @@ fun AppRowItem(
                 Row(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Ocultar", color = Color.White, fontSize = 11.sp)
+                    Text("Ocultar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 11.sp)
                     Spacer(modifier = Modifier.width(2.dp))
                     Switch(
                         checked = hideState,
@@ -2636,8 +2988,8 @@ fun AppRowItem(
                             }
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF0E141B),
-                            checkedTrackColor = Color(0xFFF5C438)
+                            checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+                            checkedTrackColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                         ),
                         modifier = Modifier.scale(0.7f)
                     )
@@ -2647,7 +2999,7 @@ fun AppRowItem(
                 Row(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Suspender", color = Color.White, fontSize = 11.sp)
+                    Text("Suspender", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 11.sp)
                     Spacer(modifier = Modifier.width(2.dp))
                     Switch(
                         checked = suspendState,
@@ -2661,8 +3013,8 @@ fun AppRowItem(
                             }
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF0E141B),
-                            checkedTrackColor = Color(0xFFF5C438)
+                            checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+                            checkedTrackColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                         ),
                         modifier = Modifier.scale(0.7f)
                     )
@@ -2672,7 +3024,7 @@ fun AppRowItem(
                 Row(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("WebView", color = Color.White, fontSize = 11.sp)
+                    Text("WebView", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 11.sp)
                     Spacer(modifier = Modifier.width(2.dp))
                     Switch(
                         checked = webviewState,
@@ -2686,8 +3038,8 @@ fun AppRowItem(
                             }
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF0E141B),
-                            checkedTrackColor = Color(0xFFF5C438)
+                            checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+                            checkedTrackColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                         ),
                         modifier = Modifier.scale(0.7f)
                     )
@@ -2695,23 +3047,23 @@ fun AppRowItem(
             }
 
             if (expanded && !app.isCritical) {
-                HorizontalDivider(color = Color(0xFF0E141B), thickness = 1.dp)
+                HorizontalDivider(color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub, thickness = 1.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Modo WebView / IAB (esta app)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Modo WebView / IAB (esta app)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Controla navegadores embebidos solo en esta app sin cortar sus APIs normales.",
-                        color = Color.LightGray,
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 11.sp
                     )
                     if (webviewState) {
                         Text(
                             "Bloqueo duro DNS+WebView activo; elegí «Permitir» para quitarlo.",
-                            color = Color(0xFFF5C438),
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                             fontSize = 11.sp
                         )
                     }
@@ -2756,9 +3108,9 @@ fun AppRowItem(
                                 },
                                 label = { Text((if (selected) "✓ " else "") + label, fontSize = 11.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(0xFFF5C438),
-                                    selectedLabelColor = Color(0xFF0E141B),
-                                    containerColor = Color(0xFF0E141B),
+                                    selectedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                                    selectedLabelColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+                                    containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
                                     labelColor = Color.White
                                 )
                             )
@@ -2766,15 +3118,15 @@ fun AppRowItem(
                     }
 
                     if (supportsInternetBlock) {
-                        HorizontalDivider(color = Color(0xFF0E141B), thickness = 1.dp)
+                        HorizontalDivider(color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub, thickness = 1.dp)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Bloqueo de Internet (por dominios)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Text("Bloquea los dominios de esta app en el filtro DNS (y datos móviles en Android 9+).", color = Color.LightGray, fontSize = 11.sp)
+                                Text("Bloqueo de Internet (por dominios)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("Bloquea los dominios de esta app en el filtro DNS (y datos móviles en Android 9+).", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 11.sp)
                             }
                             Switch(
                                 checked = perAppNetState,
@@ -2784,8 +3136,8 @@ fun AppRowItem(
                                     Toast.makeText(context, if (enabled) "Internet bloqueado en ${app.label}." else "Internet permitido en ${app.label}.", Toast.LENGTH_SHORT).show()
                                 },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF0E141B),
-                                    checkedTrackColor = Color(0xFFF5C438)
+                                    checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+                                    checkedTrackColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                                 )
                             )
                         }
@@ -2807,9 +3159,9 @@ private fun InterruptorCompacto(etiqueta: String, activo: Boolean, alCambiar: (B
         onClick = { alCambiar(!activo) },
         label = { Text((if (activo) "✓ " else "") + etiqueta, fontSize = 12.sp) },
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = Color(0xFFF5C438),
-            selectedLabelColor = Color(0xFF0E141B),
-            containerColor = Color(0xFF0E141B),
+            selectedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+            selectedLabelColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+            containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
             labelColor = Color.White
         )
     )
@@ -2847,7 +3199,7 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
 
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = if (status.active) Color(0xFF1D2C24) else Color(0xFF1A222C)
+            containerColor = if (status.active) Color(0xFF1D2C24) else com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
         ),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp)
@@ -2859,7 +3211,7 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
             ) {
                 Text(
                     text = if (status.active) "⏱️ Instalación temporal ACTIVA" else "⏱️ Permitir instalar apps (temporal)",
-                    color = if (status.active) Color(0xFF58D68D) else Color(0xFFF5C438),
+                    color = if (status.active) Color(0xFF58D68D) else com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -2867,7 +3219,7 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
             }
             Text(
                 text = "Desbloquea Play Store y desactiva las restricciones de instalación durante el tiempo elegido. Al finalizar, todo vuelve automáticamente a su configuración anterior.",
-                color = Color.White.copy(alpha = 0.75f),
+                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                 fontSize = 12.sp
             )
 
@@ -2892,7 +3244,7 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
                     )
                     Text(
                         text = "Se vuelve a bloquear: $formattedDeadline",
-                        color = Color.White.copy(alpha = 0.8f),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                         fontSize = 12.sp
                     )
                 }
@@ -2910,7 +3262,7 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
             } else if (status.lastCloseReason.isNotBlank()) {
                 Text(
                     text = "Último cierre: ${status.lastCloseReason}",
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                     fontSize = 11.sp
                 )
             }
@@ -2937,10 +3289,10 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
                         },
                         label = { Text(label, fontSize = 11.sp) },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color(0xFF0E141B),
+                            containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
                             labelColor = Color.White.copy(alpha = 0.85f),
-                            selectedContainerColor = Color(0xFFF5C438),
-                            selectedLabelColor = Color(0xFF0E141B)
+                            selectedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                            selectedLabelColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc
                         )
                     )
                 }
@@ -2962,10 +3314,10 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFFF5C438),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.4f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        focusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                        unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                        focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                        unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                     ),
                     modifier = Modifier.weight(1f)
                 )
@@ -2979,10 +3331,10 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
                         onClick = { unitMultiplierMs = mult },
                         label = { Text(uLabel, fontSize = 11.sp) },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color(0xFF0E141B),
+                            containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
                             labelColor = Color.White.copy(alpha = 0.85f),
-                            selectedContainerColor = Color(0xFFF5C438),
-                            selectedLabelColor = Color(0xFF0E141B)
+                            selectedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                            selectedLabelColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc
                         )
                     )
                 }
@@ -3016,7 +3368,7 @@ fun TempInstallWindowCard(refreshKey: Int, onChanged: () -> Unit) {
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C438), contentColor = Color(0xFF0E141B)),
+                colors = ButtonDefaults.buttonColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -3066,21 +3418,21 @@ fun MasterProfilesCard(policyManager: PolicyManager, onApplied: () -> Unit) {
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+        colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 "⚡ Configuración rápida",
-                color = Color(0xFFF5C438),
+                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
             )
             Text(
                 "${EnrollmentProfiles.ALL.size} configuraciones listas. Un toque deja el celular configurado entero, " +
                     "en vez de ir interruptor por interruptor. Después se puede ajustar lo que haga falta.",
-                color = Color.White.copy(alpha = 0.7f),
+                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                 fontSize = 12.sp
             )
 
@@ -3124,7 +3476,7 @@ fun MasterProfilesCard(policyManager: PolicyManager, onApplied: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             profile.label,
-                            color = Color.White,
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             modifier = Modifier.weight(1f)
@@ -3135,7 +3487,7 @@ fun MasterProfilesCard(policyManager: PolicyManager, onApplied: () -> Unit) {
                     }
                     Text(
                         profile.summary,
-                        color = Color.White.copy(alpha = 0.75f),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 12.sp
                     )
                     // El Nivel 4 es el único que pide un dato más: cuánto dura. Se elige
@@ -3149,13 +3501,13 @@ fun MasterProfilesCard(policyManager: PolicyManager, onApplied: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Se cierra en:", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                            Text("Se cierra en:", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 12.sp)
                             TextButton(onClick = {
                                 graceIdx = (graceIdx + 1) % duraciones.size
                             }) {
                                 Text(
                                     "${duraciones[graceIdx].first}  ▸",
-                                    color = Color(0xFFF5C438),
+                                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
@@ -3170,7 +3522,7 @@ fun MasterProfilesCard(policyManager: PolicyManager, onApplied: () -> Unit) {
                     ) {
                         Text(
                             if (isApplying) "Aplicando..." else "Aplicar",
-                            color = Color.White,
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
@@ -3185,11 +3537,11 @@ fun MasterProfilesCard(policyManager: PolicyManager, onApplied: () -> Unit) {
             onDismissRequest = { if (!isApplying) pendingProfile = null },
             containerColor = Color(0xFF0B2447),
             title = {
-                Text(profile.label, color = Color(0xFFF5C438), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(profile.label, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(profile.summary, color = Color.White, fontSize = 13.sp)
+                    Text(profile.summary, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 13.sp)
                     if (profile.id == EnrollmentProfiles.LEVEL_GRACE) {
                         val d = com.ejemplo.locksuite.mdm.GracePeriodManager.DURACIONES[graceIdx]
                         Text(
@@ -3202,7 +3554,7 @@ fun MasterProfilesCard(policyManager: PolicyManager, onApplied: () -> Unit) {
                     profile.warning?.let { warning ->
                         Text(
                             "⚠️ $warning",
-                            color = Color(0xFFF5C438),
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                             fontSize = 12.sp
                         )
                     }
@@ -3241,7 +3593,7 @@ fun MasterProfilesCard(policyManager: PolicyManager, onApplied: () -> Unit) {
                     enabled = !isApplying,
                     onClick = { pendingProfile = null }
                 ) {
-                    Text("Cancelar", color = Color.White.copy(alpha = 0.7f))
+                    Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted)
                 }
             }
         )
@@ -3350,27 +3702,27 @@ fun PresetsTabContent(context: Context) {
         }
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Guardar Configuración Actual (Preset)", color = Color(0xFFF5C438), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Guardar Configuración Actual (Preset)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text(
                         "Guarda todas las políticas y restricciones activas con un nombre personalizado.",
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 12.sp
                     )
                     OutlinedTextField(
                         value = presetNameInput,
                         onValueChange = { presetNameInput = it },
-                        placeholder = { Text("Ej: Bloqueo A Fuerte", color = Color.Gray) },
+                        placeholder = { Text("Ej: Bloqueo A Fuerte", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFFF5C438),
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
+                            focusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                            unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                            focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                            unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3396,7 +3748,7 @@ fun PresetsTabContent(context: Context) {
                                     Toast.makeText(context, "Perfil guardado con éxito.", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C438), contentColor = Color(0xFF0E141B))
+                            colors = ButtonDefaults.buttonColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc)
                         ) {
                             Text("Guardar Local", fontWeight = FontWeight.Bold)
                         }
@@ -3416,15 +3768,15 @@ fun PresetsTabContent(context: Context) {
 
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Importar Copia de Seguridad (.locksuite)", color = Color(0xFFF5C438), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Importar Copia de Seguridad (.locksuite)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text(
                         "Selecciona un archivo de respaldo .locksuite. El archivo se verificará criptográficamente mediante HMAC SHA-256 para evitar alteraciones.",
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 12.sp
                     )
                     Button(
@@ -3437,7 +3789,7 @@ fun PresetsTabContent(context: Context) {
                                 Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C438), contentColor = Color(0xFF0E141B)),
+                        colors = ButtonDefaults.buttonColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Cargar Archivo .locksuite", fontWeight = FontWeight.Bold)
@@ -3447,18 +3799,18 @@ fun PresetsTabContent(context: Context) {
         }
 
         item {
-            Text("Perfiles Guardados Localmente", color = Color(0xFFF5C438), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("Perfiles Guardados Localmente", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
 
         if (presetsMap.isEmpty()) {
             item {
-                Text("No hay perfiles guardados aún.", color = Color.Gray, fontSize = 13.sp)
+                Text("No hay perfiles guardados aún.", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 13.sp)
             }
         } else {
             items(presetsMap.keys.toList()) { name ->
                 val jsonStr = presetsMap[name] ?: ""
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                    colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp)
                 ) {
@@ -3466,7 +3818,7 @@ fun PresetsTabContent(context: Context) {
                         modifier = Modifier.padding(12.dp).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(name, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3523,8 +3875,8 @@ fun PresetsTabContent(context: Context) {
 @Composable
 fun StatusLabelRow(label: String, value: String) {
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        Text(label, color = Color.LightGray, fontSize = 12.sp)
-        Text(value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 12.sp)
+        Text(value, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
     }
 }
@@ -3560,8 +3912,8 @@ fun ServicesTabContent(
         false
     }
 
-    val navyMedium = Color(0xFF1A222C)
-    val accentOrange = Color(0xFFF5C438)
+    val navyMedium = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
+    val accentOrange = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
 
     LazyColumn(
         modifier = Modifier
@@ -3619,7 +3971,7 @@ fun ServicesTabContent(
 
                         AlertDialog(
                             onDismissRequest = { if (!savingPin) showChangePinDialog = false },
-                            containerColor = Color(0xFF0E141B),
+                            containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
                             title = {
                                 Text(
                                     "Cambiar PIN de Administrador",
@@ -3632,13 +3984,13 @@ fun ServicesTabContent(
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
                                         "El nuevo PIN debe tener entre 4 y 16 dígitos numéricos. Esto actualizará el control web de forma automática.",
-                                        color = Color.White,
+                                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                         fontSize = 13.sp
                                     )
                                     OutlinedTextField(
                                         value = newPin,
                                         onValueChange = { if (it.all { c -> c.isDigit() }) newPin = it },
-                                        label = { Text("Nuevo PIN", color = Color.White.copy(alpha = 0.8f)) },
+                                        label = { Text("Nuevo PIN", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink) },
                                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                             keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
@@ -3646,16 +3998,16 @@ fun ServicesTabContent(
                                         singleLine = true,
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = accentOrange,
-                                            unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
-                                            focusedTextColor = Color.White,
-                                            unfocusedTextColor = Color.White
+                                            unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                                            focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                                            unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     OutlinedTextField(
                                         value = confirmPin,
                                         onValueChange = { if (it.all { c -> c.isDigit() }) confirmPin = it },
-                                        label = { Text("Confirmar PIN", color = Color.White.copy(alpha = 0.8f)) },
+                                        label = { Text("Confirmar PIN", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink) },
                                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                             keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
@@ -3663,9 +4015,9 @@ fun ServicesTabContent(
                                         singleLine = true,
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = accentOrange,
-                                            unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
-                                            focusedTextColor = Color.White,
-                                            unfocusedTextColor = Color.White
+                                            unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                                            focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                                            unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -3707,14 +4059,14 @@ fun ServicesTabContent(
                                             }
                                         }
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = Color(0xFF0E141B))
+                                    colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc)
                                 ) {
                                     Text("Guardar", fontWeight = FontWeight.Bold)
                                 }
                             },
                             dismissButton = {
                                 TextButton(enabled = !savingPin, onClick = { showChangePinDialog = false }) {
-                                    Text("Cancelar", color = Color.LightGray)
+                                    Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted)
                                 }
                             }
                         )
@@ -3731,7 +4083,7 @@ fun ServicesTabContent(
                     // Botón para Cambiar PIN
                     Button(
                         onClick = { showChangePinDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = Color(0xFF0E141B)),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3762,7 +4114,7 @@ fun ServicesTabContent(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Servicio de Accesibilidad", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
+                                Text("Servicio de Accesibilidad", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Box(
                                     modifier = Modifier
@@ -3772,7 +4124,7 @@ fun ServicesTabContent(
                                 ) {
                                     Text(
                                         text = badgeLabel,
-                                        color = Color.White,
+                                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -3780,13 +4132,13 @@ fun ServicesTabContent(
                             }
                             Text(
                                 "Requerido para bloquear WebViews y evitar evasiones. Toque el botón para abrir los Ajustes del sistema.",
-                                color = Color.LightGray,
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
                         }
                         
-                        val navyDark = Color(0xFF0E141B)
+                        val navyDark = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub
                         Button(
                             onClick = {
                                 try {
@@ -3833,7 +4185,7 @@ fun ServicesTabContent(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Filtrado de Red (VPN DNS)", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
+                                Text("Filtrado de Red (VPN DNS)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Box(
                                     modifier = Modifier
@@ -3843,7 +4195,7 @@ fun ServicesTabContent(
                                 ) {
                                     Text(
                                         text = if (vpnActive) "ACTIVO" else "INACTIVO",
-                                        color = Color.White,
+                                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -3851,13 +4203,13 @@ fun ServicesTabContent(
                             }
                             Text(
                                 "Filtro de internet de todo el celular (sitios y dominios no kosher). Pulse para activarlo o volver a encenderlo.",
-                                color = Color.LightGray,
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
                         }
 
-                        val navyDark = Color(0xFF0E141B)
+                        val navyDark = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub
                         Button(
                             onClick = {
                                 val activity = context as? Activity
@@ -3927,7 +4279,7 @@ fun ServicesTabContent(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Permisos MDM (QR / Sin PC)", color = Color.White, fontSize = 14.sp)
+                                    Text("Permisos MDM (QR / Sin PC)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 14.sp)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
@@ -3937,7 +4289,7 @@ fun ServicesTabContent(
                                     ) {
                                         Text(
                                             text = "PENDIENTE",
-                                            color = Color.White,
+                                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -3967,7 +4319,7 @@ fun ServicesTabContent(
                                 )
                             }
 
-                            val navyDark = Color(0xFF0E141B)
+                            val navyDark = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub
                             Button(
                                 onClick = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -4015,7 +4367,7 @@ fun ServicesTabContent(
 
                     Text(
                         "Si el dispositivo es restablecido de fábrica por el menú de recuperación (Recovery), exigirá iniciar sesión con una cuenta de Google del administrador para poder activarse.",
-                        color = Color.LightGray,
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 12.sp
                     )
 
@@ -4032,7 +4384,7 @@ fun ServicesTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Activar Bloqueo de FRP", color = Color.White, fontSize = 14.sp)
+                        Text("Activar Bloqueo de FRP", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 14.sp)
                         Switch(
                             checked = frpEnabled,
                             onCheckedChange = { enabled ->
@@ -4053,7 +4405,7 @@ fun ServicesTabContent(
                                 }
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF0E141B),
+                                checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
                                 checkedTrackColor = accentOrange
                             )
                         )
@@ -4066,10 +4418,10 @@ fun ServicesTabContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Usar ID del Administrador por Defecto", color = Color.White, fontSize = 14.sp)
+                            Text("Usar ID del Administrador por Defecto", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 14.sp)
                             Text(
                                 "Mantiene el ID predeterminado protegido y oculto sin mostrarlo en pantalla.",
-                                color = Color.LightGray,
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
@@ -4080,7 +4432,7 @@ fun ServicesTabContent(
                                 useDefaultFrp = useDef
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF0E141B),
+                                checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
                                 checkedTrackColor = accentOrange
                             )
                         )
@@ -4088,7 +4440,7 @@ fun ServicesTabContent(
 
                     if (useDefaultFrp) {
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF0E141B)),
+                            colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -4103,16 +4455,16 @@ fun ServicesTabContent(
                         OutlinedTextField(
                             value = frpAccountsText,
                             onValueChange = { frpAccountsText = it },
-                            label = { Text("IDs de Google Personalizados (21 dígitos, separados por comas)", color = Color.White.copy(alpha = 0.8f)) },
-                            placeholder = { Text("Ej: ID_1, ID_2", color = Color.Gray) },
+                            label = { Text("IDs de Google Personalizados (21 dígitos, separados por comas)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink) },
+                            placeholder = { Text("Ej: ID_1, ID_2", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = accentOrange,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
+                                unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
                                 focusedLabelColor = accentOrange,
                                 unfocusedLabelColor = Color.White,
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
+                                focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                                unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -4135,7 +4487,7 @@ fun ServicesTabContent(
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = Color(0xFF0E141B)),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -4144,7 +4496,7 @@ fun ServicesTabContent(
 
                     Text(
                         "Nota: Google exige el número de la cuenta (21 dígitos) y no el email. Para verlo: en una computadora, con esa cuenta, entre a developers.google.com/people/api/rest/v1/people/get, escriba «people/me» en resourceName y «metadata» en personFields, y toque Execute. El número aparece después de «people/».",
-                        color = Color.Gray,
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 11.sp
                     )
                 }
@@ -4172,7 +4524,7 @@ fun ServicesTabContent(
 
                     Text(
                         "Advertencia: Estas acciones son irreversibles. Al quitar los privilegios, el dispositivo dejará de estar protegido por LockSuite.",
-                        color = Color.LightGray,
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 11.sp
                     )
 
@@ -4218,11 +4570,128 @@ fun DnsActivityTabContent(context: Context) {
     val ruleManager = remember { LockSuiteApplication.domainRuleManager }
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
 
+    val ls = com.ejemplo.locksuite.ui.theme.lockSuiteColors()
     var windowMinutes by remember { mutableIntStateOf(5) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var newDomainText by remember { mutableStateOf("") }
+    var pendingImport by remember { mutableStateOf<com.ejemplo.locksuite.dns.ParsedDomainRules?>(null) }
     val scope = rememberCoroutineScope()
+
+    val exportRulesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val content = ruleManager.exportRules()
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(content.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        } ?: return@withContext false
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) "Reglas DNS exportadas (.txt)." else "No se pudo exportar las reglas.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    val importRulesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val parsed = withContext(Dispatchers.IO) {
+                    try {
+                        val text = context.contentResolver.openInputStream(uri)?.use { inp ->
+                            inp.readBytes().toString(Charsets.UTF_8)
+                        } ?: return@withContext null
+                        com.ejemplo.locksuite.dns.DomainRuleIo.parse(text)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (parsed == null) {
+                    Toast.makeText(context, "No se pudo leer el archivo .txt.", Toast.LENGTH_LONG).show()
+                } else {
+                    pendingImport = parsed
+                }
+            }
+        }
+    }
+
+    pendingImport?.let { parsed ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            containerColor = ls.surface,
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("Importar reglas DNS", color = ls.ink, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Archivo analizado:\n• Permitidos: ${parsed.allowed.size}\n• Bloqueados: ${parsed.blocked.size}\n• Omitidos: ${parsed.skippedLines}",
+                        color = ls.ink,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        "¿Querés fusionar con las reglas actuales o reemplazarlas por completo?",
+                        color = ls.muted,
+                        fontSize = 12.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        val toApply = parsed
+                        pendingImport = null
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                ruleManager.importRules(toApply.allowed, toApply.blocked, replace = true)
+                            }
+                            Toast.makeText(
+                                context,
+                                "Reemplazado: +${res.addedAllowed} perm., +${res.addedBlocked} bloq., ${res.skipped} omit.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            refreshKey++
+                        }
+                    }) { Text("Reemplazar", color = ls.danger, fontWeight = FontWeight.Bold) }
+                    Button(
+                        onClick = {
+                            val toApply = parsed
+                            pendingImport = null
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    ruleManager.importRules(toApply.allowed, toApply.blocked, replace = false)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    "Fusionado: +${res.addedAllowed} perm., +${res.addedBlocked} bloq., ${res.skipped} omit.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                refreshKey++
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ls.acc, contentColor = ls.onAcc)
+                    ) { Text("Fusionar", fontWeight = FontWeight.Bold) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null }) {
+                    Text("Cancelar", color = ls.muted)
+                }
+            }
+        )
+    }
 
     /**
      * Guarda la regla fuera del hilo de la pantalla y cuenta qué pasó. Si lo escrito no sirve, el
@@ -4280,10 +4749,6 @@ fun DnsActivityTabContent(context: Context) {
         }
     }
 
-    // Reglas guardadas (persistentes): NO dependen de la ventana de 1h. Aca
-    // aparecen TODAS aunque el dominio no se haya vuelto a consultar, y se
-    // pueden quitar o forzar en cualquier momento. Arregla "no aparecen los
-    // bloqueados / no los puedo desbloquear despues de una hora".
     val customRules = remember(refreshKey) {
         ruleManager.getAllRules().entries.sortedBy { it.key }
     }
@@ -4310,37 +4775,48 @@ fun DnsActivityTabContent(context: Context) {
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(
                     "Reglas DNS personalizadas",
-                    color = Color(0xFFFF6D00),
+                    color = ls.accText,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     "Forzar bloqueo/permiso le gana a cualquier otra configuración " +
-                    "(WebView, AdBlocker, etc.). Bloquear/Permitir normal solo aplica " +
-                    "si ninguna otra política ya decide sobre ese dominio.",
-                    color = Color.White.copy(alpha = 0.6f),
+                    "(WebView, AdBlocker, etc.). Permitir google.com o www.google.com " +
+                    "solo abre ese host exacto sin habilitar otros subdominios de Google.",
+                    color = ls.muted,
                     fontSize = 11.sp
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { importRulesLauncher.launch(arrayOf("text/plain", "*/*")) },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, ls.lineStrong),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) { Text("Importar .txt", color = ls.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    OutlinedButton(
+                        onClick = { exportRulesLauncher.launch("locksuite-dns-rules.txt") },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, ls.lineStrong),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) { Text("Exportar .txt", color = ls.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = newDomainText,
                     onValueChange = { newDomainText = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Ej: ejemplo.com", color = Color.White.copy(alpha = 0.55f)) },
+                    placeholder = { Text("Ej: ejemplo.com") },
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedPlaceholderColor = Color.White.copy(alpha = 0.55f),
-                        unfocusedPlaceholderColor = Color.White.copy(alpha = 0.55f),
-                        focusedBorderColor = Color(0xFFFF6D00),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
-                        cursorColor = Color(0xFFFF6D00)
-                    )
+                    colors = com.ejemplo.locksuite.ui.theme.lockSuiteTextFieldColors()
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(
@@ -4350,30 +4826,30 @@ fun DnsActivityTabContent(context: Context) {
                 ) {
                     Button(
                         onClick = { applyRule(newDomainText, RuleType.BLOCK, typedByHand = true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB71C1C)),
+                        colors = ButtonDefaults.buttonColors(containerColor = ls.danger, contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Bloquear", fontSize = 10.sp) }
                     Button(
                         onClick = { applyRule(newDomainText, RuleType.FORCE_BLOCK, typedByHand = true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF1744)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C), contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Forzar bloq.", fontSize = 10.sp) }
                     Button(
                         onClick = { applyRule(newDomainText, RuleType.ALLOW, typedByHand = true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                        colors = ButtonDefaults.buttonColors(containerColor = ls.ok, contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Permitir", fontSize = 10.sp) }
                     Button(
                         onClick = { applyRule(newDomainText, RuleType.FORCE_ALLOW, typedByHand = true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E676), contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = ls.acc, contentColor = ls.onAcc),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Forzar perm.", fontSize = 10.sp) }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    if (customRules.isEmpty()) "No hay reglas guardadas todavia."
+                    if (customRules.isEmpty()) "No hay reglas guardadas todavía."
                     else "${customRules.size} regla(s) guardada(s):",
-                    color = Color.Gray,
+                    color = ls.muted,
                     fontSize = 12.sp
                 )
             }
@@ -4389,14 +4865,14 @@ fun DnsActivityTabContent(context: Context) {
                 },
                 onRemove = { removeRule(entry.key) }
             )
-            HorizontalDivider(color = Color.White.copy(alpha = 0.1f), thickness = 0.5.dp)
+            HorizontalDivider(color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line, thickness = 0.5.dp)
         }
 
         item {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 "Actividad reciente",
-                color = Color(0xFFFF6D00),
+                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -4412,7 +4888,7 @@ fun DnsActivityTabContent(context: Context) {
                         label = { Text(if (minutes == 60) "1h" else "${minutes}m") },
                         colors = FilterChipDefaults.filterChipColors(
                             labelColor = Color.White.copy(alpha = 0.85f),
-                            selectedContainerColor = Color(0xFFFF6D00),
+                            selectedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                             selectedLabelColor = Color.White
                         )
                     )
@@ -4422,19 +4898,19 @@ fun DnsActivityTabContent(context: Context) {
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                placeholder = { Text("Buscar dominio...", color = Color.White.copy(alpha = 0.55f)) },
+                placeholder = { Text("Buscar dominio...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                 leadingIcon = { Icon(Icons.Default.Search, "Buscar", tint = Color.White.copy(alpha = 0.75f)) },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedPlaceholderColor = Color.White.copy(alpha = 0.55f),
-                    unfocusedPlaceholderColor = Color.White.copy(alpha = 0.55f),
+                    focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                    unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                    focusedPlaceholderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
+                    unfocusedPlaceholderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                     focusedLeadingIconColor = Color.White.copy(alpha = 0.75f),
                     unfocusedLeadingIconColor = Color.White.copy(alpha = 0.75f),
-                    focusedBorderColor = Color(0xFFFF6D00),
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
-                    cursorColor = Color(0xFFFF6D00)
+                    focusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                    unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                    cursorColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                 )
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -4442,7 +4918,7 @@ fun DnsActivityTabContent(context: Context) {
                 "${activity.size} dominios en los últimos ${if (windowMinutes == 60) "60 min" else "$windowMinutes min"}",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted
             )
             Spacer(modifier = Modifier.height(4.dp))
         }
@@ -4454,7 +4930,7 @@ fun DnsActivityTabContent(context: Context) {
                         if (searchQuery.isNotBlank()) "Ningún dominio coincide con la búsqueda."
                         else "Sin actividad DNS en esta ventana de tiempo.\nAbrí una app y volvé acá para ver sus dominios.",
                         textAlign = TextAlign.Center,
-                        color = Color.Gray
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted
                     )
                 }
             }
@@ -4467,7 +4943,7 @@ fun DnsActivityTabContent(context: Context) {
                     onClearRule = { removeRule(summary.domain) }
                 )
                 HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.1f),
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                     thickness = 0.5.dp
                 )
             }
@@ -4502,7 +4978,7 @@ private fun DnsCustomRuleRow(
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(domain, fontWeight = FontWeight.Medium, color = Color.White, fontSize = 13.sp, maxLines = 1)
+            Text(domain, fontWeight = FontWeight.Medium, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 13.sp, maxLines = 1)
             Text(estado, color = color, style = MaterialTheme.typography.labelSmall)
         }
         if (rule == RuleType.BLOCK || rule == RuleType.ALLOW) {
@@ -4534,7 +5010,7 @@ private fun DnsActivityRow(
         val indicatorColor = when (summary.effectiveRule) {
             RuleType.BLOCK, RuleType.FORCE_BLOCK -> Color(0xFFFF1744)
             RuleType.ALLOW, RuleType.FORCE_ALLOW -> Color(0xFF00E676)
-            else -> Color(0xFFFF6D00)
+            else -> com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
         }
         Box(
             modifier = Modifier
@@ -4549,7 +5025,7 @@ private fun DnsActivityRow(
             Text(
                 summary.domain,
                 fontWeight = FontWeight.Medium,
-                color = Color.White,
+                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                 fontSize = 13.sp,
                 maxLines = 1
             )
@@ -4562,7 +5038,7 @@ private fun DnsActivityRow(
             Text(
                 "$rango  ·  ${summary.hitCount}x",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted
             )
 
             val (estado, color) = when {

@@ -134,9 +134,9 @@ fun WhitelistTabContent(
     var pendingCatalogImport by remember { mutableStateOf<WhitelistCatalogIo.CatalogParseResult?>(null) }
     var pendingListImport by remember { mutableStateOf<Pair<Boolean, WhitelistCatalogIo.DomainListParseResult>?>(null) }
 
-    val navyDark = Color(0xFF0E141B)
-    val navyMedium = Color(0xFF1A222C)
-    val accentOrange = Color(0xFFF5C438)
+    val navyDark = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub
+    val navyMedium = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
+    val accentOrange = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
     val greenOk = Color(0xFF34D399)
     val redBad = Color(0xFFF87171)
 
@@ -353,7 +353,7 @@ fun WhitelistTabContent(
                 Text(
                     "Solo resolverán los dominios permitidos de este catálogo. Todo lo demás dejará de funcionar en el dispositivo." +
                         if (audit.isEmpty()) "\n\n⚠️ Todavía no hay dominios anotados en simulación." else "\n\nHay ${audit.size} dominio(s) anotado(s) en la auditoría.",
-                    color = Color.White,
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                     fontSize = 13.sp
                 )
             },
@@ -370,7 +370,7 @@ fun WhitelistTabContent(
                 ) { Text("Pasar a estricto", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmStrictDialog = false }) { Text("Cancelar", color = Color.LightGray) }
+                TextButton(onClick = { confirmStrictDialog = false }) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) }
             }
         )
     }
@@ -383,7 +383,7 @@ fun WhitelistTabContent(
             text = {
                 Text(
                     "El dispositivo volverá al modo lista negra normal y esta pestaña se ocultará hasta que la reactives desde Inicio. Tu catálogo personalizado se conserva.",
-                    color = Color.White,
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                     fontSize = 13.sp
                 )
             },
@@ -397,7 +397,7 @@ fun WhitelistTabContent(
                 ) { Text("Apagar", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDisableDialog = false }) { Text("Cancelar", color = Color.LightGray) }
+                TextButton(onClick = { confirmDisableDialog = false }) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) }
             }
         )
     }
@@ -410,7 +410,7 @@ fun WhitelistTabContent(
             text = {
                 Text(
                     "Se guardará un respaldo del catálogo actual y se cargará el archivo base de fábrica (25 apps y listas globales base) solo para este dispositivo.",
-                    color = Color.White,
+                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                     fontSize = 13.sp
                 )
             },
@@ -426,7 +426,7 @@ fun WhitelistTabContent(
                 ) { Text("Restaurar", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmResetDialog = false }) { Text("Cancelar", color = Color.LightGray) }
+                TextButton(onClick = { confirmResetDialog = false }) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) }
             }
         )
     }
@@ -444,7 +444,7 @@ fun WhitelistTabContent(
                         "Se respaldará el catálogo actual y se reemplazará por este archivo:\n" +
                             "• ${st.appCount} apps (${st.appAllow} permitidos, ${st.appBlock} prohibidos)\n" +
                             "• ${st.globalAllow} permitidos globales · ${st.globalBlock} prohibidos globales",
-                        color = Color.White,
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                         fontSize = 13.sp
                     )
                     if (imp.warnings.isNotEmpty()) {
@@ -466,7 +466,7 @@ fun WhitelistTabContent(
                 ) { Text("Reemplazar", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingCatalogImport = null }) { Text("Cancelar", color = Color.LightGray) }
+                TextButton(onClick = { pendingCatalogImport = null }) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) }
             }
         )
     }
@@ -513,7 +513,7 @@ fun WhitelistTabContent(
                 ) { Text("Reemplazar", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingListImport = null }) { Text("Cancelar", color = Color.LightGray) }
+                TextButton(onClick = { pendingListImport = null }) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) }
             }
         )
     }
@@ -613,13 +613,13 @@ fun WhitelistTabContent(
                                 "${catStats.enabledAppCount}/${catStats.appCount} apps · " +
                                     "${catStats.globalAllow} permitidos / ${catStats.globalBlock} prohibidos globales · " +
                                     "$domainCount reglas en DNS",
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 12.sp
                             )
                             Text(
                                 if (hasCustomCatalog) "Configuración propia de este celular"
                                 else "Usando catálogo por defecto precargado",
-                                color = Color.White.copy(alpha = 0.52f),
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 11.sp
                             )
                         }
@@ -639,7 +639,7 @@ fun WhitelistTabContent(
                             Text(
                                 if (simulation) "Anota en «Bloqueados» sin cortar internet. Probá unos días antes de pasar a estricto."
                                 else "Todo lo que no figure permitido acá queda bloqueado en el túnel DNS.",
-                                color = Color.White.copy(alpha = 0.65f),
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 11.sp
                             )
                         }
@@ -660,10 +660,10 @@ fun WhitelistTabContent(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Permitir CDN compartidos", color = Color.White, fontSize = 13.sp)
+                            Text("Permitir CDN compartidos", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 13.sp)
                             Text(
                                 "CloudFront, Akamai, Fastly. Apagarlo endurece más pero puede requerir hosts exactos.",
-                                color = Color.White.copy(alpha = 0.6f),
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                 fontSize = 11.sp
                             )
                         }
@@ -692,23 +692,23 @@ fun WhitelistTabContent(
                         ) { Text("➕ Nueva App", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
 
                         OutlinedButton(onClick = { showBackupsDialog = true }) {
-                            Text("🗂️ Respaldos", color = Color.White, fontSize = 12.sp)
+                            Text("🗂️ Respaldos", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 12.sp)
                         }
                         OutlinedButton(onClick = {
                             launchSafSafely {
                                 importCatalogLauncher.launch(arrayOf("text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "*/*"))
                             }
-                        }) { Text("📤 Subir .txt/.docx", color = Color.White, fontSize = 12.sp) }
+                        }) { Text("📤 Subir .txt/.docx", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 12.sp) }
 
                         OutlinedButton(onClick = {
                             launchSafSafely {
                                 val ts = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
                                 exportCatalogLauncher.launch("locksuite-dominios-$ts.txt")
                             }
-                        }) { Text("⬇️ Descargar .txt", color = Color.White, fontSize = 12.sp) }
+                        }) { Text("⬇️ Descargar .txt", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 12.sp) }
 
                         OutlinedButton(onClick = { confirmResetDialog = true }) {
-                            Text("♻️ Por defecto", color = Color.White, fontSize = 12.sp)
+                            Text("♻️ Por defecto", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 12.sp)
                         }
                     }
                 }
@@ -748,7 +748,7 @@ fun WhitelistTabContent(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Buscar app, paquete o dominio...", color = Color.Gray) },
+                        placeholder = { Text("Buscar app, paquete o dominio...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = accentOrange) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -760,9 +760,9 @@ fun WhitelistTabContent(
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = accentOrange,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
+                            unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                            focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                            unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                             focusedContainerColor = navyMedium,
                             unfocusedContainerColor = navyMedium
                         ),
@@ -816,7 +816,7 @@ fun WhitelistTabContent(
                 item {
                     Text(
                         "Ninguna app coincide con el filtro.",
-                        color = Color.White.copy(alpha = 0.6f),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 12.dp)
                     )
@@ -834,10 +834,10 @@ fun WhitelistTabContent(
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(app.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text(app.label, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                     Text(
                                         app.packageName,
-                                        color = Color.White.copy(alpha = 0.55f),
+                                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp
                                     )
@@ -852,7 +852,7 @@ fun WhitelistTabContent(
                                             Text("🚫 Sin web", color = accentOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                         if (isInstalled) {
-                                            Text("• Instalada", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
+                                            Text("• Instalada", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 11.sp)
                                         }
                                     }
                                 }
@@ -872,14 +872,14 @@ fun WhitelistTabContent(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     "✅ ${app.allow.size} permitidos · 🚫 ${app.block.size} prohibidos",
-                                    color = Color.White.copy(alpha = 0.7f),
+                                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                     fontSize = 12.sp,
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(onClick = {
                                     expandedApps = if (isExp) expandedApps - app.packageName else expandedApps + app.packageName
                                 }) {
-                                    Text(if (isExp) "Ocultar" else "Dominios", color = Color.LightGray, fontSize = 12.sp)
+                                    Text(if (isExp) "Ocultar" else "Dominios", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 12.sp)
                                 }
                                 TextButton(onClick = {
                                     isCreatingApp = false
@@ -894,7 +894,7 @@ fun WhitelistTabContent(
                                     Text("Permitidos:", color = greenOk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     Text(
                                         app.allow.joinToString(", "),
-                                        color = Color.White.copy(alpha = 0.85f),
+                                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp
                                     )
@@ -903,7 +903,7 @@ fun WhitelistTabContent(
                                     Text("Prohibidos:", color = redBad, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     Text(
                                         app.block.joinToString(", "),
-                                        color = Color.White.copy(alpha = 0.85f),
+                                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp
                                     )
@@ -1009,7 +1009,7 @@ fun WhitelistTabContent(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 if (simulation) "Se habría bloqueado (${audit.size})" else "Bloqueados (${audit.size})",
-                                color = Color.White,
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                                 modifier = Modifier.weight(1f)
@@ -1023,13 +1023,13 @@ fun WhitelistTabContent(
                         OutlinedTextField(
                             value = auditSearch,
                             onValueChange = { auditSearch = it },
-                            placeholder = { Text("Filtrar dominio...", color = Color.Gray) },
+                            placeholder = { Text("Filtrar dominio...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = accentOrange,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
+                                unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                                focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                                unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1043,7 +1043,7 @@ fun WhitelistTabContent(
                 item {
                     Text(
                         "Nada registrado todavía. Usá las apps del equipo un rato para capturar los dominios que piden.",
-                        color = Color.White.copy(alpha = 0.6f),
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 12.dp)
                     )
@@ -1056,8 +1056,8 @@ fun WhitelistTabContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(dom, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text("$hits intento(s)", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                            Text(dom, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("$hits intento(s)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 11.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { auditPickAppDomain = dom }) {
                                     Text("+ App", color = accentOrange, fontSize = 11.sp)
@@ -1107,7 +1107,7 @@ private fun GlobalDomainBoxCard(
     onImportFile: () -> Unit,
     onExportFile: () -> Unit
 ) {
-    val navyMedium = Color(0xFF1A222C)
+    val navyMedium = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
     val q = searchValue.trim().lowercase(Locale.ROOT)
     val visible = remember(domains, q) {
         if (q.isEmpty()) domains else domains.filter { it.contains(q) }
@@ -1120,44 +1120,44 @@ private fun GlobalDomainBoxCard(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, color = accentColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            Text(hint, color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
+            Text(hint, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 11.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = inputValue,
                     onValueChange = onInputChange,
-                    placeholder = { Text("ej: api.ejemplo.com, otro.com", color = Color.Gray) },
+                    placeholder = { Text("ej: api.ejemplo.com, otro.com", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                        focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                        unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                     ),
                     modifier = Modifier.weight(1f)
                 )
                 Button(
                     onClick = onAdd,
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF0E141B))
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc)
                 ) { Text("+", fontWeight = FontWeight.Bold) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onImportFile, modifier = Modifier.weight(1f)) {
-                    Text("📂 Subir .txt/.docx", color = Color.White, fontSize = 11.sp)
+                    Text("📂 Subir .txt/.docx", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 11.sp)
                 }
                 OutlinedButton(onClick = onExportFile, modifier = Modifier.weight(1f)) {
-                    Text("⬇️ Exportar .txt", color = Color.White, fontSize = 11.sp)
+                    Text("⬇️ Exportar .txt", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 11.sp)
                 }
             }
             OutlinedTextField(
                 value = searchValue,
                 onValueChange = onSearchChange,
-                placeholder = { Text("Buscar en esta lista...", color = Color.Gray) },
+                placeholder = { Text("Buscar en esta lista...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accentColor,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White
+                    unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                    focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                    unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1167,10 +1167,10 @@ private fun GlobalDomainBoxCard(
             ) {
                 visible.take(150).forEach { dom ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().background(Color(0xFF0E141B), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().background(com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(dom, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Text(dom, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.weight(1f))
                         Text(
                             "✕",
                             color = Color(0xFFF87171),
@@ -1180,7 +1180,7 @@ private fun GlobalDomainBoxCard(
                     }
                 }
                 if (visible.size > 150) {
-                    Text("…y ${visible.size - 150} más (filtrá para buscar).", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
+                    Text("…y ${visible.size - 150} más (filtrá para buscar).", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 11.sp)
                 }
             }
         }
@@ -1197,8 +1197,8 @@ private fun AppWhitelistEditorDialog(
     onDelete: (() -> Unit)?,
     onSave: (WhitelistAppEntry, List<String>) -> Unit
 ) {
-    val navyMedium = Color(0xFF1A222C)
-    val accentOrange = Color(0xFFF5C438)
+    val navyMedium = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
+    val accentOrange = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
     var label by remember { mutableStateOf(initial.label) }
     var pkg by remember { mutableStateOf(initial.packageName) }
     var enabled by remember { mutableStateOf(initial.status == WhitelistCatalogIo.STATUS_ENABLED) }
@@ -1240,33 +1240,33 @@ private fun AppWhitelistEditorDialog(
             ) {
                 if (isNew && installedApps.isNotEmpty()) {
                     OutlinedButton(onClick = { pickInstalledMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("📱 Elegir app instalada en este equipo", color = Color.White, fontSize = 12.sp)
+                        Text("📱 Elegir app instalada en este equipo", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 12.sp)
                     }
                 }
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
-                    label = { Text("Nombre", color = Color.LightGray) },
+                    label = { Text("Nombre", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = pkg,
                     onValueChange = { pkg = it },
                     enabled = isNew,
-                    label = { Text("Package Name (ej: com.waze)", color = Color.LightGray) },
+                    label = { Text("Package Name (ej: com.waze)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = enabled, onCheckedChange = { enabled = it }, colors = CheckboxDefaults.colors(checkedColor = accentOrange))
-                    Text("Habilitada (dominios activos en Lista blanca)", color = Color.White, fontSize = 12.sp)
+                    Text("Habilitada (dominios activos en Lista blanca)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 12.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = noWeb, onCheckedChange = { noWeb = it }, colors = CheckboxDefaults.colors(checkedColor = accentOrange))
-                    Text("🚫 Sin web (bloquear WebView interno)", color = Color.White, fontSize = 12.sp)
+                    Text("🚫 Sin web (bloquear WebView interno)", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 12.sp)
                 }
                 OutlinedTextField(
                     value = allowText,
@@ -1274,7 +1274,7 @@ private fun AppWhitelistEditorDialog(
                     label = { Text("✅ Dominios permitidos (1 por línea)", color = Color(0xFF34D399)) },
                     minLines = 3,
                     maxLines = 6,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1283,7 +1283,7 @@ private fun AppWhitelistEditorDialog(
                     label = { Text("🚫 Dominios prohibidos (1 por línea)", color = Color(0xFFF87171)) },
                     minLines = 2,
                     maxLines = 5,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (errorMsg.isNotEmpty()) {
@@ -1321,11 +1321,11 @@ private fun AppWhitelistEditorDialog(
                     )
                     onSave(entry, allowRes.rejected.map { "${it.first} (${it.second})" })
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = Color(0xFF0E141B))
+                colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc)
             ) { Text("Guardar", fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar", color = Color.LightGray) }
+            TextButton(onClick = onDismiss) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) }
         }
     )
 }
@@ -1340,8 +1340,8 @@ private fun InstalledAppPickerDialog(
     onDismiss: () -> Unit,
     onPick: (com.ejemplo.locksuite.mdm.AppInfoData) -> Unit
 ) {
-    val navyMedium = Color(0xFF1A222C)
-    val accentOrange = Color(0xFFF5C438)
+    val navyMedium = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
+    val accentOrange = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
     var query by remember { mutableStateOf("") }
     val visible = remember(apps, query) {
         val q = query.trim()
@@ -1358,13 +1358,13 @@ private fun InstalledAppPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Buscar app...", color = Color.Gray) },
+                    placeholder = { Text("Buscar app...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (visible.isEmpty()) {
-                    Text("Ninguna app coincide.", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                    Text("Ninguna app coincide.", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 12.sp)
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -1373,19 +1373,19 @@ private fun InstalledAppPickerDialog(
                     items(visible, key = { it.packageName }) { app ->
                         Column(
                             modifier = Modifier.fillMaxWidth()
-                                .background(Color(0xFF0E141B), RoundedCornerShape(8.dp))
+                                .background(com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub, RoundedCornerShape(8.dp))
                                 .clickable { onPick(app) }
                                 .padding(10.dp)
                         ) {
-                            Text(app.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text(app.packageName, color = Color.White.copy(alpha = 0.55f), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                            Text(app.label, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text(app.packageName, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                         }
                     }
                 }
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = Color.LightGray) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) } }
     )
 }
 
@@ -1397,8 +1397,8 @@ private fun WhitelistBackupsDialog(
     onRestore: (DeviceWhitelistCatalog, WhitelistBackupStore.BackupMeta) -> Unit,
     onToast: (String) -> Unit
 ) {
-    val navyMedium = Color(0xFF1A222C)
-    val accentOrange = Color(0xFFF5C438)
+    val navyMedium = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
+    val accentOrange = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
     var backups by remember { mutableStateOf(backupStore.list()) }
     var onlyFavs by remember { mutableStateOf(false) }
     var noteEditing by remember { mutableStateOf<WhitelistBackupStore.BackupMeta?>(null) }
@@ -1415,9 +1415,9 @@ private fun WhitelistBackupsDialog(
                 OutlinedTextField(
                     value = noteDraft,
                     onValueChange = { noteDraft = it },
-                    placeholder = { Text("ej: Antes de agregar banco...", color = Color.Gray) },
+                    placeholder = { Text("ej: Antes de agregar banco...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -1429,10 +1429,10 @@ private fun WhitelistBackupsDialog(
                         backups = backupStore.list()
                         noteEditing = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = Color(0xFF0E141B))
+                    colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc)
                 ) { Text("Guardar", fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { noteEditing = null }) { Text("Cancelar", color = Color.LightGray) } }
+            dismissButton = { TextButton(onClick = { noteEditing = null }) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) } }
         )
     }
 
@@ -1452,16 +1452,16 @@ private fun WhitelistBackupsDialog(
                             backups = backupStore.list()
                             onToast("Copia guardada.")
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = Color(0xFF0E141B))
+                        colors = ButtonDefaults.buttonColors(containerColor = accentOrange, contentColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc)
                     ) { Text("💾 Guardar ahora", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onlyFavs = !onlyFavs }) {
                         Checkbox(checked = onlyFavs, onCheckedChange = { onlyFavs = it }, colors = CheckboxDefaults.colors(checkedColor = accentOrange))
-                        Text("⭐ Favs", color = Color.White, fontSize = 12.sp)
+                        Text("⭐ Favs", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 12.sp)
                     }
                 }
                 val visible = if (onlyFavs) backups.filter { it.favorite } else backups
                 if (visible.isEmpty()) {
-                    Text("Todavía no hay copias guardadas.", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                    Text("Todavía no hay copias guardadas.", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontSize = 12.sp)
                 } else {
                     Column(
                         modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -1469,18 +1469,18 @@ private fun WhitelistBackupsDialog(
                     ) {
                         visible.forEach { m ->
                             Column(
-                                modifier = Modifier.fillMaxWidth().background(Color(0xFF0E141B), RoundedCornerShape(10.dp)).padding(10.dp),
+                                modifier = Modifier.fillMaxWidth().background(com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub, RoundedCornerShape(10.dp)).padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     "${sdf.format(Date(m.createdAt))} · ${WhitelistBackupStore.describeReason(m.reason) { labels[it] }}",
-                                    color = Color.White,
+                                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp
                                 )
                                 Text(
                                     "${m.appCount} apps · +${m.globalAllow}/-${m.globalBlock} globales",
-                                    color = Color.White.copy(alpha = 0.65f),
+                                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                     fontSize = 11.sp
                                 )
                                 if (m.note.isNotBlank()) {
@@ -1525,8 +1525,8 @@ private fun AuditPickAppDialog(
     onDismiss: () -> Unit,
     onSelectApp: (WhitelistAppEntry) -> Unit
 ) {
-    val navyMedium = Color(0xFF1A222C)
-    val accentOrange = Color(0xFFF5C438)
+    val navyMedium = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface
+    val accentOrange = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
     var q by remember { mutableStateOf("") }
     val filtered = apps.filter {
         q.isBlank() || it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
@@ -1541,22 +1541,22 @@ private fun AuditPickAppDialog(
                 OutlinedTextField(
                     value = q,
                     onValueChange = { q = it },
-                    placeholder = { Text("Buscar app...", color = Color.Gray) },
+                    placeholder = { Text("Buscar app...", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accentOrange, focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     filtered.forEach { app ->
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .background(Color(0xFF0E141B), RoundedCornerShape(8.dp))
+                                .background(com.ejemplo.locksuite.ui.theme.lockSuiteColors().surfaceSub, RoundedCornerShape(8.dp))
                                 .clickable { onSelectApp(app) }
                                 .padding(10.dp)
                         ) {
                             Column {
-                                Text(app.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(app.packageName, color = Color.White.copy(alpha = 0.55f), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                                Text(app.label, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(app.packageName, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                             }
                         }
                     }
@@ -1564,6 +1564,6 @@ private fun AuditPickAppDialog(
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = Color.LightGray) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) } }
     )
 }

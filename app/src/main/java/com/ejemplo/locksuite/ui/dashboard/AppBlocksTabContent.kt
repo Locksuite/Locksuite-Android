@@ -608,7 +608,8 @@ fun AppBlocksTabContent(context: Context) {
             }
             if (!matchFilter) return@filter false
             if (normalizedQ.isEmpty()) return@filter true
-            normBlockText(card.name).contains(normalizedQ) ||
+            com.ejemplo.locksuite.util.AppSearchMatcher.matches(searchQuery, card.name, card.pkg) ||
+                normBlockText(card.name).contains(normalizedQ) ||
                 normBlockText(card.pkg).contains(normalizedQ) ||
                 normBlockText(card.desc).contains(normalizedQ) ||
                 card.altPkgs.any { normBlockText(it).contains(normalizedQ) } ||
@@ -631,20 +632,20 @@ fun AppBlocksTabContent(context: Context) {
                     onValueChange = { searchQuery = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("Buscar app, paquete o filtro…", color = Color.LightGray) },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Color(0xFFF5C438)) },
+                    placeholder = { Text("Buscar app, paquete o filtro…", color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted) },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Limpiar", tint = Color.LightGray)
+                                Icon(Icons.Filled.Close, contentDescription = "Limpiar", tint = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted)
                             }
                         }
                     },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFFF5C438),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        focusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                        unfocusedBorderColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line,
+                        focusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                        unfocusedTextColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink
                     )
                 )
                 FlowRow(
@@ -657,9 +658,9 @@ fun AppBlocksTabContent(context: Context) {
                             onClick = { filter = f },
                             label = { Text(f.label, fontSize = 12.sp) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFFF5C438),
-                                selectedLabelColor = Color(0xFF0F172A),
-                                containerColor = Color(0xFF1A222C),
+                                selectedContainerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
+                                selectedLabelColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().onAcc,
+                                containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface,
                                 labelColor = Color.White
                             )
                         )
@@ -671,8 +672,8 @@ fun AppBlocksTabContent(context: Context) {
         // Tarjeta maestra: Tiendas y Viajes Seguros con IA
         item(key = "ba_master") {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
-                border = BorderStroke(1.dp, Color(0xFFF5C438).copy(alpha = if (masterSafeShop) 0.55f else 0.2f)),
+                colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
+                border = BorderStroke(1.dp, com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc.copy(alpha = if (masterSafeShop) 0.55f else 0.2f)),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -686,13 +687,13 @@ fun AppBlocksTabContent(context: Context) {
                     Icon(
                         imageVector = Icons.Filled.Shield,
                         contentDescription = null,
-                        tint = Color(0xFFF5C438),
+                        tint = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc,
                         modifier = Modifier.size(28.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Tiendas y Viajes Seguros con IA",
-                            color = Color.White,
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
@@ -702,7 +703,7 @@ fun AppBlocksTabContent(context: Context) {
                             } else {
                                 "Maestro para ML, SHEIN, AliExpress, Amazon, Airbnb y Booking (~7 MB bajo demanda)."
                             },
-                            color = Color.LightGray,
+                            color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                             fontSize = 11.5.sp
                         )
                     }
@@ -713,8 +714,8 @@ fun AppBlocksTabContent(context: Context) {
                             refreshKey++
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF0F172A),
-                            checkedTrackColor = Color(0xFFF5C438)
+                            checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                            checkedTrackColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                         )
                     )
                 }
@@ -724,13 +725,13 @@ fun AppBlocksTabContent(context: Context) {
         if (filteredCards.isEmpty()) {
             item(key = "ba_empty") {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                    colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(
                         text = "Ninguna app coincide con el filtro.",
-                        color = Color.LightGray,
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 14.sp,
                         modifier = Modifier.padding(16.dp)
                     )
@@ -745,12 +746,12 @@ fun AppBlocksTabContent(context: Context) {
                 (card.internetBlock && st?.isInternetBlocked == true)
             val borderColor = when {
                 card.isBlockedCategory -> Color(0xFFEF4444).copy(alpha = 0.5f)
-                isActive -> Color(0xFFF5C438).copy(alpha = 0.45f)
+                isActive -> com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc.copy(alpha = 0.45f)
                 else -> Color.White.copy(alpha = 0.08f)
             }
 
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A222C)),
+                colors = CardDefaults.cardColors(containerColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().surface),
                 border = BorderStroke(1.dp, borderColor),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -803,7 +804,7 @@ fun AppBlocksTabContent(context: Context) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = card.name,
-                                color = Color.White,
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                                 maxLines = 1,
@@ -811,7 +812,7 @@ fun AppBlocksTabContent(context: Context) {
                             )
                             Text(
                                 text = targetPkg,
-                                color = Color.LightGray.copy(alpha = 0.78f),
+                                color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted.copy(alpha = 0.78f),
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 maxLines = 1,
@@ -838,14 +839,14 @@ fun AppBlocksTabContent(context: Context) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = card.desc,
-                        color = Color.LightGray,
+                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                         fontSize = 12.sp,
                         lineHeight = 16.sp
                     )
 
                     if (card.toggles.isNotEmpty() || card.internetBlock || ((card.quickSuspend || card.quickHide) && st != null)) {
                         Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        HorizontalDivider(color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().line)
                         Spacer(modifier = Modifier.height(6.dp))
                     }
 
@@ -859,7 +860,7 @@ fun AppBlocksTabContent(context: Context) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(text = t.label, color = Color.White, fontSize = 13.sp)
+                                    Text(text = t.label, color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink, fontSize = 13.sp)
                                     if (t.requiresMaster && !masterSafeShop) {
                                         Text(
                                             text = "Requiere activar el maestro IA arriba",
@@ -872,8 +873,8 @@ fun AppBlocksTabContent(context: Context) {
                                     checked = t.isChecked,
                                     onCheckedChange = t.onCheckedChange,
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFF0F172A),
-                                        checkedTrackColor = Color(0xFFF5C438)
+                                        checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                                        checkedTrackColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                                     )
                                 )
                             }
@@ -891,12 +892,12 @@ fun AppBlocksTabContent(context: Context) {
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     text = "Modo offline (dominios + datos móviles)",
-                                    color = Color.White,
+                                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                     fontSize = 13.sp
                                 )
                                 Text(
                                     text = if (st != null) "Corta internet para $targetPkg." else "Se activa al instalar la app.",
-                                    color = Color.LightGray,
+                                    color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().muted,
                                     fontSize = 11.sp
                                 )
                             }
@@ -907,8 +908,8 @@ fun AppBlocksTabContent(context: Context) {
                                     refreshKey++
                                 },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF0F172A),
-                                    checkedTrackColor = Color(0xFFF5C438)
+                                    checkedThumbColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
+                                    checkedTrackColor = com.ejemplo.locksuite.ui.theme.lockSuiteColors().acc
                                 )
                             )
                         }
@@ -933,7 +934,7 @@ fun AppBlocksTabContent(context: Context) {
                                 ) {
                                     Text(
                                         if (st.isSuspended) "Reactivar nativa" else "Suspender nativa",
-                                        color = Color.White,
+                                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                         fontSize = 12.sp
                                     )
                                 }
@@ -949,7 +950,7 @@ fun AppBlocksTabContent(context: Context) {
                                 ) {
                                     Text(
                                         if (st.isHidden) "Mostrar nativa" else "Ocultar nativa",
-                                        color = Color.White,
+                                        color = com.ejemplo.locksuite.ui.theme.lockSuiteColors().ink,
                                         fontSize = 12.sp
                                     )
                                 }
