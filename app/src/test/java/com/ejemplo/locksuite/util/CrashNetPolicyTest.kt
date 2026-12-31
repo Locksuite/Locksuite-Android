@@ -37,6 +37,14 @@ class CrashNetPolicyTest {
         assertFalse(CrashNetPolicy.isFatalVmError(NullPointerException()))
     }
 
+    @Test fun lasPrimerasFallasSeguidasNoSeLeAvisanAAndroid() {
+        // Avisar la segunda en un minuto deja a LockSuite congelada 5 minutos y sin VPN ni accesibilidad.
+        for (n in 1..CrashNetPolicy.MAX_QUIET_DEATHS) assertTrue(CrashNetPolicy.shouldDieQuietly(n))
+        // Si no para de fallar, que actúen los frenos de Android.
+        assertFalse(CrashNetPolicy.shouldDieQuietly(CrashNetPolicy.MAX_QUIET_DEATHS + 1))
+        assertTrue(CrashNetPolicy.MAX_QUIET_DEATHS >= 2)
+    }
+
     @Test fun ventanaDeDiezMinutos() {
         val now = 100 * 60_000L
         val marcas = listOf(now - 11 * 60_000L, now - 9 * 60_000L, now - 1_000L, now)

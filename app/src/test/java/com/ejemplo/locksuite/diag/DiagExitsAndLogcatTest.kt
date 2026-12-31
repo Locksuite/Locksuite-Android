@@ -30,6 +30,15 @@ class DiagExitsAndLogcatTest {
     }
 
     @Test
+    fun unaExcepcionNoSeConfundeConUnaSenal() {
+        val caidas = listOf(1_000_000L, 5_000_000L)
+        assertEquals(4, DiagExits.realReason(2, 1_000_300L, caidas))    // murió enseguida de la excepción
+        assertEquals(2, DiagExits.realReason(2, 1_060_000L, caidas))    // un minuto después: fue otra cosa
+        assertEquals(2, DiagExits.realReason(2, 1_000_300L, emptyList()))
+        assertEquals(3, DiagExits.realReason(3, 5_000_100L, caidas))    // lo que Android sí sabe no se toca
+    }
+
+    @Test
     fun describe_traeElNombreExacto_lasMemoriasYSanitiza() {
         val r = DiagExits.describe(exit(1, 3, desc = "killed by lmkd para luis@example.com"))
         assertTrue(r, r.contains("LOW_MEMORY"))

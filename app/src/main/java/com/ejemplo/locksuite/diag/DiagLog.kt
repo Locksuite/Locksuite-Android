@@ -152,6 +152,10 @@ object DiagLog {
         } catch (_: Throwable) { }
     }
 
+    /** A qué hora murió el proceso por una excepción, según el propio registro (lo que anotó [fatal]). */
+    internal fun crashTimes(): List<Long> =
+        DiagStore.readAll().filter { it.level == DiagEvent.LEVEL_FATAL && it.tag == "crash" }.map { it.at }
+
     // ── interruptor de la subida ─────────────────────────────────────────────────────
 
     fun isUploadEnabled(): Boolean = DiagStore.isEnabled()

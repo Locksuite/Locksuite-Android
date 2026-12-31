@@ -30,6 +30,23 @@ object CrashNetPolicy {
     const val MAX_BURST = 20
     const val BURST_WINDOW_MS = 10 * 60_000L
 
+    /**
+     * Cuántas veces seguidas, en [BURST_WINDOW_MS], se muere el proceso SIN avisarle a Android.
+     *
+     * Avisarle es lo que hace el manejador por omisión, y a la segunda falla en un minuto sale carísimo
+     * (`AppErrors.java`, igual de Android 7 a 16): muestra «LockSuite sigue fallando», deja el proceso
+     * congelado hasta que alguien toque el cartel o pasen 5 minutos, y después no vuelve a levantar la VPN
+     * ni la accesibilidad, que queda «zombi». Si el proceso muere sin avisar, Android lo levanta solo en
+     * segundos, cada vez con más espera.
+     *
+     * Pasado este tope sí se le avisa: si lo que falla siempre es la pantalla de inicio de LockSuite, sus
+     * frenos son lo único que evita que la reabra sin parar.
+     */
+    const val MAX_QUIET_DEATHS = 3
+
+    /** [deathsInWindow] cuenta también la de ahora. */
+    fun shouldDieQuietly(deathsInWindow: Int): Boolean = deathsInWindow <= MAX_QUIET_DEATHS
+
     fun shouldSwallow(
         isMainThread: Boolean,
         threadHasLooper: Boolean,

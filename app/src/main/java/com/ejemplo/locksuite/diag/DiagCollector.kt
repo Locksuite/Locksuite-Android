@@ -134,10 +134,11 @@ internal object DiagCollector {
     private fun readExits(ctx: Context, max: Int): List<DiagExits.Record> {
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
         val infos = am.getHistoricalProcessExitReasons(ctx.packageName, 0, max) ?: return emptyList()
+        val crashes = DiagLog.crashTimes()
         return infos.map { info ->
             val trace = if (info.reason == ApplicationExitInfo.REASON_ANR) readAnrHead(info) else null
             DiagExits.Record(
-                info.timestamp, info.reason, info.importance, info.status,
+                info.timestamp, DiagExits.realReason(info.reason, info.timestamp, crashes), info.importance, info.status,
                 info.pss, info.rss, info.description, trace
             )
         }

@@ -620,6 +620,15 @@ class LockSuiteApplication : Application(), Configuration.Provider {
                         } catch (_: Throwable) {}
                     }
                 } catch (_: Throwable) {}
+                val deaths = try {
+                    com.ejemplo.locksuite.util.CrashNetPolicy.countInWindow(
+                        com.ejemplo.locksuite.diag.DiagLog.crashTimes(), System.currentTimeMillis()
+                    )
+                } catch (_: Throwable) { 1 }
+                if (com.ejemplo.locksuite.util.CrashNetPolicy.shouldDieQuietly(deaths)) {
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                    kotlin.system.exitProcess(10)
+                }
                 defaultHandler?.uncaughtException(thread, throwable)
             }
         } catch (e: Throwable) {

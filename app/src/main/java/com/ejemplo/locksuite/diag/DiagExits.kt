@@ -35,6 +35,14 @@ object DiagExits {
         val trace: String?
     )
 
+    /**
+     * El motivo de verdad. Cuando una excepción mata a LockSuite el proceso se mata solo (ver
+     * `CrashNetPolicy.MAX_QUIET_DEATHS`) y Android anota una señal cualquiera; lo que pasó está en el
+     * registro, un instante antes ([crashTimes]).
+     */
+    fun realReason(code: Int, at: Long, crashTimes: List<Long>): Int =
+        if (code == 2 && crashTimes.any { at - it in -1_000L..5_000L }) 4 else code
+
     fun reasonName(code: Int): String = when (code) {
         0 -> "UNKNOWN"
         1 -> "EXIT_SELF"

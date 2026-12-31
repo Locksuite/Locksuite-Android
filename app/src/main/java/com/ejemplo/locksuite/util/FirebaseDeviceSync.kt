@@ -1414,7 +1414,10 @@ object FirebaseDeviceSync {
         if (exit.timestamp == lastExitInfoTimestamp) {
             lastExitInfoMap?.let { return it }
         }
-        val reasonStr = when (exit.reason) {
+        val reason = com.ejemplo.locksuite.diag.DiagExits.realReason(
+            exit.reason, exit.timestamp, com.ejemplo.locksuite.diag.DiagLog.crashTimes()
+        )
+        val reasonStr = when (reason) {
             android.app.ApplicationExitInfo.REASON_ANR -> "ANR"
             android.app.ApplicationExitInfo.REASON_CRASH -> "CRASH"
             android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
@@ -1426,7 +1429,7 @@ object FirebaseDeviceSync {
             android.app.ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
             android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
             android.app.ApplicationExitInfo.REASON_OTHER -> "OTHER"
-            else -> "REASON_${exit.reason}"
+            else -> "REASON_$reason"
         }
 
         var traceSnippet = ""
@@ -1455,9 +1458,9 @@ object FirebaseDeviceSync {
             }
         } catch (_: Throwable) { }
 
-        // Si ApplicationExitInfo no trajo traza (o falló el stream), consultar si
-        // LockSuiteApplication guardó una traza fatal antes de morir.
-        if (traceSnippet.isBlank()) {
+        // La traza de una excepción no la da Android: la guardó LockSuiteApplication antes de morir.
+        // Solo si este cierre fue por eso: si no, mostraba la de una falla vieja que no tenía nada que ver.
+        if (traceSnippet.isBlank() && reason == android.app.ApplicationExitInfo.REASON_CRASH) {
             try {
                 val saved = PrefsHelper.getMdmPrefs(context)
                     .getString("last_fatal_crash_trace", null)
