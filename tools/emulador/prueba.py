@@ -978,6 +978,7 @@ def apagar_su_inicio():
     # Android avisa 10 s después del primer cambio: en la última vuelta el aviso cae justo cuando la pantalla se está cerrando.
     for prendida in (pausa() + 3, 2, 9.5):
         antes, desde, t = pid_vivo(), hora_del_celular(), time.time()
+        cerrar_colgadas()
         control("launcher", "true")
         sh("input keyevent HOME")
         time.sleep(max(0, prendida - (time.time() - t)))
@@ -1067,34 +1068,50 @@ def accesibilidad_trabada():
     sh("input keyevent 82; wm dismiss-keyguard")
 
 
+def cerrar_colgadas():
+    """El emulador es lento: a veces se le cuelga la pantalla de inicio de Google, y su cartel tapa todo. No es lo que se mide."""
+    for app in set(re.findall(r"Application Not Responding: ([\w.]+)", sh("dumpsys window"))) - {PKG}:
+        dato("se había colgado y se la cierra", app)
+        sh(f"am force-stop {app}")
+
+
 def con_su_pantalla_adelante():
     """Se cierra con su pantalla de inicio adelante. Hasta que la vuelva a dibujar, Android no sabe qué ventanas hay: no puede esperar esa respuesta."""
     foco = lambda: " ".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys window")))
     dato("mantener ADB", control("keepadb"))   # el perfil estricto apaga la depuración USB
-    control("launcher", "true")
-    time.sleep(2)
-    for _ in range(3):
-        # El emulador es lento: a veces se le cuelga la pantalla de inicio de Google, y su cartel tapa todo. No es lo que se mide.
-        for app in set(re.findall(r"Application Not Responding: ([\w.]+)", sh("dumpsys window"))) - {PKG}:
-            dato("se había colgado y se la cierra", app)
-            sh(f"am force-stop {app}")
-        sh("input keyevent HOME")
-        time.sleep(3)
-        if "KosherLauncher" in foco():
-            break
-    if not ok("KosherLauncher" in foco(), "su pantalla de inicio está adelante", foco()):
-        return
     colgadas = len(caidas_guardadas("data_app_anr"))
-    tardo = []
-    for perfil in ("kosher_estricto", "base_minima"):   # al volver termina el perfil: ahí pregunta qué hay en pantalla
+    # Los perfiles apagan su pantalla de inicio: si la cierran a la mitad de uno, al volver lo termina y queda la de fábrica.
+    for titulo, orden, queda in (("", None, "KosherLauncher"), (" aplicando un perfil", ("cutprofile", "kosher_estricto", 150), "auncher"),
+                                 (" aplicando otro", ("cutprofile", "base_minima", 150), "auncher")):
+        control("launcher", "true")
+        time.sleep(2)
+        for _ in range(3):
+            cerrar_colgadas()
+            sh("input keyevent HOME")
+            time.sleep(3)
+            if "KosherLauncher" in foco():
+                break
+        if not ok("KosherLauncher" in foco(), f"su pantalla de inicio está adelante{titulo}", foco()):
+            continue
         viejo = pid_vivo()
-        control("cutprofile", perfil, 150)
+        if orden:
+            control(*orden)
+        else:
+            sh(f"su 0 kill -9 {viejo}")
         t = time.time()
-        while time.time() - t < 60 and (pid_vivo() in ("", viejo) or "KosherLauncher" not in foco()):
+        while time.time() - t < 60 and (pid_vivo() in ("", viejo) or queda not in foco()):
             time.sleep(0.2)
-        tardo.append(round(time.time() - t, 1))
-        time.sleep(20)   # lo que se toma Android para dar a alguien por colgado
-    ok(max(tardo) < 10, "se cierra con su pantalla adelante y la vuelve a mostrar enseguida (segundos)", tardo)
+        vuelve = round(time.time() - t, 1)
+        ok(vuelve < 10, f"se cierra con su pantalla adelante{titulo} y enseguida hay pantalla de inicio (segundos)", (vuelve, foco()[-90:]))
+        # El control remoto contesta desde el hilo de la pantalla: si ese hilo está frenado, tarda.
+        demoras = []
+        t = time.time()
+        while time.time() - t < 20:   # lo que se toma Android para dar a alguien por colgado
+            t1 = time.time()
+            estado()
+            demoras.append(round(time.time() - t1, 1))
+            time.sleep(1)
+        ok(max(demoras) < 4, f"y su pantalla no queda frenada{titulo} (segundos)", demoras)
     n = len(caidas_guardadas("data_app_anr"))
     ok(n == colgadas, "y no se cuelga al volver", (colgadas, n))
     control("launcher", "false")
@@ -1427,9 +1444,17 @@ def pantalla_roja():
             time.sleep(0.4)
         return None
 
-    dato("sin el permiso de ajustes", sh(f"pm revoke {PKG} android.permission.WRITE_SECURE_SETTINGS"))
+    tenia = "granted=true" in sh(f"dumpsys package {PKG} | grep WRITE_SECURE_SETTINGS")
+    dato("sin el permiso de ajustes (lo tenía)", (tenia, sh(f"pm revoke {PKG} android.permission.WRITE_SECURE_SETTINGS")))
     time.sleep(3)
     esperar(lambda s: s.get("tunnel") and s.get("acc"), 90)
+
+    def como_estaba():
+        sh(f"settings put secure enabled_accessibility_services {ACC}; settings put secure accessibility_enabled 1")
+        dato("la accesibilidad vuelve (segundos)", esperar(lambda s: s.get("acc"), 60))
+        if tenia:
+            dato("permiso de ajustes", sh(f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS"))
+            time.sleep(12)   # Android 7 guarda los permisos a los 10 s
     control("logout")   # con la sesión de administrador abierta no sale
     sh("input keyevent HOME")
     sh("settings put secure enabled_accessibility_services ''")
@@ -1437,8 +1462,7 @@ def pantalla_roja():
     if not ok(t is not None, "con la accesibilidad apagada sale la pantalla roja (segundos)", t if t is not None else actividad()):
         por_que_no_sale_la_roja()
         dato("esperando más, sale (segundos)", hasta(lambda: roja in actividad(), 120))
-        sh(f"settings put secure enabled_accessibility_services {ACC}; settings put secure accessibility_enabled 1; "
-           f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS")
+        como_estaba()
         return
     antes = cual()
     time.sleep(13)
@@ -1477,21 +1501,19 @@ def pantalla_roja():
         if not visto or visto[-1][1] != a:
             visto.append((round(14 - (fin - time.time()), 1), a))
         time.sleep(0.5)
-    dato("modo de audio y llamada", " ".join(re.findall(r"(?:mMode|- mode|mCallState)\b[^\n]{0,40}", sh("dumpsys audio; dumpsys telephony.registry"))[:4]))
-    if any(re.search("(?i)incall|dialer|telecom", a) for _, a in visto):
+    suena = " ".join(re.findall(r"(?:mMode|- mode|mCallState)\b[^\n]{0,40}", sh("dumpsys audio; dumpsys telephony.registry"))[:4])
+    dato("modo de audio y llamada", suena)
+    if "mCallState=1" in suena or any(re.search("(?i)incall|dialer|telecom", a) for _, a in visto):
         ok(roja not in visto[-1][1], "mientras suena una llamada no tapa el botón de atender", visto)
     else:
-        dato("la llamada no abrió la app de teléfono", visto)
+        dato("la llamada no entró", visto)
     dato("cortar la llamada", adb("emu", "gsm", "cancel", "5551234"))
     sh("input keyevent 224; input keyevent 82; wm dismiss-keyguard")
     t = hasta(lambda: roja in actividad(), 25)
     ok(t is not None, "cuando deja de sonar, vuelve (segundos)", t if t is not None else actividad())
-    sh(f"settings put secure enabled_accessibility_services {ACC}; settings put secure accessibility_enabled 1")
-    dato("la accesibilidad vuelve (segundos)", esperar(lambda s: s.get("acc"), 60))
+    como_estaba()
     t = hasta(lambda: roja not in actividad(), 20)
     ok(t is not None, "al volver la accesibilidad, se cierra sola (segundos)", t)
-    dato("permiso de ajustes", sh(f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS"))
-    time.sleep(12)   # Android 7 guarda los permisos a los 10 s
 
 
 def actualizacion():
@@ -1654,7 +1676,8 @@ if __name__ == "__main__":
     ]
     equipo = [
         ("App no permitida", app_no_permitida), ("Reinicio", reinicio), ("Reinicio con clave", reinicio_con_clave),
-        ("Se cura sola", se_cura_sola), ("Pantalla roja", pantalla_roja),
+        # Antes de las fallas: después de varias, Android 7 puede dejarla andando aunque figure apagada.
+        ("Pantalla roja", pantalla_roja), ("Se cura sola", se_cura_sola),
         ("Apagar su pantalla de inicio", apagar_su_inicio), ("Accesibilidad trabada", accesibilidad_trabada),
         ("Proceso mal nacido", mal_nacido),
         ("Con su pantalla adelante", con_su_pantalla_adelante), ("Perfil interrumpido", perfil_interrumpido),

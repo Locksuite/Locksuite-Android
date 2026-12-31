@@ -424,6 +424,9 @@ Las mismas pruebas con la versión publicada, en Android 11, para comparar:
 | Abrir algo sin ninguna red | Colgado 20 segundos | Avisa en el momento |
 | Cortar a LockSuite en la mitad de un perfil | Queda por la mitad. Si era el de gracia, sin vencimiento | Lo termina sola al volver |
 | Abrir Verificación Google cuando Android 11 dejó mal al proceso | Se cierra LockSuite entera, con el filtro | Se cierra esa ventana y nada más |
+| Leer la pantalla roja | Se arma de nuevo cada 5 segundos | Queda quieta |
+| Dejar el celular apoyado, con la pantalla roja y la pantalla apagada | La enciende a los 4 segundos | Queda apagada |
+| Una llamada mientras está la pantalla roja | Queda encima, no se puede atender | Aparece la llamada |
 | Memoria en reposo | 189 a 306 MB | 75 MB |
 
 - El propio sistema de pruebas tenía errores, también corregidos: en el panel, la primera falla tapaba a las demás.
