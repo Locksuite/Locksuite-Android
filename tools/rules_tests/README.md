@@ -45,18 +45,22 @@ npm test
 Tiene que terminar con `TODAS VERDES (137)` y código 0. Cualquier `✗ ROJO` es un
 cambio de reglas que rompe algo: no se despliega hasta entender por qué.
 
-> ⚠️ **Estado al 9/11/2026:** las 90 comprobaciones corrieron SOLO en el evaluador sin emulador
-> (abajo), no en el emulador real. Hasta que alguien corra `npm test` con el emulador, las
-> reglas de B.113 están verificadas contra la documentación de RTDB, no contra la base.
+Lo mismo sin instalar `firebase-tools` (baja el emulador oficial y lo corre directo; anda en el contenedor de
+las sesiones de IA y tarda unos 10 segundos):
+
+```bash
+bash tools/rules_tests/directo.sh
+```
+
+> **Estado al 31/12/2026: 137 verdes en el emulador oficial** (4.11.2), que es el que manda. Ahí solo consta
+> que hubieran corrido las primeras 44 (22/9, B.73): las de `diag:` (B.110), B.113, B.131, B.132, B.135 y
+> B.173 habían pasado nada más que por el evaluador hecho a mano (`offline/`, abajo), que dio lo mismo.
+> Contraprueba en el mismo emulador: con las reglas publicadas antes (`24bfa7d`) salen 5 en rojo, las de
+> B.173; con las de `cbdaa32`, 42; con las de `fd76ccc`, 59.
 >
-> **Estado al 30/12/2026:** 137 verdes con las dos lecturas del evaluador sin emulador; tampoco esta vez hubo
-> emulador. Había 3 en rojo que NO eran de las reglas: las de B.135 usaban la sesión `devA` después de que la
-> misma prueba re-vincula D1 a `devA2`. Las de B.131 tenían el mismo descuido y daban verde sin probar nada.
-> Con las reglas anteriores (`git show 24bfa7d:admin-backend/database.rules.json`) salen 5 en rojo, las de B.173.
->
-> ⚠️ Las 11 comprobaciones `diag:` (B.110) se escribieron en un contenedor **sin emulador**:
-> nunca corrieron de verdad. Si alguna sale en rojo, el que manda es el emulador, no esta
-> nota: corregí la regla (`deviceDiag` en `database.rules.json`) o la comprobación, y avisá.
+> En la misma fecha se corrigieron 3 comprobaciones que daban rojo sin que fuera culpa de las reglas (las de
+> B.135 usaban la sesión `devA` después de que la misma prueba re-vincula D1 a `devA2`) y las de B.131, que
+> tenían el mismo descuido y daban verde sin probar nada.
 
 `emulator_start.rules.json` solo sirve para que el emulador arranque (niega todo); la
 prueba carga las reglas de verdad sola, desde `admin-backend/database.rules.json`.
@@ -78,7 +82,7 @@ verificador del PIN y podía ponerse a sí mismo en `trustedAdmins`. Con las reg
 
 ## Sin emulador: `offline/` (9/11/2026)
 
-Si no hay Java ni red para instalar `firebase-tools` (como en el contenedor de las sesiones de IA):
+Solo si no hay Java o no hay red (`directo.sh` es mejor):
 
 ```bash
 cd tools/rules_tests
