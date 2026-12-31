@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ejemplo.locksuite.mdm.GoogleVerificationPolicy
 import com.ejemplo.locksuite.mdm.Layer3Audit
+import com.ejemplo.locksuite.util.WebCookies
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -310,7 +311,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     // Timeout de inactividad: cierra la ventana tras 30 minutos (sin borrar la sesión guardada)
     private val safetyTimeoutRunnable = Runnable {
         if (!isFinishing && !isDestroyed) {
-            flushWebCookies()
+            WebCookies.save()
             Toast.makeText(this, "Sesión inactiva cerrada (tu cuenta sigue guardada)", Toast.LENGTH_SHORT).show()
             finish()
         }
@@ -319,13 +320,6 @@ class GoogleVerificationActivity : ComponentActivity() {
     private fun resetSafetyTimeout() {
         mainHandler.removeCallbacks(safetyTimeoutRunnable)
         mainHandler.postDelayed(safetyTimeoutRunnable, SAFETY_TIMEOUT_MS)
-    }
-
-    private fun flushWebCookies() {
-        try {
-            CookieManager.getInstance().flush()
-        } catch (_: Throwable) {
-        }
     }
 
     private fun refreshSessionState() {
@@ -390,7 +384,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                         if (wv != null && wv.canGoBack()) {
                             wv.goBack()
                         } else {
-                            flushWebCookies()
+                            WebCookies.save()
                             refreshSessionState()
                             lastBlockedUrl.value = null
                             mode.value = Mode.MENU
@@ -445,7 +439,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                         },
                         onDismissBlockedBanner = { lastBlockedUrl.value = null },
                         onClose = {
-                            flushWebCookies()
+                            WebCookies.save()
                             finish()
                         },
                         onStartScan = {
@@ -454,7 +448,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                             mode.value = Mode.SCAN
                         },
                         onBackToMenu = {
-                            flushWebCookies()
+                            WebCookies.save()
                             refreshSessionState()
                             lastBlockedUrl.value = null
                             mode.value = Mode.MENU
@@ -478,7 +472,7 @@ class GoogleVerificationActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        flushWebCookies()
+        WebCookies.save()
         super.onPause()
     }
 
@@ -573,7 +567,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         try {
             activeWebView?.clearHistory()
             val cookies = CookieManager.getInstance()
-            cookies.removeAllCookies { cookies.flush() }
+            cookies.removeAllCookies { WebCookies.save() }
             WebStorage.getInstance().deleteAllData()
         } catch (_: Throwable) {
         }
@@ -583,7 +577,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         cancelCompleteReturn()
         mainHandler.removeCallbacksAndMessages(null)
         clearPendingVideoPermissionRequest()
-        flushWebCookies()
+        WebCookies.save()
         activeWebView?.let { destroyWebView(it, removeFromParent = true) }
         activeWebView = null
         super.onDestroy()
@@ -626,14 +620,14 @@ class GoogleVerificationActivity : ComponentActivity() {
         override fun onWebViewReleased(webView: WebView) {
             if (activeWebView === webView) activeWebView = null
             clearPendingVideoPermissionRequest()
-            flushWebCookies()
+            WebCookies.save()
             refreshSessionState()
             destroyWebView(webView)
         }
 
         override fun onPageLoaded(url: String?) {
             resetSafetyTimeout()
-            flushWebCookies()
+            WebCookies.save()
             refreshSessionState()
         }
 
@@ -641,7 +635,7 @@ class GoogleVerificationActivity : ComponentActivity() {
             // Lo pueden avisar shouldOverrideUrlLoading y onPageFinished de la misma página.
             if (verificationCompleted) return
             verificationCompleted = true
-            flushWebCookies()
+            WebCookies.save()
             refreshSessionState()
             audit("verificación terminada", blocked = false)
             Toast.makeText(this@GoogleVerificationActivity, "✅ Verificación de Google completada", Toast.LENGTH_LONG).show()
@@ -735,7 +729,7 @@ class GoogleVerificationActivity : ComponentActivity() {
                     wv?.loadUrl("about:blank")
                 } catch (_: Exception) {
                 }
-                flushWebCookies()
+                WebCookies.save()
                 refreshSessionState()
                 mode.value = Mode.MENU
             }
@@ -849,7 +843,7 @@ class GoogleVerificationActivity : ComponentActivity() {
         }
 
         override fun onCloseRequested() {
-            flushWebCookies()
+            WebCookies.save()
             refreshSessionState()
             lastBlockedUrl.value = null
             mode.value = Mode.MENU

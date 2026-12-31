@@ -941,6 +941,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         }
 
         instance = this
+        awaitWindowList()
 
         // Resolver ya las señales que dependen del equipo y del idioma (componente de
         // la pantalla de Accesibilidad y su título localizado). Ver
@@ -1891,7 +1892,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     private fun activeWindowId(): Int = try {
-        windows.firstOrNull { it.isActive }?.id ?: -1
+        windowList().firstOrNull { it.isActive }?.id ?: -1
     } catch (_: Exception) {
         -1
     }
@@ -1917,7 +1918,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             frozenGuard.startLook()
             if (!cachedScreenInteractive) return@guard
             val pkgs = LinkedHashSet<String>(4)
-            for (w in windows.sortedBy { it.isFocused }) {
+            for (w in windowList().sortedBy { it.isFocused }) {
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = rootOf(w) ?: continue
                 root.packageName?.toString()?.let { pkgs.add(it) }
@@ -1934,10 +1935,41 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     }
 
     // ──────────────────────────────────────────────
+    // La lista de ventanas (31/12/2026, B.173)
+    //
+    // Al enlazarse el servicio Android todavía no la tiene: la arma cuando alguna ventana agarra el foco, y
+    // hasta entonces cada `getWindows()` espera 5 s y vuelve vacío (de Android 7 a 16). Si LockSuite se
+    // reinició con una pantalla suya adelante, esa ventana la tiene que dibujar este mismo hilo: se esperaba
+    // a sí mismo 5 s por pregunta, hasta que Android lo cerraba por colgado y volvía a empezar.
+    // Por eso la primera vez la espera otro hilo, y acá SIEMPRE se pide por [windowList], nunca con `windows`.
+    // ──────────────────────────────────────────────
+    @Volatile private var windowListReady = false
+
+    /** Las ventanas que hay en pantalla. Vacía mientras Android no tenga la lista. */
+    private fun windowList(): List<AccessibilityWindowInfo> = if (windowListReady) windows else emptyList()
+
+    /** Cuando Android tiene la lista, se mira lo que ya estaba en pantalla antes de que LockSuite volviera. */
+    private fun awaitWindowList() {
+        windowListReady = false
+        Thread({
+            while (instance === this && !windowListReady) {
+                val askedAt = SystemClock.uptimeMillis()
+                val list = try { windows } catch (_: Exception) { emptyList() }
+                if (list.isNotEmpty()) {
+                    windowListReady = true
+                    mainHandler.post(frozenLookRunnable)
+                } else if (SystemClock.uptimeMillis() - askedAt < 1_000L) {
+                    Thread.sleep(5_000L)   // contestó «vacía» sin esperar: no insistir en el acto
+                }
+            }
+        }, "LockSuiteVentanas").start()
+    }
+
+    // ──────────────────────────────────────────────
     // Búsqueda multi-ventana (split-screen / PiP / ventanas libres)
     // ──────────────────────────────────────────────
     private fun hasNoInteractiveWindows(): Boolean = try {
-        windows.isEmpty()
+        windowList().isEmpty()
     } catch (_: Exception) {
         true
     }
@@ -1954,7 +1986,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
     ): Pair<AccessibilityNodeInfo, Boolean>? {
         if (pkgs.isEmpty()) return null
         try {
-            val winList = windows
+            val winList = windowList()
             if (requireMultiAppWindow) {
                 var appWindows = 0
                 for (w in winList) {
@@ -4050,7 +4082,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
             }
         }
         try {
-            for (w in windows) {
+            for (w in windowList()) {
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION &&
                     w.type != AccessibilityWindowInfo.TYPE_SYSTEM
                 ) continue
@@ -5993,7 +6025,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      */
     private fun describeFrontApp(): Pair<String, Boolean>? {
         try {
-            for (w in windows) {
+            for (w in windowList()) {
                 val tipo = w.type
                 if (tipo == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
                     tipo == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
@@ -6128,7 +6160,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
      */
     private fun findPlayStoreRoot(): AccessibilityNodeInfo? {
         try {
-            for (window in windows) {
+            for (window in windowList()) {
                 val windowRoot = rootOf(window) ?: continue
                 if (windowRoot.packageName?.toString() == PKG_PLAY_STORE) return windowRoot
                 windowRoot.recycle()
@@ -6943,7 +6975,7 @@ class LockSuiteAccessibilityService : AccessibilityService() {
         var focusedVendingHeight = Int.MAX_VALUE
         var vendingWindowCount = 0
         try {
-            val winList = windows
+            val winList = windowList()
             for (w in winList) {
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val wRoot = try { rootOf(w) } catch (_: Exception) { null } ?: continue

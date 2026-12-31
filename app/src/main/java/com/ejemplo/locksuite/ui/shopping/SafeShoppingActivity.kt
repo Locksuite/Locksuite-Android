@@ -98,6 +98,7 @@ import com.ejemplo.locksuite.mdm.SafeShoppingStore
 import com.ejemplo.locksuite.shopping.BodyCensorEngine
 import com.ejemplo.locksuite.shopping.SafeShoppingImageInterceptor
 import com.ejemplo.locksuite.shopping.SafeShoppingModelManager
+import com.ejemplo.locksuite.util.WebCookies
 import java.io.ByteArrayInputStream
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -269,7 +270,7 @@ abstract class SafeShoppingActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        flushCookies()
+        WebCookies.save()
         super.onPause()
     }
 
@@ -280,7 +281,7 @@ abstract class SafeShoppingActivity : ComponentActivity() {
             } catch (_: Throwable) {}
             stateReceiverRegistered = false
         }
-        flushCookies()
+        WebCookies.save()
         closePopup()
         activeWebView?.let { destroyWebView(it, removeFromParent = true) }
         activeWebView = null
@@ -446,18 +447,12 @@ abstract class SafeShoppingActivity : ComponentActivity() {
         return SafeShoppingPolicy.homeUrlForCountry(store, cc)
     }
 
-    private fun flushCookies() {
-        try {
-            CookieManager.getInstance().flush()
-        } catch (_: Throwable) {}
-    }
-
     private fun signOutStore() {
         try {
             activeWebView?.stopLoading()
             activeWebView?.clearHistory()
             val cm = CookieManager.getInstance()
-            cm.removeAllCookies { cm.flush() }
+            cm.removeAllCookies { WebCookies.save() }
             WebStorage.getInstance().deleteAllData()
             activeWebView?.loadUrl(startUrl())
             Toast.makeText(this, "Sesión cerrada en ${store.displayName}", Toast.LENGTH_SHORT).show()
@@ -1053,7 +1048,7 @@ abstract class SafeShoppingActivity : ComponentActivity() {
                 try { view?.evaluateJavascript(CLEANUP_JS, null) } catch (_: Throwable) {}
                 canGoBack = view?.canGoBack() == true
                 pageProgress = 1f
-                flushCookies()
+                WebCookies.save()
             }
 
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {

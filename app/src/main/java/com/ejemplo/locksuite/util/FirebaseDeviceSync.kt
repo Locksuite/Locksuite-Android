@@ -872,6 +872,9 @@ object FirebaseDeviceSync {
 
     fun syncDeviceInfo(context: Context) {
         if (isSyncBlocked(context)) return
+        // Enumera todas las apps y arma ~80 campos: desde la pantalla (un interruptor del panel) va por la
+        // cola, que además junta varios cambios seguidos en uno solo.
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return requestSync(context)
         val policyManager = PolicyManager(context)
         val tempInstall = com.ejemplo.locksuite.mdm.TempInstallWindowManager.statusForSync(context)
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
@@ -2940,10 +2943,11 @@ object FirebaseDeviceSync {
     private val signInGate = SignInGate(
         isSignedIn = { FirebaseAuth.getInstance().currentUser != null },
         startSignIn = { done ->
-            // Requiere Anonymous Auth habilitado en Firebase Console.
+            // Requiere Anonymous Auth habilitado en Firebase Console. Las acciones que esperan corren en el
+            // hilo que avisa: sin ejecutor era el de la pantalla, y una sincronización completa lo frenaba.
             FirebaseAuth.getInstance().signInAnonymously()
-                .addOnSuccessListener { done(true) }
-                .addOnFailureListener { e ->
+                .addOnSuccessListener(syncCallbackExecutor) { done(true) }
+                .addOnFailureListener(syncCallbackExecutor) { e ->
                     // Loguear el error real para facilitar el diagnóstico
                     android.util.Log.e("FirebaseDeviceSync", "signInAnonymously falló: ${e.message}", e)
                     done(false)
