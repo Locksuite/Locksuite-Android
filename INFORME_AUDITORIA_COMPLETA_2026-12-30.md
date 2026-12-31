@@ -240,7 +240,7 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **7.11 — La barra de brillo solo aclaraba esa pantalla** y al salir volvía como antes. Ahora cambia el brillo de verdad y se puede dejar en automático.
 
-**7.12 — Textos:** códigos internos que aparecían en la lista de respaldos y una instrucción vieja sobre la cuenta de Google.
+**7.12 — Textos y detalles a la vista:** códigos internos que aparecían en la lista de respaldos y una instrucción vieja sobre la cuenta de Google. En la Tienda, buscar algo que no existe decía «Todavía no hay apps para mostrar», como si estuviera vacía: ahora dice que no hay ninguna app con ese nombre. En la pestaña DNS casi no se leían los botones de tiempo (1m, 15m, 30m, 1h), y tampoco los de estilo de la marca de agua. Corregido.
 
 **7.13 — Órdenes del panel a varias apps se cortaban en la primera falla.** Las que venían después quedaban sin tocar. Ahora se aplican todas y el panel dice cuáles no se pudieron.
 
@@ -300,7 +300,7 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **9.9 — La huella de seguridad del QR de alta se tomaba del primer celular de la lista, sin revisar.** Ahora se usa la de la mayoría y se verifica su formato.
 
-**9.10 — App de administración:** salía un cartel de «bloqueado» por cada imagen. Ahora sale uno solo, cuando lo bloqueado es la página.
+**9.10 — App de administración:** salía un cartel de «bloqueado» por cada imagen. Ahora sale uno solo, cuando lo bloqueado es la página. Esta app no se actualiza sola: para tener el arreglo hay que bajarla de nuevo (`LockSuite_Admin.apk`) e instalarla encima.
 
 **9.11 — El diagnóstico mostraba el detalle de una falla vieja** al lado de cualquier cierre, aunque no tuviera nada que ver. Ahora aparece solo si el cierre fue por esa falla.
 

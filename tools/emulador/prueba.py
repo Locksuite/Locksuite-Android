@@ -293,7 +293,8 @@ def pausa():
 
 
 def hay_wifi():
-    return "wlan0" in sh("ls /sys/class/net")   # el emulador de Android 7 no tiene
+    """El emulador de Android 7 no tiene Wi-Fi, o tiene la placa y no se conecta nunca: ahí se prueba con los datos."""
+    return BASE["wifi"] if "wifi" in BASE else "wlan0" in sh("ls /sys/class/net")
 
 
 def por_donde_sale():
@@ -313,6 +314,8 @@ def usar_el_wifi():
     dato("red por la que sale (al empezar, después de pedirle el Wi-Fi)", (antes, por_donde_sale()))
     if hay_wifi() and por_donde_sale() != "wlan0":
         dato("el Wi-Fi según Android", sh("cmd wifi status | head -20; dumpsys wifi | grep -m3 -iE 'mNetworkInfo|Wi-Fi is'"))
+    BASE["wifi"] = por_donde_sale() == "wlan0"
+    ok(BASE["wifi"] or API < 28, "el Wi-Fi del emulador se conecta (en Android 7 no hace falta)")
 
 
 def cambios_de_red(vueltas=3):
@@ -1067,10 +1070,18 @@ def accesibilidad_trabada():
 def con_su_pantalla_adelante():
     """Se cierra con su pantalla de inicio adelante. Hasta que la vuelva a dibujar, Android no sabe qué ventanas hay: no puede esperar esa respuesta."""
     foco = lambda: " ".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys window")))
+    dato("mantener ADB", control("keepadb"))   # el perfil estricto apaga la depuración USB
     control("launcher", "true")
     time.sleep(2)
-    sh("input keyevent HOME")
-    time.sleep(3)
+    for _ in range(3):
+        # El emulador es lento: a veces se le cuelga la pantalla de inicio de Google, y su cartel tapa todo. No es lo que se mide.
+        for app in set(re.findall(r"Application Not Responding: ([\w.]+)", sh("dumpsys window"))) - {PKG}:
+            dato("se había colgado y se la cierra", app)
+            sh(f"am force-stop {app}")
+        sh("input keyevent HOME")
+        time.sleep(3)
+        if "KosherLauncher" in foco():
+            break
     if not ok("KosherLauncher" in foco(), "su pantalla de inicio está adelante", foco()):
         return
     colgadas = len(caidas_guardadas("data_app_anr"))
@@ -1387,6 +1398,21 @@ def se_cura_sola():
     ok(t is not None, "si la apagan, LockSuite la vuelve a prender (segundos)", t)
 
 
+def por_que_no_sale_la_roja():
+    """Qué sabe LockSuite de su accesibilidad, qué sabe Android, y en qué anda el hilo que la vigila."""
+    dato("estado", estado())
+    dato("ajustes y permiso", sh("settings get secure enabled_accessibility_services; settings get secure accessibility_enabled; "
+                                 f"dumpsys package {PKG} | grep WRITE_SECURE; dumpsys power | grep -E 'mWakefulness=|Display Power'").split("\n"))
+    dato("audio y teléfono", re.findall(r"(?:mMode|- mode|mCallState)\b[^\n]{0,40}", sh("dumpsys audio; dumpsys telephony.registry"))[:4])
+    print("\n".join("        " + l[:200] for l in sh("dumpsys accessibility").splitlines()[:30]))
+    print("\n".join("        " + l[:220] for l in control("diag", "25").splitlines()))
+    pilas = sh(f"su 0 kill -3 {pid_vivo()}; sleep 3; su 0 sh -c 'cat $(ls -t /data/anr/* | head -1)'")
+    for hilo in ("main", "WatchdogBg"):
+        m = re.search(rf'^"{hilo}" .*?(?=^\n|^$)', pilas, re.S | re.M)
+        print("\n".join("        " + l[:180] for l in (m.group(0).splitlines()[:30] if m else [f"sin la pila de {hilo}"])))
+    print("\n".join("        " + l[:220] for l in sh(f"logcat -d -v time --pid={pid_vivo()} | tail -40").splitlines()))
+
+
 def pantalla_roja():
     """Con la accesibilidad apagada y sin permiso para volver a prenderla: tapa el celular, pero no molesta donde no debe."""
     roja = "BlockAccessibilityActivity"
@@ -1409,6 +1435,10 @@ def pantalla_roja():
     sh("settings put secure enabled_accessibility_services ''")
     t = hasta(lambda: roja in actividad(), 40)
     if not ok(t is not None, "con la accesibilidad apagada sale la pantalla roja (segundos)", t if t is not None else actividad()):
+        por_que_no_sale_la_roja()
+        dato("esperando más, sale (segundos)", hasta(lambda: roja in actividad(), 120))
+        sh(f"settings put secure enabled_accessibility_services {ACC}; settings put secure accessibility_enabled 1; "
+           f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS")
         return
     antes = cual()
     time.sleep(13)

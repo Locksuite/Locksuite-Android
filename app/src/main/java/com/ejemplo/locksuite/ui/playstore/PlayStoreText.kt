@@ -17,6 +17,7 @@ object PlayStoreText {
         CLOSED_BODY,
         CLOSED_UPDATES_ONLY,
         EMPTY,
+        NO_MATCHES,
         INSTALL,
         UPDATE,
         UPDATE_ALL_FMT,
@@ -124,6 +125,7 @@ object PlayStoreText {
         Key.CLOSED_BODY -> "Tu administrador no la habilitó en este equipo."
         Key.CLOSED_UPDATES_ONLY -> "Modo cerrada · solo actualizaciones de apps instaladas."
         Key.EMPTY -> "Todavía no hay apps para mostrar."
+        Key.NO_MATCHES -> "No hay ninguna app con ese nombre."
         Key.INSTALL -> "Instalar"
         Key.UPDATE -> "Actualizar"
         Key.UPDATE_ALL_FMT -> "Actualizar todas (%d)"
@@ -210,6 +212,7 @@ object PlayStoreText {
         Key.CLOSED_BODY -> "Your administrator has not turned it on for this device."
         Key.CLOSED_UPDATES_ONLY -> "Closed mode · updates only for installed apps."
         Key.EMPTY -> "There are no apps to show yet."
+        Key.NO_MATCHES -> "No app matches that name."
         Key.INSTALL -> "Install"
         Key.UPDATE -> "Update"
         Key.UPDATE_ALL_FMT -> "Update all (%d)"
@@ -296,6 +299,7 @@ object PlayStoreText {
         Key.CLOSED_BODY -> "המנהל לא הפעיל אותה במכשיר הזה."
         Key.CLOSED_UPDATES_ONLY -> "מצב סגור · עדכונים לאפליקציות מותקנות בלבד."
         Key.EMPTY -> "עדיין אין אפליקציות להצגה."
+        Key.NO_MATCHES -> "אין אפליקציה בשם הזה."
         Key.INSTALL -> "התקנה"
         Key.UPDATE -> "עדכון"
         Key.UPDATE_ALL_FMT -> "עדכן הכל (%d)"

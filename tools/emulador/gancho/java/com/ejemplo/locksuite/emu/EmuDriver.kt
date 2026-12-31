@@ -80,9 +80,10 @@ class EmuDriver : BroadcastReceiver() {
             busy = null
         }, "EmuDriver")
         worker.start()
-        // Lo corto se contesta en el momento; lo largo se consulta después con `state`.
+        // Lo corto se contesta en el momento; lo largo se consulta después con `state`. Android da 10 s en total, y el
+        // hilo de la pantalla puede haber estado 5 esperando a una app colgada antes de llegar acá.
         Thread {
-            worker.join(6_000L)
+            worker.join(3_000L)
             pending.setResultData(if (worker.isAlive) "EN_CURSO" else last)
             pending.finish()
         }.start()

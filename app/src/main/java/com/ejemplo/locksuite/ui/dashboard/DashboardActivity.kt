@@ -1620,7 +1620,12 @@ fun PoliciesTabContent(
                                                 com.ejemplo.locksuite.service.WatermarkService.refresh(context)
                                                 refreshKey++
                                             },
-                                            label = { Text(label, fontSize = 11.sp) }
+                                            label = { Text(label, fontSize = 11.sp) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                labelColor = Color.White.copy(alpha = 0.85f),
+                                                selectedContainerColor = Color(0xFFF5C438),
+                                                selectedLabelColor = Color(0xFF0E141B)
+                                            )
                                         )
                                     }
                                 }
@@ -1639,7 +1644,12 @@ fun PoliciesTabContent(
                                                 com.ejemplo.locksuite.service.WatermarkService.refresh(context)
                                                 refreshKey++
                                             },
-                                            label = { Text(label, fontSize = 10.sp) }
+                                            label = { Text(label, fontSize = 10.sp) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                labelColor = Color.White.copy(alpha = 0.85f),
+                                                selectedContainerColor = Color(0xFFF5C438),
+                                                selectedLabelColor = Color(0xFF0E141B)
+                                            )
                                         )
                                     }
                                 }
@@ -3755,7 +3765,7 @@ fun ServicesTabContent(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Servicio de Accesibilidad", color = Color.White, fontSize = 14.sp)
+                                Text("Servicio de Accesibilidad", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Box(
                                     modifier = Modifier
@@ -3826,7 +3836,7 @@ fun ServicesTabContent(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Filtrado de Red (VPN DNS)", color = Color.White, fontSize = 14.sp)
+                                Text("Filtrado de Red (VPN DNS)", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Box(
                                     modifier = Modifier
@@ -4312,9 +4322,9 @@ fun DnsActivityTabContent(context: Context) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Forzar bloqueo/permiso le gana a cualquier otra configuracion " +
+                    "Forzar bloqueo/permiso le gana a cualquier otra configuración " +
                     "(WebView, AdBlocker, etc.). Bloquear/Permitir normal solo aplica " +
-                    "si ninguna otra politica ya decide sobre ese dominio.",
+                    "si ninguna otra política ya decide sobre ese dominio.",
                     color = Color.White.copy(alpha = 0.6f),
                     fontSize = 11.sp
                 )
@@ -4404,6 +4414,7 @@ fun DnsActivityTabContent(context: Context) {
                         onClick = { windowMinutes = minutes; refreshKey++ },
                         label = { Text(if (minutes == 60) "1h" else "${minutes}m") },
                         colors = FilterChipDefaults.filterChipColors(
+                            labelColor = Color.White.copy(alpha = 0.85f),
                             selectedContainerColor = Color(0xFFFF6D00),
                             selectedLabelColor = Color.White
                         )
@@ -4431,7 +4442,7 @@ fun DnsActivityTabContent(context: Context) {
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                "${activity.size} dominios en los ultimos ${if (windowMinutes == 60) "60 min" else "$windowMinutes min"}",
+                "${activity.size} dominios en los últimos ${if (windowMinutes == 60) "60 min" else "$windowMinutes min"}",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
@@ -4443,8 +4454,8 @@ fun DnsActivityTabContent(context: Context) {
             item {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        "Sin actividad DNS en esta ventana de tiempo.\n" +
-                        "Abri una app y volve aca para ver sus dominios.",
+                        if (searchQuery.isNotBlank()) "Ningún dominio coincide con la búsqueda."
+                        else "Sin actividad DNS en esta ventana de tiempo.\nAbrí una app y volvé acá para ver sus dominios.",
                         textAlign = TextAlign.Center,
                         color = Color.Gray
                     )

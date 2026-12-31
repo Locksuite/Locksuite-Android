@@ -1490,7 +1490,7 @@ private fun WhitelistBackupsDialog(
                                     TextButton(onClick = {
                                         backupStore.setFavorite(m.id, !m.favorite)
                                         backups = backupStore.list()
-                                    }) { Text(if (m.favorite) "⭐" else "☆", fontSize = 14.sp) }
+                                    }) { Text(if (m.favorite) "⭐" else "☆", color = accentOrange, fontSize = 14.sp) }
                                     TextButton(onClick = {
                                         noteDraft = m.note
                                         noteEditing = m

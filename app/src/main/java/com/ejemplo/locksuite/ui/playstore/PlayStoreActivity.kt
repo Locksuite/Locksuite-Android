@@ -1053,7 +1053,7 @@ class PlayStoreActivity : Activity() {
         }
 
         if (visibleRows.isEmpty()) {
-            showMessage(PlayStoreText.Key.EMPTY, null)
+            showMessage(if (s.rows.isEmpty()) PlayStoreText.Key.EMPTY else PlayStoreText.Key.NO_MATCHES, null)
             return
         }
 
