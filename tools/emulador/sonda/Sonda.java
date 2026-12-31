@@ -177,21 +177,30 @@ public class Sonda {
         System.exit(0);
     }
 
-    /** Mantiene abierta UNA conexión que no pasa por la VPN y avisa si se corta. */
+    /**
+     * Usa UNA sola conexión, que no pasa por la VPN, para un pedido cada segundo y medio, y avisa si se corta.
+     * Abierta y callada no sirve: el servidor la cierra solo a los 10 s.
+     */
     static void hold(String host, int port, int seconds) throws Exception {
         long t0 = SystemClock.elapsedRealtime();
+        int answers = 0;
         try (Socket s = new Socket()) {
             s.connect(new InetSocketAddress(InetAddress.getByName(host), port), 8000);
-            s.setSoTimeout(500);
+            s.setSoTimeout(8000);
             line("ABIERTA " + s.getLocalAddress().getHostAddress());
+            BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "US-ASCII"));
             while (SystemClock.elapsedRealtime() - t0 < seconds * 1000L) {
-                try {
-                    if (s.getInputStream().read() < 0) { line("CORTADA (fin) a los " + (SystemClock.elapsedRealtime() - t0) + "ms"); return; }
-                } catch (java.net.SocketTimeoutException ignored) { }
+                s.getOutputStream().write(("GET /generate_204 HTTP/1.1\r\nHost: " + host + "\r\n\r\n").getBytes("US-ASCII"));
+                String l = in.readLine();
+                if (l == null) throw new java.io.EOFException("la cerró el servidor");
+                while (l != null && !l.isEmpty()) l = in.readLine();
+                answers++;
+                Thread.sleep(1500);
             }
-            line("SIGUE a los " + (SystemClock.elapsedRealtime() - t0) + "ms");
+            line("SIGUE a los " + (SystemClock.elapsedRealtime() - t0) + "ms, " + answers + " respuestas");
         } catch (Throwable e) {
-            line("CORTADA " + e.getClass().getSimpleName() + " " + e.getMessage() + " a los " + (SystemClock.elapsedRealtime() - t0) + "ms");
+            line("CORTADA " + e.getClass().getSimpleName() + " " + e.getMessage() + " a los "
+                + (SystemClock.elapsedRealtime() - t0) + "ms, " + answers + " respuestas");
         }
     }
 }

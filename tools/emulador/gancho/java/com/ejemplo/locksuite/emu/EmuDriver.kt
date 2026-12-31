@@ -19,6 +19,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -170,6 +171,8 @@ class EmuDriver : BroadcastReceiver() {
                 done.await(60, TimeUnit.SECONDS)
                 took.get()
             }
+            // Avisos seguidos de la app [a] durante [b] segundos: cuánto deja cada uno ocupado el hilo de la pantalla.
+            "notices" -> notices(a, b.toLong() * 1_000L)
             // Una falla de verdad en el hilo principal, un instante después de contestar.
             "crash" -> {
                 Handler(Looper.getMainLooper()).postDelayed({ throw IllegalStateException("falla de prueba") }, 500L)
@@ -199,6 +202,32 @@ class EmuDriver : BroadcastReceiver() {
             "web" -> web(ctx, a)
             else -> "orden desconocida: $cmd"
         }
+    }
+
+    /** Devuelve «peor, suma de las de más de 1 s, total» en ms, y cuántos avisos fueron. */
+    private fun notices(pkg: String, ms: Long): String {
+        val main = Handler(Looper.getMainLooper())
+        val start = SystemClock.elapsedRealtime()
+        var worst = 0L
+        var busyMs = 0L
+        var count = 0
+        while (SystemClock.elapsedRealtime() - start < ms) {
+            val sent = SystemClock.elapsedRealtime()
+            val done = CountDownLatch(1)
+            main.post {
+                val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                event.packageName = pkg
+                LockSuiteAccessibilityService.instance?.onAccessibilityEvent(event)
+                done.countDown()
+            }
+            done.await()
+            val took = SystemClock.elapsedRealtime() - sent
+            worst = maxOf(worst, took)
+            if (took > 1_000L) busyMs += took
+            count++
+            Thread.sleep(400L)
+        }
+        return "$worst $busyMs ${SystemClock.elapsedRealtime() - start} $count"
     }
 
     /** Instala por el mismo camino que la Tienda y las actualizaciones. Sin [apk], LockSuite se reinstala a sí misma. */

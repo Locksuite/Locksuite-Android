@@ -52,8 +52,9 @@ def adb(*a, timeout=60):
         p = subprocess.run(["adb", *a], capture_output=True, text=True, errors="replace", timeout=timeout)
         return (p.stdout + p.stderr).strip()
     except subprocess.TimeoutExpired:
-        if a[0] != "reconnect":
+        if a[0] not in ("reconnect", "wait-for-device"):
             adb("reconnect", timeout=10)
+            adb("wait-for-device", timeout=40)
         return "ADB_VENCIDO"
 
 
@@ -101,7 +102,11 @@ def esperar(cond, segundos, cada=1.0):
 
 
 def sonda(*a, timeout=40):
-    out = sh("CLASSPATH=/data/local/tmp/sonda.jar app_process /system/bin Sonda " + " ".join(str(x) for x in a), timeout)
+    orden = "CLASSPATH=/data/local/tmp/sonda.jar app_process /system/bin Sonda " + " ".join(str(x) for x in a)
+    out = sh(orden, timeout)
+    if out == "ADB_VENCIDO" or "no devices/emulators" in out or "device offline" in out:   # se cortó el cable, no internet
+        adb("wait-for-device", timeout=60)
+        out = sh(orden, timeout)
     lineas = [l for l in out.splitlines() if not l.startswith("WARNING") and l.strip()]
     return lineas[-1] if lineas else ""
 
@@ -141,7 +146,9 @@ def leer_linea(arch):
     for l in sh(f"cat {arch}").splitlines():
         m = re.match(r"(\d+) ([PBC]) (OK|NO)(.*) (\d+)ms$", l.strip())
         if m:
-            pts.append((int(m.group(1)), m.group(2), m.group(3) == "OK" and not bloqueada("OK" + m.group(4)), int(m.group(5))))
+            contesto = m.group(3) == "OK"
+            frenada = contesto and bloqueada("OK" + m.group(4))
+            pts.append((int(m.group(1)), "D" if m.group(2) == "C" and frenada else m.group(2), contesto and not frenada, int(m.group(5))))
     return pts
 
 
@@ -156,8 +163,8 @@ def resumen_linea(pts):
 
 
 def fugas_por_dentro(pts):
-    """Bloqueados que resolvieron cuando las consultas ya pasaban por LockSuite: la que frena siempre, hecha a la vez, sí la frenó."""
-    por_dentro = {t for t, q, resolvio, _ in pts if q == "C" and not resolvio}
+    """Bloqueados que resolvieron cuando las consultas ya pasaban por LockSuite: la que frena siempre, hecha a la vez, la frenó («D»)."""
+    por_dentro = {t for t, q, _, _ in pts if q == "D"}
     return [p for p in pts if p[1] == "B" and p[2] and p[0] in por_dentro]
 
 
@@ -339,8 +346,13 @@ def alta():
     out = instalar(f"{DIR}/vieja.apk")
     if not ok("Success" in out, "instalar la versión publicada", out[-200:]):
         raise SystemExit("no se pudo instalar")
-    out = sh(f"dpm set-device-owner {ADMIN}")
-    ok("Success" in out or "already set" in out, "dueño del equipo", out[-300:])
+    for _ in range(5):
+        out = sh(f"dpm set-device-owner {ADMIN}")
+        if "Success" in out or "already set" in out:
+            break
+        dato("Android todavía no deja ponerle dueño", out[:300])
+        time.sleep(15)
+    ok("Success" in out or "already set" in out, "dueño del equipo", out[:300])
     # Lo mismo que da el instalador. El permiso de ajustes, solo en una parte: las altas por QR no lo tienen.
     sh(f"dumpsys deviceidle whitelist +{PKG}")
     if PARTE == "red":
@@ -447,7 +459,7 @@ def cambio_de_red():
     sh("svc wifi disable")
     time.sleep(8)
     arch = "/data/local/tmp/abierta.txt"
-    p = segundo_plano("CLASSPATH=/data/local/tmp/sonda.jar app_process /system/bin Sonda hold connectivitycheck.gstatic.com 443 18", arch)
+    p = segundo_plano("CLASSPATH=/data/local/tmp/sonda.jar app_process /system/bin Sonda hold connectivitycheck.gstatic.com 80 18", arch)
     time.sleep(6)
     sh("svc wifi enable")
     p.wait(timeout=60)
@@ -530,8 +542,11 @@ def actividad():
 camino = []   # por dónde pasó la pantalla en el último cuanto_dura()
 
 
+FICHA = "InstalledAppDetails|SpaActivity|AppInfoDashboard"   # «Información de la app», según el Android
+
+
 def cuanto_dura(pantalla, segundos=9):
-    """Segundos hasta que [pantalla] deja de estar al frente. None si se quedó."""
+    """Segundos hasta que [pantalla] (una expresión regular) deja de estar al frente. None si se quedó."""
     t = time.time()
     visto = False
     camino.clear()
@@ -539,7 +554,7 @@ def cuanto_dura(pantalla, segundos=9):
         a = actividad()
         if not camino or camino[-1][1] != a:
             camino.append((round(time.time() - t, 1), a))
-        if pantalla in a:
+        if re.search(pantalla, a):
             visto = True
         elif visto or time.time() - t > 3:
             return round(time.time() - t, 1)
@@ -572,7 +587,7 @@ def accesibilidad():
         sh("input keyevent HOME")
         time.sleep(1.5)
         sh(f"am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{PKG}")
-        rebotes.append(cuanto_dura("com.android.settings/"))
+        rebotes.append(cuanto_dura(FICHA))
         if rebotes[-1] is None:
             dato("no rebotó; por dónde pasó la pantalla", camino)
             foto("no reboto")
@@ -625,6 +640,31 @@ def fondo_de_pantalla():
     sh("wm dismiss-keyguard")
     control("launcher", "false")
     ok(len(caidas()) == antes, "sin trabas ni cierres de LockSuite", caidas()[-2:])
+
+
+def app_colgada():
+    """Adelante hay una app que no contesta (acá, Ajustes congelado). LockSuite le pregunta qué muestra: no se tiene que colgar con ella."""
+    antes = {t: len(caidas_guardadas(t)) for t in TIPOS_DE_CAIDA}
+    sh("input keyevent HOME; am start -a android.settings.SETTINGS")
+    time.sleep(pausa() + 2)
+    sh("su 0 kill -STOP $(pidof com.android.settings)")
+    r = control("notices", "com.android.settings", "30", espera=150)
+    sh("su 0 kill -CONT $(pidof com.android.settings)")
+    m = re.fullmatch(r"(\d+) (\d+) (\d+) (\d+)", r)
+    peor, ocupado, total, avisos = (int(x) for x in m.groups()) if m else (0, 0, 0, 0)
+    ok(m and 1000 < peor < 7000, "con una app colgada, la espera más larga del panel es una sola (ms)", r)
+    ok(m and ocupado < total * 0.6, "con una app colgada, el panel queda libre casi la mitad del tiempo (%)", m and round(100 - 100 * ocupado / total))
+    nuevas = [e for t in TIPOS_DE_CAIDA for e in caidas_guardadas(t)[antes[t]:]]
+    ok(not nuevas, "LockSuite no se trabó con ella", len(nuevas))
+    for e in nuevas[:1]:
+        contar_caida(e)
+    time.sleep(3)
+    sh("input keyevent HOME")
+    time.sleep(1.5)
+    sh(f"am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{PKG}")
+    t = cuanto_dura(FICHA)
+    ok(t is not None, "cuando la app revive, LockSuite la vuelve a vigilar (segundos)", t)
+    sh("input keyevent HOME")
 
 
 def pantallas():
@@ -828,7 +868,10 @@ def instalar_con_todo_cerrado():
     dato("consultas mientras se actualizaba (buenas, fallidas, hueco ms)", (b, f, h))
     dato("bloqueados que pasaron mientras se reemplazaba", len(fugas))
     t = esperar(lambda s: s.get("acc"), 60)
-    ok(t is not None, "la accesibilidad vuelve sola (segundos)", t)
+    if not ok(t is not None, "la accesibilidad vuelve sola (segundos)", t):
+        dato("el ajuste, el permiso y lo que Android tiene enlazado", sh(
+            "settings get secure enabled_accessibility_services; "
+            f"dumpsys package {PKG} | grep WRITE_SECURE; dumpsys accessibility | grep -iE 'service|lock'")[:900])
     t = time.time()
     while time.time() - t < 200 and "no_install_apps" not in candados():
         time.sleep(5)
@@ -1013,13 +1056,18 @@ def app_no_permitida():
     ok(t is not None, "la VPN volvió después de cerrarlo a la fuerza (segundos)", t)
 
 
+def inicio_elegido():
+    return sh("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").split("\n")[-1][-120:]
+
+
 def se_cura_sola():
     """Fallas seguidas, o Android que la cierra: el proceso, la VPN y la accesibilidad vuelven sin que nadie toque nada."""
     for titulo in ("que Android la cierre", "una falla", "otra falla enseguida", "una tercera, con su pantalla de inicio abierta"):
         if "inicio" in titulo:
-            control("launcher", "true")
+            r = control("launcher", "true")
             sh("input keyevent HOME")
-            time.sleep(3)
+            time.sleep(pausa())
+            dato("su pantalla de inicio (activarla, la que abre Inicio, la que está)", (r, inicio_elegido(), actividad()))
         viejo = pid_vivo()
         r = sh(f"su 0 kill -9 {viejo}") if "cierre" in titulo else control("crash")
         t = time.time()
@@ -1032,7 +1080,8 @@ def se_cura_sola():
         ok("Application Error" not in sh("dumpsys window windows"), f"después de {titulo}, no queda el cartel de Android")
     sh("input keyevent HOME")
     time.sleep(pausa())
-    ok("KosherLauncherActivity" in actividad(), "después de las fallas, la pantalla de inicio sigue siendo la de LockSuite", actividad())
+    ok("KosherLauncherActivity" in actividad(), "después de las fallas, la pantalla de inicio sigue siendo la de LockSuite",
+       (inicio_elegido(), actividad()))
     control("launcher", "false")
     m = re.search(r"(?i)crashed services: ?\{[^}]*\}", sh("dumpsys accessibility"))
     dato("servicios de accesibilidad caídos, según Android", m.group(0) if m else "-")
@@ -1040,6 +1089,7 @@ def se_cura_sola():
     ok(t is not None, "la accesibilidad vuelve sola después de las fallas (segundos)", t)
     # Con el permiso que da la instalación por USB, si alguien la apaga LockSuite la prende de nuevo.
     dato("permiso de ajustes", sh(f"pm grant {PKG} android.permission.WRITE_SECURE_SETTINGS"))
+    time.sleep(12)   # Android 7 guarda los permisos a los 10 s: si se reinicia antes, los pierde
     sh("settings put secure accessibility_enabled 0; settings put secure enabled_accessibility_services ''")
     time.sleep(1)
     t = esperar(lambda s: s.get("acc"), 200, 0.5)
@@ -1112,7 +1162,10 @@ def proxy_wifi():
             break
         time.sleep(0.4)
     dato("Android empezó a usar el proxy (segundos)", visto)
-    ok(libre is not None, "LockSuite lo anuló (segundos)", libre)
+    if visto is None and libre is None:
+        dato("proxy en el Wi-Fi", "este Android emulado no llegó a usarlo: no hay nada que anular")
+    else:
+        ok(libre is not None, "LockSuite lo anuló (segundos)", libre)
     dato("así quedó", control("proxies"))
     dato("proxy general", sh("settings get global global_http_proxy_host; settings get global global_http_proxy_exclusion_list"))
     time.sleep(3)
@@ -1187,7 +1240,8 @@ if __name__ == "__main__":
         ("Proxy en el Wi-Fi", proxy_wifi), ("Suspender y volver", suspender),
     ]
     pantalla = [
-        ("Accesibilidad", accesibilidad), ("Pantallas", pantallas), ("Fondo de pantalla", fondo_de_pantalla), ("Panel", panel),
+        ("Accesibilidad", accesibilidad), ("Pantallas", pantallas), ("Fondo de pantalla", fondo_de_pantalla), ("App colgada", app_colgada),
+        ("Panel", panel),
         ("Letra grande y acostado", letra_grande),
         ("Puertas cerradas", puertas_cerradas), ("Chrome", navegador), ("Perfil estricto", perfil_estricto),
         ("Apps del celular", apps_del_celular), ("Reposo", reposo),
