@@ -1,8 +1,8 @@
 # Auditoría completa de LockSuite — errores encontrados y cómo se corrigieron (30/12/2026)
 
-Punto de partida: BETA `0.7.36` (versionCode 199, commit `24bfa7d`). Se revisó la app del celular (~240 archivos, ~95.000 líneas), el servidor, el panel web, las reglas de la base de datos y la app de administración.
+Punto de partida: BETA `0.7.36` (versionCode 199, commit `24bfa7d`). Se revisó la app del celular (227 archivos, 93.000 líneas), el servidor, el panel web, las reglas de la base de datos y la app de administración.
 
-**Todavía nada de esto se probó en un celular real.** Está compilado, con las pruebas automáticas en verde, y sale a **BETA**. La versión estable no se tocó. La lista de qué probar está en la [sección 14](#14-qué-probar-en-un-celular-de-verdad-en-este-orden).
+**Todavía no se probó en un celular real.** Sí se probó corriendo en Android de verdad, emulado en computadora: versiones 7, 9, 11, 13 y 16 ([sección 15](#15-cómo-se-verificó)). Sale solo a **BETA**. La versión estable no se tocó, así que **los celulares con la estable siguen sin estos arreglos**. La lista de qué probar en un celular está en la [sección 14](#14-qué-probar-en-un-celular-de-verdad-en-este-orden).
 
 ## Índice
 
@@ -34,7 +34,9 @@ Estos son los errores que más daño hacían. El detalle de cada uno está más 
 | 3.2 | En los celulares sin IPv6 el filtro no levantaba nunca. |
 | 3.4 | Algunos sitios no abrían nunca, sin ningún motivo a la vista. |
 | 3.12 | «Bloquear Todo el Internet» no cortaba a todas las apps. |
+| 3.17 | Si LockSuite fallaba dos veces en un minuto, el celular quedaba 5 minutos sin filtro ni protecciones. |
 | 4.1 | Una protección de pantalla (WhatsApp, Mercado Pago, etc.) podía quedar apagada hasta reiniciar el celular. |
+| 4.8 | Si otra app se colgaba, LockSuite se colgaba con ella y podía aparecer «LockSuite no responde». |
 | 5.1 | Una app instalada mientras Android había cerrado LockSuite se quedaba para siempre. |
 | 6.1 | Un PIN de 4 números se podía adivinar probando, en menos de una semana. |
 | 6.3 | Si el celular se apagaba justo cuando terminaba el período de gracia, quedaba abierto. |
@@ -114,6 +116,14 @@ Archivos principales: `service/KosherVpnService.kt`, `util/NetworkForwarder.kt`,
 
 **3.16 — El interruptor de ofertas de Mercado Pago recién hacía efecto al reiniciar el celular.** Ahora es en el momento.
 
+**3.17 — Dos fallas seguidas dejaban el celular 5 minutos sin filtro ni protecciones.**
+*Qué pasaba:* si LockSuite fallaba dos veces en menos de un minuto, Android mostraba «LockSuite sigue fallando» y la dejaba congelada hasta que alguien tocara el cartel o pasaran 5 minutos. Después tampoco volvía a prender la VPN ni la accesibilidad. Es la explicación más probable de la accesibilidad que en algunos celulares quedaba «activada» pero muerta después de una falla.
+*Corrección:* si LockSuite falla, se cierra sin cartel y Android la vuelve a levantar sola, con la VPN y la accesibilidad. Tarda segundos; si falla varias veces seguidas, Android espera un poco más cada vez.
+
+**3.18 — En Android 9 se podía saltear el filtro prendiendo el DNS privado.**
+*Qué pasaba:* LockSuite intentaba apagarlo, pero en esa versión Android no se lo permite por el camino normal. Y en todas las versiones, si alguien lo prendía, podía tardar hasta un minuto en apagarlo.
+*Corrección:* en Android 9 lo apaga con el permiso que da el instalador, y en todas lo apaga en el momento en que alguien lo prende.
+
 ---
 
 ## 4. Protecciones en pantalla (accesibilidad)
@@ -139,6 +149,10 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 **4.6 — La ventana de Wi-Fi público podía quedar abierta sin límite de tiempo** si fallaba algo al revisarla. Ahora la próxima revisión se agenda antes de mirar.
 
 **4.7 — Si cambiaba la pantalla de inicio, LockSuite seguía recordando la vieja** hasta reiniciar. Ahora la vuelve a averiguar.
+
+**4.8 — Una app colgada dejaba colgado también a LockSuite.**
+*Qué pasaba:* para saber qué hay en pantalla, LockSuite le pregunta a la app que está adelante, y Android espera cada respuesta hasta 5 segundos. Si la app estaba trabada, las esperas se sumaban: el panel, la Tienda y la pantalla de inicio de LockSuite quedaban congelados, y podía aparecer el cartel «LockSuite no responde». Tocar «Cerrar app» en ese cartel deja el celular sin filtro.
+*Corrección:* espera una sola vez (5 segundos como mucho), deja descansar a la app trabada y la vuelve a mirar apenas da señales de vida (`util/FrozenWindowGuard.kt`).
 
 ---
 
@@ -214,6 +228,10 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **7.14 — El «modo invisible» y las reglas de sitios contestaban siempre que sí**, aunque no se hubieran aplicado. Ahora contestan lo que pasó.
 
+**7.15 — El panel se congelaba hasta 30 segundos al activar la pantalla de inicio de LockSuite**, porque esperaba a que Android terminara de poner el fondo de pantalla. También se congelaba unos segundos al tocar «Bloquear apps populares no kosher» y «Ocultar icono al suspender aplicaciones». Ahora ese trabajo va en segundo plano.
+
+**7.16 — En Android 7, LockSuite se cerraba al activarse desde el propio celular.** Usaba una función que esa versión no tiene. Corregido.
+
 ---
 
 ## 8. Compras seguras y Verificación Google
@@ -254,6 +272,8 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **9.10 — App de administración:** salía un cartel de «bloqueado» por cada imagen. Ahora sale uno solo, cuando lo bloqueado es la página.
 
+**9.11 — El diagnóstico mostraba el detalle de una falla vieja** al lado de cualquier cierre, aunque no tuviera nada que ver. Ahora aparece solo si el cierre fue por esa falla.
+
 ---
 
 ## 10. Servidor y base de datos
@@ -286,9 +306,13 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 | Fotos o videos disfrazados en Compras seguras | **Cerrada ahora** (8.1, 8.2) |
 | Hacerse pasar por un celular para colar una app | **Cerrada ahora** (10.1) |
 | Aprovechar los primeros segundos después de prender | Ya estaba cubierta; **reforzada** (3.8) |
-| Activar el DNS privado de Android | Ya estaba cerrada |
+| Activar el DNS privado de Android | **Cerrada ahora** en Android 9 (3.18); en 10 o más ya estaba, si el interruptor «Bloquear DNS privado» está encendido |
 | Instalar otra VPN | Ya estaba cerrada |
 | Otro usuario, perfil, app duplicada o espacio privado | Ya estaba cerrada |
+| Desinstalar LockSuite, forzar su cierre o borrar sus datos | Ya estaba cerrada |
+| Apagar la accesibilidad | Ya estaba cubierta; **reforzada** (4.5). Con el permiso que da el instalador vuelve a prenderse sola en un segundo |
+| Cambiar el idioma para que LockSuite no reconozca las pantallas | Ya estaba cubierta: las más importantes se reconocen por su nombre interno, no por el texto, y hay un interruptor que impide cambiar el idioma |
+| «Modo mantenimiento» de Samsung | Ya estaba cerrada: [según Samsung](https://docs.samsungknox.com/admin/knox-platform-for-enterprise/kbas/kba-1200-maintenance-mode-unavailable/), no está disponible si no se pueden crear usuarios, y LockSuite lo impide |
 | Cambiar la fecha y la hora | Ya estaba cerrada |
 | Modo seguro, restablecer desde los ajustes, depuración USB | Ya estaba cerrada |
 | Instalar desde archivos o fuentes desconocidas | Ya estaba cerrada |
@@ -303,7 +327,7 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 ## 12. Seguridad: qué se comprobó
 
 - **PIN y contraseñas:** en el celular y en la nube no se guardan tal cual, solo un resumen que no se puede dar vuelta directamente. Ese resumen no lo puede leer nadie desde afuera, ni un administrador desde el panel. En el panel, el PIN que escribís queda solo en la memoria de esa pestaña mientras está abierta. Las pantallas de PIN del celular no se pueden capturar.
-- **Llaves y credenciales:** revisé todos los archivos y el historial completo del repositorio (370 commits). No hay publicada ninguna contraseña ni credencial de tus cuentas. La única clave a la vista es la de los perfiles exportados (punto 4 de la sección 13).
+- **Llaves y credenciales:** revisé todos los archivos y el historial completo del repositorio (más de 350 commits). No hay publicada ninguna contraseña ni credencial de tus cuentas. La única clave a la vista es la de los perfiles exportados (punto 4 de la sección 13).
 - **Órdenes del panel:** cada una va firmada para un celular concreto, vence y no se puede repetir.
 - **Actualizaciones de LockSuite:** Android exige que tengan tu misma firma, y si el archivo descargado no es el que se publicó, se descarta.
 - **Respaldo de Android:** está desactivado, así que nadie puede sacar los datos de LockSuite por ahí.
@@ -323,7 +347,8 @@ Son decisiones tuyas o límites que no se arreglan con código. Van de mayor a m
 4. **Los perfiles exportados llevan una firma que se puede imitar**, porque la clave está en el código (B.5).
 5. **El Waze de la Tienda está firmado por un tercero y no por Google.** Es una decisión pendiente (B.66).
 6. **El filtro trabaja con los nombres de los sitios.** El tráfico que no usa nombres queda fuera de su vista. Cerrarlo del todo implica cambiar el tipo de VPN, y eso hoy rompe Android Auto (B.4, B.87).
-7. **Reinstalar el sistema desde una computadora con los botones del celular** no se puede impedir desde una app. En Samsung se puede con Knox, que es gratis: el código está preparado, pero falta sumar el componente de Samsung y sacar la licencia.
+7. **Hay momentos de pocos segundos en que Android no deja que el filtro esté:** al prender el celular (en ese rato el arranque protegido frena internet en casi todas las apps), mientras se actualiza LockSuite y, en Android 7, 8 y 9, cuando se actualiza Chrome, porque Android reinicia también a LockSuite. Vuelve sola. Cerrarlo del todo pide el mismo cambio que el punto 6.
+8. **Reinstalar el sistema desde una computadora con los botones del celular** no se puede impedir desde una app. En Samsung se puede con Knox, que es gratis: el código está preparado, pero falta sumar el componente de Samsung y sacar la licencia.
 
 ---
 
@@ -349,10 +374,27 @@ Si algo sale mal, en el panel, ficha del celular → Diagnóstico → «Registro
 ## 15. Cómo se verificó
 
 - Compilación completa de la app y de la app de administración, firmadas y optimizadas igual que las que se publican, en GitHub y sin publicar.
-- 908 pruebas automáticas de la app. Antes eran 816, y dos fallaban por errores verdaderos (5.2 y 7.9).
-- Las pruebas del servidor, las 5 del panel web en un navegador real y las 137 de las reglas de la base.
+- 924 pruebas automáticas de la app. Antes eran 816, y dos fallaban por errores verdaderos (5.2 y 7.9).
+- Las pruebas del servidor, las 5 del panel web en un navegador real y las 137 de las reglas de la base, estas últimas en el simulador oficial de Firebase. Ahí solo habían corrido 44, en septiembre; las otras 93, nunca.
 - Para los arreglos de seguridad y del panel se comprobó que las pruebas nuevas **fallan** con el código anterior.
+- Una revisión de Android que busca funciones que no existen en los celulares viejos. Encontró 7.16.
+- **LockSuite corriendo en Android de verdad, emulado en computadora**, en las versiones 7, 9, 11, 13 y 16. En cada una se instaló la versión que hoy tienen los celulares, se la activó y se actualizó encima. Después se la puso a prueba: cambios de red, sin red, ahorro de batería, reinicios con y sin clave, fallas, intentos de instalar, de desinstalarla y de abrir el panel desde afuera, letra grande, pantalla acostada y miles de toques al azar.
+
+Las mismas pruebas con la versión publicada, en Android 11, para comparar:
+
+| Qué se hizo | Versión publicada (0.7.36) | Versión nueva |
+|---|---|---|
+| Hacer fallar LockSuite dos veces seguidas | No volvió en los 90 segundos que se midió, sin VPN. La accesibilidad no volvió en 8 minutos | Vuelve sola a los 17 segundos, con VPN y accesibilidad |
+| Instalar una app no permitida con LockSuite cerrado | Se queda | La saca al segundo de volver |
+| «Bloquear Todo el Internet» | Una app que no mira el proxy abría páginas igual | No abre nada |
+| Averiguar un sitio por la vía TCP | Espera 5 segundos y falla | Contesta en el momento, filtrado |
+| Una app que prueba DNS cifrado | Espera 8 segundos | Rechazo inmediato, y sigue por el camino filtrado |
+| Abrir algo sin ninguna red | Colgado 20 segundos | Avisa en el momento |
+| Memoria en reposo | 189 a 306 MB | 75 MB |
+
 - El propio sistema de pruebas tenía errores, también corregidos: en el panel, la primera falla tapaba a las demás.
-- **Lo que no se pudo hacer:** probar en un celular real, y correr las reglas contra el simulador oficial de Firebase (se usó un evaluador propio).
+- **Lo que no se pudo hacer:** probar en un celular real, con WhatsApp, Mercado Pago, los cambios que hace cada marca y la batería de verdad.
+
+La prueba en Android emulado queda para la próxima: GitHub → Actions → «Prueba en Android emulado». No usa contraseñas ni publica nada.
 
 El detalle técnico para las próximas sesiones está en `LOCKSUITE_CONTEXTO_PARA_IA.md`, punto B.173.
