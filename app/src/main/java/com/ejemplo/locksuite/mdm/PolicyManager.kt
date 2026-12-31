@@ -1665,7 +1665,13 @@ class PolicyManager(private val context: Context) {
                     null
                 }
                 if (PolicyReconciler.dnsPrivadoYaApagado(actual)) return
-                dpm.setGlobalSetting(adminComponent, "private_dns_mode", "off")
+                try {
+                    dpm.setGlobalSetting(adminComponent, "private_dns_mode", "off")
+                } catch (e: SecurityException) {
+                    // Android 9 no deja que el Device Owner toque este ajuste (recién lo permite Android 10):
+                    // ahí se escribe directo, con el WRITE_SECURE_SETTINGS que da el instalador (B.173).
+                    android.provider.Settings.Global.putString(context.contentResolver, "private_dns_mode", "off")
+                }
                 android.util.Log.i("PolicyManager", "DNS Privado desactivado a nivel global (PRIVATE_DNS_MODE=off)")
             }
         } catch (e: Exception) {
