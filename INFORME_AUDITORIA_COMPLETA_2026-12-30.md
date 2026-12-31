@@ -37,6 +37,7 @@ Estos son los errores que más daño hacían. El detalle de cada uno está más 
 | 3.17 | Si LockSuite fallaba dos veces en un minuto, el celular quedaba 5 minutos sin filtro ni protecciones. |
 | 4.1 | Una protección de pantalla (WhatsApp, Mercado Pago, etc.) podía quedar apagada hasta reiniciar el celular. |
 | 4.8 | Si otra app se colgaba, LockSuite se colgaba con ella y podía aparecer «LockSuite no responde». |
+| 4.11 | Si LockSuite se reiniciaba con su pantalla de inicio adelante, podía colgarse y cerrarse varias veces seguidas. |
 | 5.1 | Una app instalada mientras Android había cerrado LockSuite se quedaba para siempre. |
 | 6.1 | Un PIN de 4 números se podía adivinar probando, en menos de una semana. |
 | 6.3 y 6.6 | Si el celular se apagaba justo cuando empezaba o terminaba el período de gracia, quedaba abierto y no se cerraba más. |
@@ -94,7 +95,7 @@ Archivos principales: `service/KosherVpnService.kt`, `util/NetworkForwarder.kt`,
 
 **3.9 — Una VPN que había funcionado y después dejaba de recibir no se reparaba sola.**
 *Qué pasaba:* con haber funcionado una vez, se la daba por sana para siempre.
-*Corrección:* si pasan 6 minutos sin recibir nada con el celular en uso, se rehace sola.
+*Corrección:* si pasan 6 minutos sin recibir nada con el celular en uso, se rehace sola. Como rehacerla corta las conexiones de todas las apps, no lo hace mientras algo esté usando internet (una llamada, una radio), y si se repite espera cada vez más.
 
 **3.10 — Apps que decían «sin conexión» con internet andando, o que tardaban mucho en abrir.**
 *Qué pasaba:* muchas apps averiguan si hay internet tocando un servidor de Google que el filtro captura, y nadie les contestaba. Las que probaban DNS cifrado esperaban el tiempo completo antes de rendirse.
@@ -145,7 +146,7 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 *Qué pasaba:* se esperaba a que la pantalla se quedara quieta.
 *Corrección:* hay una espera máxima (`util/CoalescedDelay.kt`).
 
-**4.5 — Las apps tardaban de más en suspenderse o en volver cuando se apagaba o se prendía la accesibilidad.** Ahora se confirma en un segundo y medio en vez de esperar la vuelta siguiente. Con LockSuite suspendido no sigue mirando sin necesidad, para no gastar batería.
+**4.5 — Las apps tardaban de más en suspenderse o en volver cuando se apagaba o se prendía la accesibilidad.** Ahora se confirma en un segundo y medio en vez de esperar la vuelta siguiente. Con LockSuite suspendido no sigue mirando sin necesidad, para no gastar batería. Al prender el celular o al actualizar le da hasta 30 segundos a Android para conectarla, así en un celular lento no asoma la pantalla roja sin motivo.
 
 **4.6 — La ventana de Wi-Fi público podía quedar abierta sin límite de tiempo** si fallaba algo al revisarla. Ahora la próxima revisión se agenda antes de mirar.
 
@@ -154,6 +155,18 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 **4.8 — Una app colgada dejaba colgado también a LockSuite.**
 *Qué pasaba:* para saber qué hay en pantalla, LockSuite le pregunta a la app que está adelante, y Android espera cada respuesta hasta 5 segundos. Si la app estaba trabada, las esperas se sumaban: el panel, la Tienda y la pantalla de inicio de LockSuite quedaban congelados, y podía aparecer el cartel «LockSuite no responde». Tocar «Cerrar app» en ese cartel deja el celular sin filtro.
 *Corrección:* espera una sola vez (5 segundos como mucho), deja descansar a la app trabada y la vuelve a mirar apenas da señales de vida (`util/FrozenWindowGuard.kt`).
+
+**4.9 — En Android 7, 8 y 9, la accesibilidad podía no volver después de actualizar LockSuite.**
+*Qué pasaba:* es una falla del propio Android. Si la actualización cae justo cuando está conectando el servicio, lo da por conectado y no lo intenta más. Lo único que lo arregla es reiniciar el celular, pero la pantalla roja mandaba a apagarlo y prenderlo en Ajustes, que ahí no sirve.
+*Corrección:* la pantalla roja lo explica y trae un botón para reiniciar (`util/ZombieHealPolicy.kt`).
+
+**4.10 — La pantalla roja molestaba donde no debía.** Es la que tapa el celular cuando la accesibilidad está apagada.
+*Qué pasaba:* se armaba de nuevo cada 5 segundos aunque ya estuviera a la vista. Parpadeaba y el texto volvía arriba, así que en una pantalla chica costaba llegar a los botones. Con el celular apoyado y la pantalla apagada, la volvía a encender cada vez: la batería no llegaba a la mañana. Y si entraba una llamada, quedaba encima del botón de atender.
+*Corrección:* se queda quieta, no enciende la pantalla y espera a que la llamada deje de sonar. Sigue tapando todo lo demás, también las ventanas flotantes (`util/RedScreenPolicy.kt`).
+
+**4.11 — LockSuite podía colgarse al volver a arrancar con una pantalla suya adelante.**
+*Qué pasaba:* mientras ninguna ventana está lista, Android tarda 5 segundos en contestar qué hay en pantalla. Si la que faltaba era la de LockSuite (su pantalla de inicio, el panel o la pantalla roja), se quedaba esperándose a sí misma. Android la cerraba por colgada y volvía a empezar: en la prueba, tres veces seguidas.
+*Corrección:* esa primera respuesta se espera aparte, y la pantalla no se frena.
 
 ---
 
@@ -233,7 +246,7 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **7.14 — El «modo invisible» y las reglas de sitios contestaban siempre que sí**, aunque no se hubieran aplicado. Ahora contestan lo que pasó.
 
-**7.15 — El panel se congelaba hasta 30 segundos al activar la pantalla de inicio de LockSuite**, porque esperaba a que Android terminara de poner el fondo de pantalla. También se congelaba unos segundos al tocar «Bloquear apps populares no kosher» y «Ocultar icono al suspender aplicaciones». Ahora ese trabajo va en segundo plano.
+**7.15 — El panel se congelaba hasta 30 segundos al activar la pantalla de inicio de LockSuite**, porque esperaba a que Android terminara de poner el fondo de pantalla. También se congelaba al tocar «Bloquear apps populares no kosher», «Ocultar icono al suspender aplicaciones» y otros interruptores que después le mandan la lista de apps al panel web. Ahora ese trabajo va en segundo plano.
 
 **7.16 — En Android 7, LockSuite se cerraba al activarse desde el propio celular.** Usaba una función que esa versión no tiene. Corregido.
 
@@ -241,7 +254,7 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 
 **7.18 — En Android 7, 8 y 9, sacar la pantalla de inicio de LockSuite hacía que Android la cerrara al rato.**
 *Qué pasaba:* la próxima vez que cualquier otra app se ocultaba, se actualizaba o se cerraba, Android cerraba también a LockSuite, con el filtro incluido. Volvía sola en segundos, pero podía pasar justo mientras se aplicaba un perfil (6.6).
-*Corrección:* esa pantalla ahora se cierra en el mismo momento en que se la saca, y Android ya no se confunde.
+*Corrección:* se la apaga de otra manera, que no despierta esa falla de Android, y se cierra en el momento.
 
 ---
 
@@ -262,6 +275,8 @@ Archivo principal: `service/LockSuiteAccessibilityService.kt`.
 **8.7 — Verificación Google podía llevarse puesto al filtro.**
 *Qué pasaba:* esa ventana usa el motor de Chrome, y corría dentro del mismo proceso que la VPN y las protecciones. Si el motor se caía, se cerraba todo. En Android 11 pasaba a veces con solo abrirla, por un error del propio Android que aparece cuando LockSuite recién arrancó.
 *Corrección:* ahora corre aparte, como ya lo hacían las Compras seguras (`util/AppProcess.kt`). Si falla, se cierra esa ventana y nada más.
+
+**8.8 — Al salir de una tienda podía aparecer «LockSuite no responde».** La pantalla esperaba a que la sesión terminara de guardarse. Ahora se guarda aparte, y en Verificación Google también (`util/WebCookies.kt`).
 
 ---
 
@@ -364,7 +379,7 @@ Son decisiones tuyas o límites que no se arreglan con código. Van de mayor a m
 4. **Los perfiles exportados llevan una firma que se puede imitar**, porque la clave está en el código (B.5).
 5. **El Waze de la Tienda está firmado por un tercero y no por Google.** Es una decisión pendiente (B.66).
 6. **El filtro trabaja con los nombres de los sitios.** El tráfico que no usa nombres queda fuera de su vista. Cerrarlo del todo implica cambiar el tipo de VPN, y eso hoy rompe Android Auto (B.4, B.87).
-7. **Hay momentos de pocos segundos en que Android no deja que el filtro esté:** al prender el celular (en ese rato el arranque protegido frena internet en casi todas las apps), mientras se actualiza LockSuite y, en Android 7, 8 y 9, cuando se actualiza Chrome, porque Android reinicia también a LockSuite. Vuelve sola. Cerrarlo del todo pide el mismo cambio que el punto 6.
+7. **Hay momentos de pocos segundos en que Android no deja que el filtro esté:** al prender el celular (en ese rato el arranque protegido frena internet en casi todas las apps) y mientras se actualiza LockSuite. Vuelve sola. Cerrarlo del todo pide el mismo cambio que el punto 6.
 8. **Reinstalar el sistema desde una computadora con los botones del celular** no se puede impedir desde una app. En Samsung se puede con Knox, que es gratis: el código está preparado, pero falta sumar el componente de Samsung y sacar la licencia.
 
 ---
@@ -391,7 +406,7 @@ Si algo sale mal, en el panel, ficha del celular → Diagnóstico → «Registro
 ## 15. Cómo se verificó
 
 - Compilación completa de la app y de la app de administración, firmadas y optimizadas igual que las que se publican, en GitHub y sin publicar.
-- 933 pruebas automáticas de la app. Antes eran 816, y dos fallaban por errores verdaderos (5.2 y 7.9).
+- 950 pruebas automáticas de la app. Antes eran 816, y dos fallaban por errores verdaderos (5.2 y 7.9).
 - Las pruebas del servidor, las 5 del panel web en un navegador real y las 137 de las reglas de la base, estas últimas en el simulador oficial de Firebase. Ahí solo habían corrido 44, en septiembre; las otras 93, nunca.
 - Para los arreglos de seguridad y del panel se comprobó que las pruebas nuevas **fallan** con el código anterior.
 - Una revisión de Android que busca funciones que no existen en los celulares viejos. Encontró 7.16.
@@ -407,6 +422,8 @@ Las mismas pruebas con la versión publicada, en Android 11, para comparar:
 | Averiguar un sitio por la vía TCP | Espera 5 segundos y falla | Contesta en el momento, filtrado |
 | Una app que prueba DNS cifrado | Espera 8 segundos | Rechazo inmediato, y sigue por el camino filtrado |
 | Abrir algo sin ninguna red | Colgado 20 segundos | Avisa en el momento |
+| Cortar a LockSuite en la mitad de un perfil | Queda por la mitad. Si era el de gracia, sin vencimiento | Lo termina sola al volver |
+| Abrir Verificación Google cuando Android 11 dejó mal al proceso | Se cierra LockSuite entera, con el filtro | Se cierra esa ventana y nada más |
 | Memoria en reposo | 189 a 306 MB | 75 MB |
 
 - El propio sistema de pruebas tenía errores, también corregidos: en el panel, la primera falla tapaba a las demás.
