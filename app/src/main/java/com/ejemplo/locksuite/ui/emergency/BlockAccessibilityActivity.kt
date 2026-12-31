@@ -34,7 +34,7 @@ import androidx.lifecycle.repeatOnLifecycle
 class BlockAccessibilityActivity : ComponentActivity() {
 
     companion object {
-        /** ¿Está adelante ahora mismo? El Watchdog la vuelve a abrir cada 5 s: si ya se ve, no hace falta (31/12/2026, B.173). */
+        /** ¿Se ve ahora mismo? El Watchdog la trae adelante cada 5 s, y si ya se ve no la arma de cero (31/12/2026, B.173). */
         @Volatile
         var inFront = false
             private set
