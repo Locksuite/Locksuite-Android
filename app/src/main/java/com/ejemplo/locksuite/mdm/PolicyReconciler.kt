@@ -255,4 +255,15 @@ object PolicyReconciler {
      */
     fun fondosDeSuPantalla(sdk: Int, deInicio: Int = 1, deBloqueo: Int = 2): Int =
         if (sdk in 27..28) deBloqueo else deInicio or deBloqueo
+
+    /**
+     * ¿Hay que abrir la pantalla de inicio de fábrica ANTES de cerrar la de LockSuite? (31/12/2026, B.173)
+     *
+     * Hasta Android 10, cerrar una pantalla de inicio que está adelante esconde la que queda debajo: mientras la
+     * primera termina de irse, Android da a la otra por tapada y, como ya la cuenta como abierta, no la vuelve a
+     * mostrar (`ActivityStack.ensureActivitiesVisibleLocked`). Queda todo negro y tocar Inicio no lo arregla.
+     * Android 11 lo corrigió. Si la de LockSuite no está adelante no pasa, y abrir la de fábrica sacaría a la persona
+     * de la app que está usando.
+     */
+    fun abrirLaDeFabricaAntesDeCerrar(sdk: Int, adelante: Boolean): Boolean = sdk < 30 && adelante
 }

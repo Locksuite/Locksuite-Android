@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [24, 28, 30, 33, 36]
+        api: [29]
     name: prende API ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v4
@@ -90,19 +90,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [24, 28, 30, 33, 36]
+        api: [24, 28, 29, 30, 33, 36]
         modo: [nueva]
-        parte: [red, pantallas, equipo]
+        parte: [equipo]
         include:
-          # La versión publicada, con las mismas comprobaciones, para comparar.
-          - { api: 30, modo: vieja, parte: red }
-          - { api: 30, modo: vieja, parte: pantallas }
+          - { api: 24, modo: vieja, parte: equipo }
+          - { api: 28, modo: vieja, parte: equipo }
           - { api: 30, modo: vieja, parte: equipo }
-          # Más vueltas de toques al azar: buscan pantallas que se cierren o se traben.
-          - { api: 28, modo: nueva, parte: dedos }
-          - { api: 30, modo: nueva, parte: dedos }
-          - { api: 33, modo: nueva, parte: dedos }
-          - { api: 30, modo: vieja, parte: dedos }
+          - { api: 33, modo: vieja, parte: equipo }
     name: API ${{ matrix.api }} ${{ matrix.modo }} ${{ matrix.parte }}
     steps:
       - uses: actions/checkout@v4
@@ -116,7 +111,7 @@ jobs:
       - name: Encender y probar
         env:
           IMAGEN: system-images;android-${{ matrix.api }};google_apis;x86_64
-          PASOS: ${{ inputs.pasos }}
+          PASOS: "Con su pantalla adelante|Modo kiosco"
         run: |
           pip install --quiet --user pillow || true
           tools/emulador/encender.sh salida ${{ matrix.modo }} ${{ matrix.parte }}

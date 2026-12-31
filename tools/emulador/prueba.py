@@ -102,6 +102,16 @@ def esperar(cond, segundos, cada=1.0):
     return None
 
 
+def hasta(cond, segundos, cada=0.3):
+    """Segundos hasta que se cumple [cond]; None si no llegó."""
+    t = time.time()
+    while time.time() - t < segundos:
+        if cond():
+            return round(time.time() - t, 1)
+        time.sleep(cada)
+    return None
+
+
 def sonda(*a, timeout=40):
     orden = "CLASSPATH=/data/local/tmp/sonda.jar app_process /system/bin Sonda " + " ".join(str(x) for x in a)
     out = sh(orden, timeout)
@@ -1105,9 +1115,22 @@ def por_que_sin_pantalla():
     mostrar("logcat -d -v time -t 3000", r"ActivityManager|ActivityTaskManager|WindowManager|ActivityStack|KosherLauncher|PolicyManager", 9000)
 
 
+def foco():
+    """La ventana que recibe los toques. Vacía («null») si no hay ninguna dibujada, aunque Android dé una pantalla por abierta."""
+    return " ".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys window")))
+
+
+def en_su_inicio():
+    return "KosherLauncher" in foco()
+
+
+def en_el_de_fabrica():
+    f = foco()
+    return "auncher" in f and "KosherLauncher" not in f and "Not Responding" not in f
+
+
 def con_su_pantalla_adelante():
     """Se cierra con su pantalla de inicio adelante: tiene que quedar una pantalla de inicio enseguida, sin esperar a que LockSuite vuelva."""
-    foco = lambda: " ".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys window")))
     hay_inicio = lambda: re.search(r"auncher", foco()) and "Not Responding" not in foco()
     dato("mantener ADB", control("keepadb"))   # el perfil estricto apaga la depuración USB
     colgadas = len(caidas_guardadas("data_app_anr"))
@@ -1167,6 +1190,100 @@ def con_su_pantalla_adelante():
     ok(n == colgadas, "y no se cuelga al volver", (colgadas, n))
     n = de_fabrica()
     ok(n == trabadas, "ni se cuelga la pantalla de inicio de fábrica", (trabadas, n))
+    # A distancia, lo común es que el celular esté guardado o con otra app abierta.
+    for titulo, sin_bloqueo in (("con el celular dormido", "false"), ("con el celular dormido y sin pantalla de bloqueo", "true")):
+        control("set", "setKeyguardDisabled", sin_bloqueo)
+        ir_a_su_inicio()
+        sh("input keyevent SLEEP")
+        time.sleep(4)
+        control("launcher", "false")
+        time.sleep(12)
+        sh("input keyevent WAKEUP; wm dismiss-keyguard; input keyevent 82")
+        t = hasta(en_el_de_fabrica, 15)
+        if not ok(t is not None, f"apagándola {titulo}, al despertarlo está la de fábrica (segundos)", (t, foco()[-90:])):
+            por_que_sin_pantalla()
+    control("set", "setKeyguardDisabled", "false")
+    ir_a_su_inicio()
+    sh("am start -a android.intent.action.DIAL")
+    time.sleep(4)
+    app = actividad()
+    control("launcher", "false")
+    time.sleep(12)
+    ok(app == actividad() and "auncher" not in app, "apagándola con otra app adelante, la app sigue ahí", (app, actividad()))
+    sh("input keyevent HOME")
+    t = hasta(en_el_de_fabrica, 15)
+    if not ok(t is not None, "y al tocar Inicio está la de fábrica (segundos)", (t, foco()[-90:])):
+        por_que_sin_pantalla()
+
+
+def ir_a_su_inicio():
+    """Enciende la pantalla de inicio de LockSuite y va a ella."""
+    control("launcher", "true")
+    time.sleep(2)
+    for _ in range(3):
+        cerrar_colgadas()
+        sh("input keyevent HOME")
+        if hasta(en_su_inicio, 8) is not None:
+            return True
+    dato("no se pudo llegar a su pantalla de inicio", foco()[-90:])
+    return False
+
+
+def anclado():
+    """LOCKED con el kiosco puesto; NONE sin él."""
+    m = re.search(r"mLockTaskModeState=(\w+)", sh("dumpsys activity activities"))
+    return m.group(1) if m else ""
+
+
+def modo_kiosco():
+    """El kiosco: con su pantalla anclada solo se abre lo permitido, y al sacarlo o actualizarse no queda otra pantalla ni todo en negro."""
+    dato("mantener ADB", control("keepadb"))
+    encender = lambda si: control("set", "setKioskLockTaskEnabled", si)
+    ir_a_su_inicio()
+    dato("encender el kiosco", encender("true"))
+    t = hasta(lambda: anclado() == "LOCKED", 8)
+    ok(t is not None, "el kiosco se pone en el momento (segundos)", (t, anclado()))
+    if t is None:   # la publicada lo pone recién al volver a su pantalla
+        sh("input keyevent HOME")
+        dato("y tocando Inicio (segundos)", hasta(lambda: anclado() == "LOCKED", 8))
+    r = sh("am start -a android.settings.SETTINGS")
+    time.sleep(3)
+    ok(en_su_inicio(), "con el kiosco puesto no se abre lo que no está permitido", (actividad(), r[-120:]))
+    sh("am start -a android.intent.action.DIAL")
+    ok(hasta(lambda: "dialer" in actividad(), 10) is not None, "el teléfono sí", actividad())
+    sh("input keyevent HOME")
+    ok(hasta(en_su_inicio, 10) is not None, "y de ahí se vuelve a su pantalla de inicio", foco()[-90:])
+    time.sleep(6)
+    encender("false")
+    time.sleep(5)
+    if not ok(en_su_inicio() and anclado() == "NONE", "al apagar el kiosco sigue su pantalla de inicio, ya suelta", (foco()[-90:], anclado())):
+        por_que_sin_pantalla()
+    for titulo, orden in (("apagar su pantalla de inicio", ("launcher", "false")), ("suspender LockSuite", ("set", "setLockSuiteSuspended", "true"))):
+        ir_a_su_inicio()
+        encender("true")
+        sh("input keyevent HOME")
+        dato("kiosco puesto (segundos)", hasta(lambda: anclado() == "LOCKED", 8))
+        time.sleep(6)
+        control(*orden)
+        t = hasta(lambda: en_el_de_fabrica() and anclado() == "NONE", 20)
+        if not ok(t is not None and t < 8, f"con el kiosco puesto, {titulo} deja la de fábrica, ya suelta (segundos)", (t, foco()[-90:], anclado())):
+            por_que_sin_pantalla()
+        if "Suspended" in orden[1]:
+            control("set", "setLockSuiteSuspended", "false")
+            dato("vuelve de la suspensión (segundos)", esperar(lambda s: s.get("tunnel"), 60))
+        encender("false")
+    # Lo que ve la persona después de una actualización: tiene que seguir en su pantalla de inicio, no en la de fábrica.
+    for titulo, kiosco in (("", "false"), (" con el kiosco puesto", "true")):
+        ir_a_su_inicio()
+        encender(kiosco)
+        sh("input keyevent HOME")
+        time.sleep(3)
+        antes, era = pid_vivo(), anclado()
+        control("install", espera=20)
+        t = esperar(lambda s: s.get("tunnel") and str(s.get("pid")) != antes, 90)
+        time.sleep(8)
+        ok(en_su_inicio() and anclado() == era, f"después de actualizarse sigue en su pantalla de inicio{titulo}", (t, foco()[-90:], era, anclado()))
+    encender("false")
     control("launcher", "false")
     time.sleep(12)
 
@@ -1732,7 +1849,7 @@ if __name__ == "__main__":
         ("Pantalla roja", pantalla_roja), ("Se cura sola", se_cura_sola),
         ("Apagar su pantalla de inicio", apagar_su_inicio), ("Accesibilidad trabada", accesibilidad_trabada),
         ("Proceso mal nacido", mal_nacido),
-        ("Con su pantalla adelante", con_su_pantalla_adelante), ("Perfil interrumpido", perfil_interrumpido),
+        ("Con su pantalla adelante", con_su_pantalla_adelante), ("Modo kiosco", modo_kiosco), ("Perfil interrumpido", perfil_interrumpido),
         ("Gracia que vence apagado", gracia_que_vence_apagado), ("Perfil estricto", perfil_estricto),
         ("Instalar con todo cerrado", instalar_con_todo_cerrado),
     ]

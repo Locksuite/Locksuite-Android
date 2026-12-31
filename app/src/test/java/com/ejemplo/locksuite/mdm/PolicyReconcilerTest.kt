@@ -257,4 +257,13 @@ class PolicyReconcilerTest {
         for (sdk in 27..28) assertEquals(2, PolicyReconciler.fondosDeSuPantalla(sdk))
         for (sdk in (24..26) + (29..36)) assertEquals(3, PolicyReconciler.fondosDeSuPantalla(sdk))
     }
+
+    @Test
+    fun alCerrarSuPantalla_hastaAndroid10PrimeroAbreLaDeFabrica() {
+        // Cerrada estando adelante, esas versiones esconden la de fábrica y el celular queda en negro.
+        for (sdk in 24..29) assertTrue(PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(sdk, adelante = true))
+        for (sdk in 30..36) assertFalse(PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(sdk, adelante = true))
+        // Con otra app adelante, abrir la pantalla de inicio sacaría a la persona de lo que está haciendo.
+        for (sdk in 24..36) assertFalse(PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(sdk, adelante = false))
+    }
 }

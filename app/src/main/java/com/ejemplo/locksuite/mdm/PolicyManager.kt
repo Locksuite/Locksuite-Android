@@ -1153,11 +1153,13 @@ class PolicyManager(private val context: Context) {
                             DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
                     )
                 }
+                com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.pinIfInFront()
             } else {
                 // Vaciar la lista PRIMERO: con la lista vacía, cualquier tarea que siguiera
                 // anclada se suelta sola. Al revés (devolver las features y después vaciar)
                 // deja una ventana en que el equipo sigue anclado sin lista.
                 if (!PolicyReconciler.mismoConjunto(actuales, emptyList())) {
+                    com.ejemplo.locksuite.ui.launcher.KosherLauncherActivity.unpin()
                     dpm.setLockTaskPackages(adminComponent, paquetes)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1324,25 +1326,7 @@ class PolicyManager(private val context: Context) {
                 } catch (_: Exception) {}
 
                 // Solo redirigir al launcher nativo cuando viene de FCM/UI y antes estaba activo
-                if (openImmediately && wasEnabled) {
-                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                        addCategory(Intent.CATEGORY_HOME)
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    }
-                    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        context.packageManager.resolveActivity(
-                            homeIntent,
-                            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-                    }
-                    val targetPkg = resolved?.activityInfo?.packageName
-                    if (targetPkg != null && targetPkg != context.packageName) {
-                        context.startActivity(homeIntent)
-                    }
-                }
+                if (openImmediately && wasEnabled) openFactoryHome()
             }
             true
         } catch (e: Exception) {
@@ -1353,6 +1337,32 @@ class PolicyManager(private val context: Context) {
                 setKosherLauncherComponentEnabled(false)
             }
             e.printStackTrace()
+            false
+        }
+    }
+
+    /** Abre la pantalla de inicio del celular. `false` si no se pudo o si no hay otra que la de LockSuite. */
+    internal fun openFactoryHome(): Boolean {
+        return try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.resolveActivity(
+                    homeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            val targetPkg = resolved?.activityInfo?.packageName
+            if (targetPkg == null || targetPkg == context.packageName) return false
+            context.startActivity(homeIntent)
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("PolicyManager", "No se pudo abrir la pantalla de inicio de fábrica: ${e.message}")
             false
         }
     }

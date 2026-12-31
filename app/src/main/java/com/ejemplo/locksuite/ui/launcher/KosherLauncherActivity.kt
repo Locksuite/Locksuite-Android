@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.ejemplo.locksuite.mdm.AppController
 import kotlinx.coroutines.Dispatchers
@@ -67,15 +68,37 @@ data class AppItem(
 class KosherLauncherActivity : ComponentActivity() {
 
     companion object {
-        private var current = java.lang.ref.WeakReference<KosherLauncherActivity>(null)
+        @Volatile private var current = java.lang.ref.WeakReference<KosherLauncherActivity>(null)
+
+        /** Con la pantalla apagada Android no avisa que la de fábrica la tapó: pasado este tiempo se cierra igual. */
+        private const val CLOSE_ANYWAY_MS = 8_000L
+
+        private fun onMain(block: () -> Unit) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { block() }
+        }
 
         /**
          * Cierra esta pantalla si está abierta: va junto con deshabilitarla (31/12/2026, B.173). Si no, seguía a la
          * vista hasta 10 segundos (es lo que tarda Android en avisar del cambio) o hasta que el usuario saliera.
          * Ver también `PolicyReconciler.estadoParaApagarLauncher`.
          */
-        fun closeOpen() {
-            android.os.Handler(android.os.Looper.getMainLooper()).post { current.get()?.finish() }
+        fun closeOpen() = onMain { current.get()?.close() }
+
+        /** Se acaba de encender el kiosco: si esta pantalla está a la vista, se ancla ya, sin esperar a volver a ella. */
+        fun pinIfInFront() = onMain { current.get()?.takeIf { it.isInFront() }?.pinIfKiosk() }
+
+        /**
+         * Suelta el anclaje del kiosco sin cerrar esta pantalla. Va ANTES de vaciar la lista de apps permitidas: Android
+         * cierra las pantallas ancladas que se quedan sin permiso, y acá eso es quedarse sin la de inicio.
+         */
+        fun unpin() {
+            val open = current.get() ?: return
+            try {
+                if (open.isPinned()) open.stopLockTask()
+            } catch (e: Exception) {
+                // Hasta Android 8.1 no deja si lo que está adelante es otra app anclada: esa la cierra Android.
+                android.util.Log.w("KosherLauncher", "No se pudo soltar el anclaje: ${e.message}")
+            }
         }
     }
 
@@ -180,6 +203,46 @@ class KosherLauncherActivity : ComponentActivity() {
 
     private var clockTimer: Timer? = null
 
+    /** Ya se pidió cerrarla y falta que la de fábrica la tape. */
+    private var closing = false
+    private val closeHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun isInFront(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+    /** ¿Tiene que estar esta pantalla? No, si está apagada o si LockSuite está suspendida o borrada. */
+    private fun isAllowed(): Boolean {
+        val prefs = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(this)
+        return prefs.getBoolean("kosher_launcher_enabled", false) &&
+            !prefs.getBoolean("locksuite_suspended", false) &&
+            !prefs.getBoolean("locksuite_purged", false)
+    }
+
+    private fun close() {
+        if (isFinishing) return
+        // Anclada por el kiosco, Android no la deja cerrarse.
+        unpin()
+        val openFirst = com.ejemplo.locksuite.mdm.PolicyReconciler.abrirLaDeFabricaAntesDeCerrar(Build.VERSION.SDK_INT, isInFront())
+        if (!openFirst || !com.ejemplo.locksuite.mdm.PolicyManager(this).openFactoryHome()) {
+            finish()
+            return
+        }
+        closing = true
+        closeHandler.removeCallbacksAndMessages(null)
+        closeHandler.postDelayed({ closeIfCovered() }, CLOSE_ANYWAY_MS)
+    }
+
+    /** Termina lo que empezó [close], salvo que en el medio la hayan vuelto a encender. */
+    private fun closeIfCovered() {
+        if (!closing) return
+        closing = false
+        if (!isAllowed()) finish()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        closeIfCovered()
+    }
+
     @SuppressLint("MissingPermission")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -188,42 +251,14 @@ class KosherLauncherActivity : ComponentActivity() {
         // Guarda defensiva: si el launcher kosher no debe estar activo (p. ej. apagado,
         // suspendido o purgado tras actualizar desde una versión anterior con priority="1000"),
         // deshabilitar el componente sin borrar la preferencia de suspensión y salir al HOME real.
-        if (com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(this)) {
-            val prefsCheck = com.ejemplo.locksuite.util.PrefsHelper.getMdmPrefs(this)
-            val launcherAllowed = prefsCheck.getBoolean("kosher_launcher_enabled", false) &&
-                !prefsCheck.getBoolean("locksuite_suspended", false) &&
-                !prefsCheck.getBoolean("locksuite_purged", false)
-            if (!launcherAllowed) {
-                try {
-                    com.ejemplo.locksuite.mdm.PolicyManager(this).disableKosherLauncherIfInactive()
-                } catch (_: Throwable) {}
-                try {
-                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                        addCategory(Intent.CATEGORY_HOME)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        packageManager.resolveActivity(
-                            homeIntent,
-                            android.content.pm.PackageManager.ResolveInfoFlags.of(
-                                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY.toLong()
-                            )
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        packageManager.resolveActivity(
-                            homeIntent,
-                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
-                        )
-                    }
-                    val targetPkg = resolved?.activityInfo?.packageName
-                    if (targetPkg != null && targetPkg != packageName) {
-                        startActivity(homeIntent)
-                    }
-                } catch (_: Throwable) {}
-                finish()
-                return
-            }
+        if (com.ejemplo.locksuite.LockSuiteApplication.isStorageUnlocked(this) && !isAllowed()) {
+            val policy = com.ejemplo.locksuite.mdm.PolicyManager(this)
+            try {
+                policy.disableKosherLauncherIfInactive()
+            } catch (_: Throwable) {}
+            policy.openFactoryHome()
+            finish()
+            return
         }
 
         // Ocultar la barra de estado únicamente en la ventana del launcher (la barra inferior de navegación queda 100% funcional)
@@ -615,25 +650,7 @@ class KosherLauncherActivity : ComponentActivity() {
         //
         // Se comprueba `lockTaskModeState` antes de llamar: `startLockTask()` estando ya
         // anclado tira excepción en algunas versiones.
-        try {
-            val pm = com.ejemplo.locksuite.mdm.PolicyManager(this)
-            if (pm.isKioskLockTaskEnabled() && !pm.isLockSuiteSuspended()) {
-                val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                val yaAnclada = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
-                } else {
-                    @Suppress("DEPRECATION")
-                    am.isInLockTaskMode
-                }
-                if (!yaAnclada) {
-                    startLockTask()
-                }
-            }
-        } catch (e: Exception) {
-            // Nunca dejar que esto impida que la pantalla de inicio se muestre: un launcher
-            // que no arranca es un equipo inutilizable.
-            e.printStackTrace()
-        }
+        pinIfKiosk()
 
         // Registrar receivers
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -642,6 +659,21 @@ class KosherLauncherActivity : ComponentActivity() {
 
         // Iniciar actualizaciones del reloj
         startClockUpdates()
+    }
+
+    private fun isPinned(): Boolean =
+        (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState !=
+            android.app.ActivityManager.LOCK_TASK_MODE_NONE
+
+    private fun pinIfKiosk() {
+        try {
+            val kiosk = com.ejemplo.locksuite.mdm.PolicyManager(this).isKioskLockTaskEnabled()
+            if (kiosk && isAllowed() && !isPinned()) startLockTask()
+        } catch (e: Exception) {
+            // Nunca dejar que esto impida que la pantalla de inicio se muestre: un launcher
+            // que no arranca es un equipo inutilizable.
+            e.printStackTrace()
+        }
     }
 
     override fun onPause() {
