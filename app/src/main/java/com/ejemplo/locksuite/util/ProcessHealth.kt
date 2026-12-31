@@ -23,12 +23,12 @@ import com.ejemplo.locksuite.receiver.ReviveReceiver
  * la detención: queda anotado. Después se vuelve a armar. La cuenta está en [ForceStopVerdict].
  *
  * ── LA ALARMA DE RESCATE (T3.2) ──────────────────────────────────────────────────────
- * El Watchdog (cada ciclo) y el Worker la corren siempre hacia adelante, a 20 min, como mucho
- * una vez cada 5. Mientras LockSuite vive NUNCA suena. Si el proceso muere sin una detención
- * forzada, suena a los 20 min o antes y [ReviveReceiver] vuelve a arrancar el Watchdog y la
- * VPN. Es un mecanismo distinto de WorkManager (JobScheduler): diversidad barata, un IPC cada
- * 5 min. Un Device Owner está exento de la restricción de Android 12+ para arrancar servicios
- * en primer plano desde segundo plano.
+ * El Watchdog (cada ciclo) y el Worker la corren siempre hacia adelante, a 2 horas, como mucho
+ * una vez cada 30 min. Mientras LockSuite vive NUNCA suena. Si el proceso muere sin una detención
+ * forzada, suena a las 2 horas o antes y [ReviveReceiver] vuelve a arrancar el Watchdog y la
+ * VPN; si lo que lo mató fue una falla, suena enseguida ([reviveSoon]). Es un mecanismo distinto
+ * de WorkManager (JobScheduler): diversidad barata, un IPC cada 30 min. Un Device Owner está exento
+ * de la restricción de Android 12+ para arrancar servicios en primer plano desde segundo plano.
  *
  * Nada de acá lanza hacia afuera.
  */
@@ -137,30 +137,46 @@ object ProcessHealth {
     }
 
     /**
-     * Corre la alarma de rescate 20 min hacia adelante, como mucho cada 5 min (salvo `force`).
-     * Barato: una comparación en memoria casi siempre.
+     * Corre la alarma de rescate [RESCUE_DELAY_MS] hacia adelante, como mucho cada [RESCUE_REARM_EVERY_MS]
+     * (salvo `force`). Barato: una comparación en memoria casi siempre.
      */
     @JvmStatic
     @JvmOverloads
     fun scheduleRescueIfDue(context: Context, force: Boolean = false) {
-        try {
-            val nowE = SystemClock.elapsedRealtime()
-            if (!force && rescueArmedAt != 0L && nowE - rescueArmedAt < RESCUE_REARM_EVERY_MS) return
-            val app = context.applicationContext ?: context
-            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val pi = PendingIntent.getBroadcast(
-                app, REQ_REVIVE, intent(app, ACTION_REVIVE),
-                flagsImmutable(PendingIntent.FLAG_UPDATE_CURRENT)
-            )
-            val triggerAt = nowE + RESCUE_DELAY_MS
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-            } else {
-                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-            }
-            rescueArmedAt = nowE
-        } catch (t: Throwable) {
-            android.util.Log.w("ProcessHealth", "scheduleRescueIfDue: ${t.message}")
+        val nowE = SystemClock.elapsedRealtime()
+        if (!force && rescueArmedAt != 0L && nowE - rescueArmedAt < RESCUE_REARM_EVERY_MS) return
+        if (armRescue(context, RESCUE_DELAY_MS, exact = false)) rescueArmedAt = nowE
+    }
+
+    /**
+     * 31/12/2026 (B.173): el proceso está por morir por una falla, y se adelanta la alarma de rescate.
+     *
+     * Casi siempre Android lo levanta antes y, al arrancar, la alarma vuelve a su lugar. Pero si otro servicio
+     * quedó esperando turno detrás del que lo levantó, su espera arranca en 11 s y se multiplica por 4 en cada
+     * falla seguida (`ActiveServices.scheduleServiceRestartLocked`, igual de Android 7 a 16): 44 s a la segunda y
+     * casi 3 minutos a la tercera, sin filtro. Ver [CrashNetPolicy.REVIVE_AFTER_MS].
+     */
+    @JvmStatic
+    fun reviveSoon(context: Context) {
+        armRescue(context, CrashNetPolicy.REVIVE_AFTER_MS, exact = true)
+    }
+
+    private fun armRescue(context: Context, delayMs: Long, exact: Boolean): Boolean = try {
+        val app = context.applicationContext ?: context
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = PendingIntent.getBroadcast(
+            app, REQ_REVIVE, intent(app, ACTION_REVIVE),
+            flagsImmutable(PendingIntent.FLAG_UPDATE_CURRENT)
+        )
+        val triggerAt = SystemClock.elapsedRealtime() + delayMs
+        if (exact && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms())) {
+            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+        } else {
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
         }
+        true
+    } catch (t: Throwable) {
+        android.util.Log.w("ProcessHealth", "armRescue: ${t.message}")
+        false
     }
 }

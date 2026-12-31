@@ -44,6 +44,13 @@ object CrashNetPolicy {
      */
     const val MAX_QUIET_DEATHS = 3
 
+    /**
+     * Tope de esa espera: a partir de acá lo levanta una alarma ([ProcessHealth.reviveSoon]). Es más que lo que
+     * Android tarda normalmente (1, 4 y 16 s) para no apurar una falla del arranque que se repite: gastaría las
+     * muertes de [MAX_QUIET_DEATHS] en segundos.
+     */
+    const val REVIVE_AFTER_MS = 20_000L
+
     /** [deathsInWindow] cuenta también la de ahora. */
     fun shouldDieQuietly(deathsInWindow: Int): Boolean = deathsInWindow <= MAX_QUIET_DEATHS
 

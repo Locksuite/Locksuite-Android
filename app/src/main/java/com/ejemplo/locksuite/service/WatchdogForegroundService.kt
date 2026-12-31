@@ -343,9 +343,9 @@ class WatchdogForegroundService : Service() {
         }
 
         private fun runCycle() {
-            // 19/11/2026 (B.125, T3.2): alarma de rescate, siempre 20 min hacia adelante (como
-            // mucho una vez cada 5 min: casi siempre es una comparación en memoria). Si el
-            // proceso muere y nadie lo revive, suena y lo levanta. Ver util/ProcessHealth.kt.
+            // 19/11/2026 (B.125, T3.2): alarma de rescate, siempre hacia adelante (casi siempre es una
+            // comparación en memoria). Si el proceso muere y nadie lo revive, suena y lo levanta.
+            // Ver util/ProcessHealth.kt.
             com.ejemplo.locksuite.util.ProcessHealth.scheduleRescueIfDue(applicationContext)
 
             // Arranque protegido: liberar la red si el filtro ya está listo, o si venció

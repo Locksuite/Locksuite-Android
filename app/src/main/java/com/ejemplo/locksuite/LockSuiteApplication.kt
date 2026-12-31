@@ -620,6 +620,7 @@ class LockSuiteApplication : Application(), Configuration.Provider {
                     )
                 } catch (_: Throwable) { 1 }
                 if (com.ejemplo.locksuite.util.CrashNetPolicy.shouldDieQuietly(deaths)) {
+                    com.ejemplo.locksuite.util.ProcessHealth.reviveSoon(this)
                     android.os.Process.killProcess(android.os.Process.myPid())
                     kotlin.system.exitProcess(10)
                 }
