@@ -35,21 +35,10 @@ export function toggleTheme() {
 }
 
 export function initTheme() {
-    const saved = localStorage.getItem('abloq-installer-theme');
-    if (saved) {
-        setTheme(saved);
-    } else {
-        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-        setTheme(prefersDark ? 'dark' : 'light');
-    }
-
-    if (window.matchMedia) {
-        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
-            if (!localStorage.getItem('abloq-installer-theme')) {
-                setTheme(e.matches ? 'dark' : 'light');
-            }
-        });
-    }
+    const saved = localStorage.getItem('locksuite-installer-theme')
+        || localStorage.getItem('ls_theme')
+        || localStorage.getItem('abloq-installer-theme');
+    setTheme(saved === 'dark' ? 'dark' : 'light');
 }
 
 export function log(text, type = 'info') {

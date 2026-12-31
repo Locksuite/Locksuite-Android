@@ -1245,6 +1245,58 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
         await grantAllAppPermissions(CONFIG.TARGET_PACKAGE);
         updateMilestone(5, 'done');
 
+        // 5b. Apply custom .locksuite preset (if loaded from Preset Studio or file)
+        let presetSummarySuffix = '';
+        if (appState.loadedPreset && appState.loadedPreset.json && window.LockSuitePresetCodec) {
+            setInstallHeroState('running', "מחיל פרופיל מותאם (.locksuite)...", "מגדיר מדיניות, חנות ו-PIN", 93);
+            log("מחיל פרופיל מותאם אישית דרך PresetProvisioningReceiver...", 'info');
+            try {
+                const codec = window.LockSuitePresetCodec;
+                const receiver = `${CONFIG.TARGET_PACKAGE}/.receiver.PresetProvisioningReceiver`;
+                const action = `${CONFIG.TARGET_PACKAGE}.action.APPLY_INSTALL_PRESET`;
+                const b64 = codec.utf8ToBase64(appState.loadedPreset.json);
+                let out = '';
+                if (b64.length <= 58000) {
+                    const cmd = `am broadcast -n ${receiver} -a ${action} -f 32 --es preset_b64 '${b64}'`;
+                    out = await executeAdbCommand(cmd, "החלת פרופיל מותאם", true, 45000);
+                } else {
+                    const remoteDir = `/storage/emulated/0/Android/data/${CONFIG.TARGET_PACKAGE}/files`;
+                    const remotePath = `${remoteDir}/locksuite_install_preset.json`;
+                    const utf8Bytes = codec.utf8ToBytes(appState.loadedPreset.json);
+                    const shaHex = codec.sha256Hex(utf8Bytes);
+                    await executeAdbCommand(`mkdir -p '${remoteDir}'`, "הכנת תיקיית פרופיל", true, 10000);
+                    const file = new File([utf8Bytes], 'locksuite_install_preset.json', { type: 'application/json' });
+                    const sync = await appState.adbInstance.sync();
+                    try {
+                        await sync.push(file, remotePath, 0o644);
+                    } finally {
+                        await sync.quit();
+                    }
+                    const fileCmd = `am broadcast -n ${receiver} -a ${action} -f 32 --es preset_path '${remotePath}' --es preset_sha256 '${shaHex}'`;
+                    out = await executeAdbCommand(fileCmd, "החלת פרופיל מותאם (קובץ)", true, 45000);
+                }
+                const mRes = String(out || '').match(/result=(-?\d+)/);
+                const mData = String(out || '').match(/data="([^"]*)"/);
+                const resCode = mRes ? Number(mRes[1]) : 0;
+                const resData = mData ? mData[1] : String(out || '').trim();
+                if (resCode === 1) {
+                    const pinMatch = resData.match(/pin=([A-Z_]+)/);
+                    const pinStatus = pinMatch ? pinMatch[1] : 'NONE';
+                    appState.lastPresetResult = { ok: true, presetName: appState.loadedPreset.summary?.presetName || '', pinStatus, raw: resData };
+                    codec.clearHandoffPreset();
+                    appState.presetFromHandoff = false;
+                    presetSummarySuffix = ` · פרופיל: ${appState.lastPresetResult.presetName} (PIN: ${pinStatus})`;
+                    log(`פרופיל מותאם הוחל בהצלחה: ${resData}`, 'success');
+                } else {
+                    appState.lastPresetResult = { ok: false, raw: resData };
+                    log(`אזהרה: החלת הפרופיל המותאם נכשלה (${resData}). Device Owner נשמר תקין.`, 'warn');
+                }
+            } catch (presetErr) {
+                appState.lastPresetResult = { ok: false, raw: presetErr.message || String(presetErr) };
+                log(`אזהרה: שגיאה בהחלת פרופיל מותאם (${presetErr.message}). Device Owner נשמר תקין.`, 'warn');
+            }
+        }
+
         // 6. Start Protection Services & Launch App (95% - 100%)
         currentPhase = 6;
         updateMilestone(6, 'active');
@@ -1261,7 +1313,7 @@ export async function runInstallation({ resumeAfterReboot = false } = {}) {
 
         updateMilestone(6, 'done');
         updateProgress(1.0);
-        setInstallHeroState('success', "ההתקנה וההגדרה הושלמו בהצלחה!", "LockSuite הוגדר כמנהל המכשיר ומוכן לשימוש.", 100);
+        setInstallHeroState('success', "ההתקנה וההגדרה הושלמו בהצלחה!", `LockSuite הוגדר כמנהל המכשיר ומוכן לשימוש.${presetSummarySuffix}`, 100);
         log("ההתקנה וההגדרה הושלמו בהצלחה!", 'success');
         showToast("ההתקנה הסתיימה בהצלחה!");
 

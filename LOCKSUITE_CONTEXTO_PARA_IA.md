@@ -4146,18 +4146,38 @@ Resumen técnico completo del diagnóstico y correcciones en [`AUDITORIA_INTEGRA
 
 ---
 
+### B.174 — Rediseño Material You Azul Zafiro + Dorado (Claro por defecto + toggle Claro/Oscuro), 6 mejoras de Mikud v1.4/v1.5, Preset Studio (`/presets/`) y aprovisionamiento WebADB de `.locksuite` (`31/12/2026`) — implementado y verificado en PC/CI; pendiente verificación en equipo físico
+
+- **Rediseño UI/UX Material You (M3 Expressive)** en paleta **Azul Zafiro / Índigo + Dorado**, **modo Claro por defecto + botón Claro/Oscuro**, manteniendo todas las funciones propias de LockSuite y dejando intacto el Kosher Launcher (`ui/launcher/*`):
+  - Android: `LockSuiteTheme.kt`, `LockSuiteComponents.kt`, `themes.xml`, `InitialProfileSetupActivity.kt` (onboarding post-PIN con perfiles reales + período de gracia + Omitir), `SetupPinActivity.kt`, `LoginActivity.kt`, `EmergencyActivity.kt`, `BlockAccessibilityActivity.kt`, `MultimediaProvisioningDialog.kt`, `PlayStoreActivity.kt`, `GoogleVerificationActivity.kt`, `SafeShoppingActivity.kt`, `DashboardActivity.kt`, `PlayStoreModeGroup.kt`, `AppBlocksTabContent.kt`, `WhitelistTabContent.kt`.
+  - Web Panel: `styles.css`, `panel2.css`, `index.html`, `celular.html`, `tienda.html`, `dominios.html`, `instalar-sin-pc.html` y `/installer/` con modo Claro por defecto (`ls_theme` toggle conservado).
+- **6 mejoras portadas de Mikud v1.4/v1.5 (Oleada 1 + expuestas en UI Oleada 2B):**
+  1. `TempSuspendManager` (suspensión temporal con doble reloj anti-trampa, banner de alerta + "Reanudar ahora", diálogo con presets 15m–8h / personalizado / manual).
+  2. Optimización para pantallas chicas (~320dp Qin F21 / CAT S22 Flip) + búsqueda inteligente `AppSearchMatcher` + tooltips `?` (`LockSuiteHelpIconButton`).
+  3. `StealthModeManager` (ocultado diferido en `onStop()`) y limpieza integral en `DeviceRelease` (desocultar/desuspender en dos pasadas, `private_dns_mode=opportunistic`, `AdbPairingNotificationService`, `disableSelfIfRunning()`, `WorkManager.cancelAllWork()`).
+  4. `WatermarkConfig.Size` (`SMALL`/`MEDIUM`/`LARGE`) + puerta pura de elegibilidad kosher (`evaluateEligibility`).
+  5. `DomainRuleIo` (importar/exportar reglas DNS `.txt` con diálogo Fusionar/Reemplazar) + allow exacto `google.com`/`www.google.com` (`exactRulesRef`).
+  6. `StoreCategoryCatalog` + `PlayStoreManager.setCategoryEnabled` (toggles por categoría de 1 toque) + 5 apps faltantes de Argentina (`WhitelistCatalog.kt` = 32 apps).
+- **Preset Studio (`/presets/`) + WebADB handoff (`/installer/`):**
+  - Nuevo `admin-backend/public/presets/` (asistente de 5 pasos en ES/EN/HE, catálogo LockSuite real incl. 9 apps Argentina, codec puro JS con HMAC `"LockSuiteMDM_Preset_HMAC_SecretKey_2026"`, JSON canónico con escape `<\/`, doble hash de PIN `SHA-256` + `pbkdf2:sha256:120000:<b64>`, `dnsRules`, `playStoreExtras` y handoff a WebADB).
+  - `/installer/` acepta `.locksuite` (arrastre, archivo o handoff automático desde `?from=presets`) y lo aplica tras `Device Owner` vía `PresetProvisioningReceiver` (`APPLY_INSTALL_PRESET` con `WRITE_SECURE_SETTINGS`, inline `preset_b64` o `sync.push` + `preset_sha256`).
+  - `panel_worker.js`, `firebase.json`, `sync_panel_r2.py` (`/presets/index.html`) y `deploy_all.py` (`-m --first-parent` en `workers_changed_in_head` + `NODE_CHECK_FILES`) actualizados.
+
+**Pendiente en equipo físico:** validar visualmente modo Claro/Oscuro en Qin F21 / CAT S22 Flip, onboarding post-PIN, suspensión temporizada (vencimiento tras reinicio/atraso de reloj), watermark size/gate, import/export DNS `.txt`, categorías 1-toque y flujo completo `/presets/` → `/installer/` → `PresetProvisioningReceiver` (incluido PIN doble hash y `DISALLOW_DEBUGGING_FEATURES` diferido 15 s).
+
+---
+
 ## C. BITÁCORA — última sesión conocida
 
 *(Esto se reemplaza en cada cierre de sesión, no se acumula. Para el historial completo versión por versión, ver `walkthrough.md`.)*
 
-**31/12 — Cierre de auditoría general `B.173` (rama `claude/gracious-edison-mu7x0e`), integración con `main` y despliegue a BETA #1 (`0.7.37 / 200`).**
+**31/12 — Fase 1 (`B.173` → BETA #1 `0.7.37 / 200`) + Fase 2 (`B.174`: rediseño Material You Zafiro + Dorado, 6 mejoras Mikud, Preset Studio `/presets/` e Instalador WebADB → BETA #2).**
 
-- **Base actual:** `ESTABLE` promovida a `0.7.36` / `199` el 31/12/2026 (`44440ea`, tag `v0.7.36`, **sin** `B.173`) — **intacta**. Esta entrega publica solo **BETA** (`0.7.37` / `200`).
-- **Qué se completó hoy sobre la rama de auditoría de Claude:**
-  - Integración limpia con `origin/main` (`597bad3`), preservando los 4 artefactos estables de `0.7.36`.
-  - Fix del fallo real de la última corrida (`53009617964`): tras `ACTION_MY_PACKAGE_REPLACED`, `PolicyReconciler.debeReabrirLauncherTrasActualizar` + `PolicyManager.restoreKosherLauncherAfterUpdateIfNeeded()` + `KosherLauncherActivity.PREF_LAUNCHER_IN_FRONT` + `BootReceiver` reabren el launcher kosher y re-anclan el kiosco si estaban activos/adelante o si el kiosco perdió el anclaje.
-  - Mejora en `tools/emulador/prueba.py` (`rojas_por_pid()` + resumen `dumpsys accessibility` ante timeout) y restauración completa de `.github/workflows/prueba-emulador.yml` (`api: [24, 28, 29, 30, 33, 36]`, `red`/`pantallas`/`equipo` + `dedos` + base `vieja` API 30).
-  - Documentación actualizada (`INFORME_AUDITORIA_COMPLETA_2026-12-30.md` con `3.17`, `7.19`, `7.20`, sección 15; y `B.173` en este archivo).
-- **Verificación:** 10/10 checks Python, `test_pin_security` (`14`), `test_tienda_logic` (`49`), `test_installer_bypass` (`29`), `test_sos_signer`, reglas RTDB **`TODAS VERDES (137)`** en emulador oficial, `:app:testDebugUnitTest` (**108 suites, 954 tests, 0 fallos**), `lint` (`53033816600`: `success`), y matriz completa de emulador (`53033816724`: `red` 5/6, `pantallas` 5/6 + `29` en curso, `30 nueva equipo` OK, `al actualizar no asoma la pantalla roja` 6/6, launcher post-actualización recuperado en las 6 APIs, `API 36` 0 crashes/0 ANRs).
-- **Próximo paso (Fase 2 → BETA #2):** rediseño Material You (Azul Zafiro + Dorado, Claro por defecto + toggle Claro/Oscuro) estilo Mikud en app + Panel Web (`index.html`/`celular.html`) + Creador de Presets e Instalador Web + las 6 mejoras seleccionadas de Mikud v1.4/v1.5.
-- **Pendiente en equipo físico:** `B.173` (las 12 pruebas del informe, en orden), y siguen `B.172`, `B.171`, `B.170`, `B.159` y `B.165`–`B.169`. No se tachó ningún punto sin prueba en equipo real.
+- **Base estable:** `ESTABLE` permanece **intacta** en `0.7.36 / 199` (`44440ea`, tag `v0.7.36`). No se tocó ni promovió estable.
+- **Fase 1 (BETA #1 `0.7.37 / 200` — publicada `53038760066`):** cierre de rama de auditoría `B.173`, fix de restauración post-actualización del launcher kosher/kiosco, matriz completa de emulador (`53033816724`), lint (`53033816600`), 10/10 checks Python, reglas RTDB (`137` verdes) y 108 suites / 954 tests.
+- **Fase 2 (BETA #2 — rama `feature/mikud-redesign-presets` integrada a `main`):**
+  - Oleada 1 (`0b2a64a`): núcleo de las 6 mejoras de Mikud + `PresetProvisioningReceiver` + `PinManager` prehashed dual-hash + 5 apps AR.
+  - Oleada 2A (`e130d82`): tema Material You Azul Zafiro + Dorado (Claro por defecto + toggle Claro/Oscuro), `InitialProfileSetupActivity`, auth/emergency/provisioning, `PlayStoreActivity`, `GoogleVerificationActivity`, `SafeShoppingActivity`.
+  - Oleada 2B (`55841c1`): rediseño de `DashboardActivity`, `PlayStoreModeGroup` (categorías 1-toque), `AppBlocksTabContent` y `WhitelistTabContent` exponiendo todos los controles de Oleada 1.
+  - Oleada 3: Panel Web en Claro por defecto + Zafiro/Dorado, nuevo **Preset Studio** (`/presets/`), handoff `.locksuite` en `/installer/` (invariantes `?v=2.2.2` intactos), `panel_worker.js`, `firebase.json`, `sync_panel_r2.py`, `deploy_all.py` y `tools/test_preset_codec.js`.
+- **Pendiente en equipo físico:** `B.174` + `B.173` (12 pruebas del informe) + `B.172`, `B.171`, `B.170`, `B.159`, `B.165`–`B.169`. No se tachó ningún punto sin prueba en equipo real.

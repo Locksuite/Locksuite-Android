@@ -54,6 +54,9 @@ JS_CHECKS: list[str] = [
     "admin-backend/public/usage_limits.js",
     "admin-backend/public/celular.js",
     "admin-backend/public/comun.js",
+    "admin-backend/public/presets/js/locksuite-catalog.js",
+    "admin-backend/public/presets/js/locksuite-preset-codec.js",
+    "admin-backend/public/presets/js/presets-ui.js",
     "tools/cloudflare/panel_worker.js",
     "tools/cloudflare/store_proxy_worker.js",
 ]
@@ -211,7 +214,7 @@ def is_ci() -> bool:
 
 def workers_changed_in_head() -> bool:
     res = subprocess.run(
-        ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+        ["git", "diff-tree", "-m", "--first-parent", "--no-commit-id", "--name-only", "-r", "HEAD"],
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,

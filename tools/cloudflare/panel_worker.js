@@ -65,7 +65,8 @@ function defaultCacheControl(key) {
     lower === "firebase-config.js" ||
     lower === "version.txt" ||
     lower === "instalar_locksuite.bat" ||
-    (lower.startsWith("installer/") && (lower.endsWith(".html") || lower.endsWith(".js") || lower.endsWith(".css") || lower.endsWith(".json")))
+    (lower.startsWith("installer/") && (lower.endsWith(".html") || lower.endsWith(".js") || lower.endsWith(".css") || lower.endsWith(".json"))) ||
+    (lower.startsWith("presets/") && (lower.endsWith(".html") || lower.endsWith(".js") || lower.endsWith(".css") || lower.endsWith(".json")))
   ) {
     return "no-cache, must-revalidate";
   }
@@ -206,12 +207,17 @@ export default {
     if (pathname === "/installer") {
       return Response.redirect(`${url.origin}/installer/${url.search}`, 301);
     }
+    if (pathname === "/presets") {
+      return Response.redirect(`${url.origin}/presets/${url.search}`, 301);
+    }
 
     let key;
     if (pathname === "/") {
       key = "index.html";
     } else if (pathname === "/installer/") {
       key = "installer/index.html";
+    } else if (pathname === "/presets/") {
+      key = "presets/index.html";
     } else {
       key = pathname.replace(/^\/+/, "");
     }

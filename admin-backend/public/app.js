@@ -2450,14 +2450,14 @@ function applyTheme(theme) {
 }
 
 function initTheme() {
-    const savedTheme = localStorage.getItem("ls_theme") || "dark";
+    const savedTheme = localStorage.getItem("ls_theme") || "light";
     applyTheme(savedTheme);
 
     const toggleBtn = document.getElementById("theme-toggle-btn");
     const mobileToggleBtn = document.getElementById("mobile-theme-btn");
 
     function handleToggle() {
-        const current = document.documentElement.getAttribute("data-theme") || "dark";
+        const current = document.documentElement.getAttribute("data-theme") || "light";
         const next = current === "light" ? "dark" : "light";
         applyTheme(next);
     }

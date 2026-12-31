@@ -71,6 +71,7 @@ def cache_control_for(rel_posix: str) -> str:
         or lower == "version.txt"
         or lower == "instalar_locksuite.bat"
         or (lower.startswith("installer/") and lower.endswith((".html", ".js", ".css", ".json")))
+        or (lower.startswith("presets/") and lower.endswith((".html", ".js", ".css", ".json")))
     ):
         return "no-cache, must-revalidate"
     return "public, max-age=300"
@@ -116,6 +117,7 @@ def verify_panel_https(local_version_file: Path) -> None:
         f"{PANEL_ORIGIN}/tienda.html",
         f"{PANEL_ORIGIN}/dominios.html",
         f"{PANEL_ORIGIN}/installer/",
+        f"{PANEL_ORIGIN}/presets/index.html",
     ]
     for url in checks:
         req = urllib.request.Request(url, headers={"User-Agent": "LockSuite-Panel-Verify/1.0"})
@@ -133,7 +135,7 @@ def verify_panel_https(local_version_file: Path) -> None:
         raise RuntimeError(
             f"{PANEL_ORIGIN}/version.json desincronizado: remoto {remote.get('versionCode')} != {expected_code}"
         )
-    print(f"[OK] Panel HTTPS verificado en {PANEL_ORIGIN}/ (+ celular/tienda/dominios/installer, versionCode={expected_code})")
+    print(f"[OK] Panel HTTPS verificado en {PANEL_ORIGIN}/ (+ celular/tienda/dominios/installer/presets, versionCode={expected_code})")
 
 
 def main() -> int:

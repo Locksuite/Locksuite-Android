@@ -622,13 +622,13 @@
   };
 
   LS.initTheme = function () {
-    const savedTheme = localStorage.getItem("ls_theme") || "dark";
+    const savedTheme = localStorage.getItem("ls_theme") || "light";
     LS.applyTheme(savedTheme);
 
     const btn = document.getElementById("theme-toggle-btn");
     if (btn) {
       btn.addEventListener("click", function () {
-        const current = document.documentElement.getAttribute("data-theme") || "dark";
+        const current = document.documentElement.getAttribute("data-theme") || "light";
         const next = current === "light" ? "dark" : "light";
         LS.applyTheme(next);
       });

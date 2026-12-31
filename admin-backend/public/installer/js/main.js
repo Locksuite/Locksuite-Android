@@ -368,4 +368,113 @@ document.addEventListener('DOMContentLoaded', () => {
             window.closeConsoleModal();
         }
     });
+
+    // Optional .locksuite preset picker & Preset Studio handoff
+    initPresetControls();
 });
+
+function renderPresetCard() {
+    const handoffBanner = document.getElementById('ls-preset-handoff-banner');
+    const summaryBox = document.getElementById('ls-preset-summary');
+    const sumName = document.getElementById('ls-preset-sum-name');
+    const sumPills = document.getElementById('ls-preset-sum-pills');
+    const dropzone = document.getElementById('ls-preset-dropzone');
+    const errEl = document.getElementById('ls-preset-error');
+    const p = appState.loadedPreset;
+    if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+    if (!p || !p.summary) {
+        if (handoffBanner) handoffBanner.style.display = 'none';
+        if (summaryBox) summaryBox.style.display = 'none';
+        if (dropzone) dropzone.style.display = 'flex';
+        return;
+    }
+    const s = p.summary;
+    if (handoffBanner) handoffBanner.style.display = appState.presetFromHandoff ? 'block' : 'none';
+    if (dropzone) dropzone.style.display = 'none';
+    if (summaryBox) summaryBox.style.display = 'block';
+    if (sumName) sumName.textContent = s.presetName;
+    if (sumPills) {
+        const pills = [
+            `<span class="ls-preset-pill">${escapeHtml(s.masterProfileId)}</span>`,
+            `<span class="ls-preset-pill">Store: ${escapeHtml(s.storeMode)}</span>`
+        ];
+        if (s.extrasCount > 0) pills.push(`<span class="ls-preset-pill">+${s.extrasCount} apps</span>`);
+        if (s.dnsCount > 0) pills.push(`<span class="ls-preset-pill">${s.dnsCount} DNS</span>`);
+        if (s.hasPin) pills.push(`<span class="ls-preset-pill gold">PIN ✓</span>`);
+        if (s.stealthMode) pills.push(`<span class="ls-preset-pill gold">Stealth</span>`);
+        sumPills.innerHTML = pills.join('');
+    }
+}
+
+function loadPresetJsonString(jsonStr, fromHandoff = false) {
+    const codec = window.LockSuitePresetCodec;
+    const errEl = document.getElementById('ls-preset-error');
+    if (!codec) return false;
+    try {
+        const obj = JSON.parse(String(jsonStr || ''));
+        const check = codec.verifyPresetObject(obj);
+        if (!check.valid) {
+            if (errEl) {
+                errEl.textContent = `קובץ פרופיל לא תקין (${check.reason}).`;
+                errEl.style.display = 'block';
+            }
+            return false;
+        }
+        appState.loadedPreset = { json: String(jsonStr), obj, summary: check.summary };
+        appState.presetFromHandoff = Boolean(fromHandoff);
+        renderPresetCard();
+        log(`נטען פרופיל מותאם: ${check.summary.presetName}`, 'info');
+        return true;
+    } catch (e) {
+        if (errEl) {
+            errEl.textContent = `שגיאה בקריאת הקובץ: ${e.message}`;
+            errEl.style.display = 'block';
+        }
+        return false;
+    }
+}
+
+function initPresetControls() {
+    const fileInput = document.getElementById('ls-preset-file-input');
+    const dropzone = document.getElementById('ls-preset-dropzone');
+    const clearBtn = document.getElementById('ls-preset-clear-btn');
+    if (fileInput) {
+        fileInput.addEventListener('change', (ev) => {
+            const file = ev.target && ev.target.files && ev.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => loadPresetJsonString(reader.result, false);
+            reader.readAsText(file);
+        });
+    }
+    if (dropzone) {
+        dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+        dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+        dropzone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropzone.classList.remove('dragover');
+            const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => loadPresetJsonString(reader.result, false);
+            reader.readAsText(file);
+        });
+    }
+    if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+            appState.loadedPreset = null;
+            appState.presetFromHandoff = false;
+            if (window.LockSuitePresetCodec) window.LockSuitePresetCodec.clearHandoffPreset();
+            if (fileInput) fileInput.value = '';
+            renderPresetCard();
+        });
+    }
+    if (window.LockSuitePresetCodec) {
+        const handoff = window.LockSuitePresetCodec.loadHandoffPreset();
+        if (handoff && handoff.json) {
+            appState.loadedPreset = handoff;
+            appState.presetFromHandoff = true;
+            renderPresetCard();
+        }
+    }
+}

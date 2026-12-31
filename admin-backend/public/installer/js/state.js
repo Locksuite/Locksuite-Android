@@ -30,7 +30,11 @@ export const appState = {
     isLockSuiteDeviceOwner: false,
     isOtherMdmActive: false,
     activeMdmPackage: null,
-    activeMdmComponent: null
+    activeMdmComponent: null,
+    // Custom .locksuite Preset Provisioning State
+    loadedPreset: null, // { json, obj, summary }
+    presetFromHandoff: false,
+    lastPresetResult: null // { ok, presetName, pinStatus, raw }
 };
 
 const SETUP_STATE_TOUCHED_KEY = 'mdm_setup_state_touched';

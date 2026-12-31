@@ -1,42 +1,101 @@
 /* --- Root Variables --- */
 :root {
-    /* Material Design 3 Dark Theme Tokens (A-Bloq Charcoal & Coral Scheme) */
-    --md-sys-color-background: #0B192C;
-    --md-sys-color-surface: #162C46;
-    --md-sys-color-surface-variant: #1E3E62;
-    --md-sys-color-primary: #F1C40F;
-    --md-sys-color-on-primary: #0B192C;
-    --md-sys-color-primary-container: #2C5282;
-    --md-sys-color-on-primary-container: #FFF3C4;
-    --md-sys-color-secondary: #38BDF8;
-    --md-sys-color-secondary-container: #1B3B5F;
-    --md-sys-color-error: #E74C3C;
-    --md-sys-color-on-surface: #E6E1E5;
-    --md-sys-color-on-surface-variant: #CAC4D0;
-    --md-sys-color-outline: #2C5282;
-    --md-elevation-2: 0px 4px 8px 3px rgba(0,0,0,0.25);
-    
+    /* Material Design 3 Dark Theme Tokens (LockSuite Sapphire + Gold) */
+    --md-sys-color-background: #0B101B;
+    --md-sys-color-surface: #141C2B;
+    --md-sys-color-surface-variant: #1C273B;
+    --md-sys-color-primary: #60A5FA;
+    --md-sys-color-on-primary: #061A3A;
+    --md-sys-color-primary-container: #172D54;
+    --md-sys-color-on-primary-container: #BFDBFE;
+    --md-sys-color-secondary: #F5C438;
+    --md-sys-color-secondary-container: #3D2E05;
+    --md-sys-color-error: #F87171;
+    --md-sys-color-on-surface: #EBF1FA;
+    --md-sys-color-on-surface-variant: #96A7C2;
+    --md-sys-color-outline: #25344D;
+    --md-elevation-2: 0px 4px 12px rgba(0,0,0,0.32);
+
     --border-radius-lg: 24px;
     --border-radius-pill: 50px;
 }
 
-/* Material Design 3 Light Theme Tokens (Extracted directly from A-Bloq site https://cfopuser.github.io/A-bloq-site/) */
+/* Material Design 3 Light Theme Tokens (LockSuite Sapphire + Gold — default) */
 [data-theme="light"], body.light-theme {
-    --md-sys-color-background: #F4F5F8;
+    --md-sys-color-background: #F4F6FB;
     --md-sys-color-surface: #FFFFFF;
-    --md-sys-color-surface-variant: #F0EFF4;
-    --md-sys-color-primary: #0284C7;
+    --md-sys-color-surface-variant: #E8EEF8;
+    --md-sys-color-primary: #1D4ED8;
     --md-sys-color-on-primary: #FFFFFF;
-    --md-sys-color-primary-container: #E0F2FE;
-    --md-sys-color-on-primary-container: #0369A1;
-    --md-sys-color-secondary: #D97706;
-    --md-sys-color-secondary-container: #E0F2FE;
+    --md-sys-color-primary-container: #DBEAFE;
+    --md-sys-color-on-primary-container: #1E3A8A;
+    --md-sys-color-secondary: #B7791F;
+    --md-sys-color-secondary-container: #FEF3C7;
     --md-sys-color-error: #DC2626;
-    --md-sys-color-on-surface: #1B1B1B;
-    --md-sys-color-on-surface-variant: #44474E;
-    --md-sys-color-outline: #79747E;
-    --md-elevation-2: 0px 4px 20px rgba(0, 0, 0, 0.07), 0 1px 4px rgba(0, 0, 0, 0.04);
+    --md-sys-color-on-surface: #0F172A;
+    --md-sys-color-on-surface-variant: #4F5E78;
+    --md-sys-color-outline: #D5DFEE;
+    --md-elevation-2: 0px 4px 20px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.04);
 }
+
+/* LockSuite Preset Studio handoff / .locksuite picker card */
+.ls-preset-card {
+    background: var(--md-sys-color-surface);
+    border: 1.5px solid var(--md-sys-color-outline);
+    border-radius: 18px;
+    padding: 14px 16px;
+    margin: 14px 0;
+    text-align: start;
+    max-width: 560px;
+    width: 100%;
+    box-shadow: var(--md-elevation-2);
+}
+.ls-preset-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap; margin-bottom: 8px;
+}
+.ls-preset-head strong { font-size: 0.95rem; color: var(--md-sys-color-on-surface); }
+.ls-preset-dropzone {
+    border: 1.5px dashed var(--md-sys-color-primary);
+    border-radius: 14px;
+    padding: 12px 14px;
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap; font-size: 0.85rem; cursor: pointer;
+}
+.ls-preset-dropzone.dragover { filter: brightness(0.95); }
+.ls-preset-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ls-preset-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 4px 10px; border-radius: 999px;
+    font-size: 0.76rem; font-weight: 700;
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+}
+.ls-preset-pill.gold {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-surface);
+}
+.ls-preset-handoff-banner {
+    background: var(--md-sys-color-secondary-container);
+    border: 1px solid var(--md-sys-color-secondary);
+    border-radius: 12px;
+    padding: 8px 12px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    margin-bottom: 8px;
+    color: var(--md-sys-color-on-surface);
+}
+.ls-preset-link-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 700;
+    background: var(--md-sys-color-surface-variant);
+    color: var(--md-sys-color-primary);
+    text-decoration: none; border: 1px solid var(--md-sys-color-outline);
+}
+.ls-preset-link-btn:hover { filter: brightness(0.96); }
 
 * {
     box-sizing: border-box;

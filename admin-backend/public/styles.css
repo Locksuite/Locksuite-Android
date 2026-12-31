@@ -4,28 +4,28 @@
      ========================================================================== */
 
   /* ── M3 Surface & Background Roles ── */
-  --md-sys-color-background: #0E141B;
-  --md-sys-color-on-background: #E1E8F0;
-  --md-sys-color-surface: #0E141B;
-  --md-sys-color-surface-dim: #0B1016;
-  --md-sys-color-surface-bright: #333B46;
-  --md-sys-color-surface-container-lowest: #090D12;
-  --md-sys-color-surface-container-low: #161D26;
-  --md-sys-color-surface-container: #1A222C;
-  --md-sys-color-surface-container-high: #242D3A;
-  --md-sys-color-surface-container-highest: #2F3948;
-  --md-sys-color-on-surface: #E2E8F0;
-  --md-sys-color-on-surface-variant: #94A3B8;
+  --md-sys-color-background: #0B101B;
+  --md-sys-color-on-background: #EBF1FA;
+  --md-sys-color-surface: #0B101B;
+  --md-sys-color-surface-dim: #080C15;
+  --md-sys-color-surface-bright: #2B3B56;
+  --md-sys-color-surface-container-lowest: #070B12;
+  --md-sys-color-surface-container-low: #141C2B;
+  --md-sys-color-surface-container: #1C273B;
+  --md-sys-color-surface-container-high: #25344D;
+  --md-sys-color-surface-container-highest: #314463;
+  --md-sys-color-on-surface: #EBF1FA;
+  --md-sys-color-on-surface-variant: #96A7C2;
 
   /* ── M3 Outline Roles ── */
   --md-sys-color-outline: #64748B;
-  --md-sys-color-outline-variant: #2A3647;
+  --md-sys-color-outline-variant: #25344D;
 
   /* ── M3 Primary Roles (Warm Amber Gold) ── */
-  --md-sys-color-primary: #F5C438;
-  --md-sys-color-on-primary: #261900;
-  --md-sys-color-primary-container: #584400;
-  --md-sys-color-on-primary-container: #FFE08B;
+  --md-sys-color-primary: #60A5FA;
+  --md-sys-color-on-primary: #061A3A;
+  --md-sys-color-primary-container: #172D54;
+  --md-sys-color-on-primary-container: #BFDBFE;
 
   /* ── M3 Secondary Roles (Slate Tonal) ── */
   --md-sys-color-secondary: #BCC7DC;
@@ -34,10 +34,10 @@
   --md-sys-color-on-secondary-container: #D8E3F8;
 
   /* ── M3 Tertiary Roles (Sky Cyan) ── */
-  --md-sys-color-tertiary: #67D4FF;
-  --md-sys-color-on-tertiary: #003547;
-  --md-sys-color-tertiary-container: #004D65;
-  --md-sys-color-on-tertiary-container: #BFE9FF;
+  --md-sys-color-tertiary: #F5C438;
+  --md-sys-color-on-tertiary: #261900;
+  --md-sys-color-tertiary-container: #3D2E05;
+  --md-sys-color-on-tertiary-container: #FDE68A;
 
   /* ── M3 Semantic Status Roles (Error / Success / Warning) ── */
   --md-sys-color-error: #F87171;
@@ -88,8 +88,11 @@
   --navy-border-hover: var(--md-sys-color-outline);
 
   --accent-orange: var(--md-sys-color-primary);
-  --accent-orange-hover: #FFD15C;
+  --accent-orange-hover: #93C5FD;
   --accent-cyan: var(--md-sys-color-tertiary);
+  --brand-gold: #F5C438;
+  --brand-gold-soft: #3D2E05;
+  --brand-gold-text: #FDE68A;
 
   --text-light: var(--md-sys-color-on-surface);
   --text-gray: var(--md-sys-color-on-surface-variant);
@@ -109,28 +112,28 @@
      ========================================================================== */
 
   /* ── M3 Surface & Background Roles ── */
-  --md-sys-color-background: #F8FAFC;
+  --md-sys-color-background: #F4F6FB;
   --md-sys-color-on-background: #0F172A;
   --md-sys-color-surface: #FFFFFF;
-  --md-sys-color-surface-dim: #F1F5F9;
+  --md-sys-color-surface-dim: #EAF0FA;
   --md-sys-color-surface-bright: #FFFFFF;
   --md-sys-color-surface-container-lowest: #FFFFFF;
-  --md-sys-color-surface-container-low: #F8FAFC;
-  --md-sys-color-surface-container: #F1F5F9;
-  --md-sys-color-surface-container-high: #E2E8F0;
+  --md-sys-color-surface-container-low: #F4F6FB;
+  --md-sys-color-surface-container: #E8EEF8;
+  --md-sys-color-surface-container-high: #DBEAFE;
   --md-sys-color-surface-container-highest: #CBD5E1;
   --md-sys-color-on-surface: #0F172A;
-  --md-sys-color-on-surface-variant: #475569;
+  --md-sys-color-on-surface-variant: #4F5E78;
 
   /* ── M3 Outline Roles ── */
-  --md-sys-color-outline: #94A3B8;
-  --md-sys-color-outline-variant: #E2E8F0;
+  --md-sys-color-outline: #B3C3DC;
+  --md-sys-color-outline-variant: #D5DFEE;
 
   /* ── M3 Primary Roles (Warm Amber Gold with high contrast) ── */
-  --md-sys-color-primary: #D97706;
+  --md-sys-color-primary: #1D4ED8;
   --md-sys-color-on-primary: #FFFFFF;
-  --md-sys-color-primary-container: #FEF3C7;
-  --md-sys-color-on-primary-container: #78350F;
+  --md-sys-color-primary-container: #DBEAFE;
+  --md-sys-color-on-primary-container: #1E3A8A;
 
   /* ── M3 Secondary Roles (Slate Tonal) ── */
   --md-sys-color-secondary: #475569;
@@ -139,10 +142,10 @@
   --md-sys-color-on-secondary-container: #1E293B;
 
   /* ── M3 Tertiary Roles (Sky Cyan / Blue) ── */
-  --md-sys-color-tertiary: #0284C7;
+  --md-sys-color-tertiary: #B7791F;
   --md-sys-color-on-tertiary: #FFFFFF;
-  --md-sys-color-tertiary-container: #E0F2FE;
-  --md-sys-color-on-tertiary-container: #0369A1;
+  --md-sys-color-tertiary-container: #FEF3C7;
+  --md-sys-color-on-tertiary-container: #78350F;
 
   /* ── M3 Semantic Status Roles (Error / Success / Warning) ── */
   --md-sys-color-error: #DC2626;
@@ -150,7 +153,7 @@
   --md-sys-color-error-container: #FEE2E2;
   --md-sys-color-on-error-container: #991B1B;
 
-  --md-sys-color-success: #16A34A;
+  --md-sys-color-success: #15803D;
   --md-sys-color-on-success: #FFFFFF;
   --md-sys-color-success-container: #DCFCE7;
   --md-sys-color-on-success-container: #166534;
@@ -175,8 +178,11 @@
   --navy-border-hover: var(--md-sys-color-outline);
 
   --accent-orange: var(--md-sys-color-primary);
-  --accent-orange-hover: #B45309;
+  --accent-orange-hover: #1E40AF;
   --accent-cyan: var(--md-sys-color-tertiary);
+  --brand-gold: #B7791F;
+  --brand-gold-soft: #FEF3C7;
+  --brand-gold-text: #78350F;
 
   --text-light: var(--md-sys-color-on-surface);
   --text-gray: var(--md-sys-color-on-surface-variant);
