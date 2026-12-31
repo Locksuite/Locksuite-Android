@@ -95,12 +95,6 @@ class KosherVpnService : VpnService() {
         private const val HEAL_SETTLE_MS = 3_500L
 
         /**
-         * Después de cambiar de red (Wi-Fi ↔ datos), cuánto se espera antes de comprobar que el
-         * túnel siga recibiendo tráfico. Ver `checkCaptureAfterNetworkChange`.
-         */
-        private const val NETWORK_CHANGE_CHECK_MS = 45_000L
-
-        /**
          * Una consulta que esperó más que esto en la cola ya no le sirve a nadie: Android espera
          * 5 s y vuelve a preguntar. Contestar las viejas solo demora a las nuevas.
          */
@@ -247,9 +241,8 @@ class KosherVpnService : VpnService() {
         // ARREGLO. Sacar Android Auto del túnel con `addDisallowedApplication`, igual que
         // se saca LockSuite. Según la documentación de Android, una app excluida "usa la
         // red como si la VPN no estuviera": puede usar la Wi-Fi del auto y la VPN deja de
-        // ser su red (es lo mismo que hace que el `registerDefaultNetworkCallback` de
-        // LockSuite vea la red física y no la VPN). Es la salida que se recomienda para
-        // cualquier VPN ("split tunneling" excluyendo Android Auto).
+        // ser su red. Es la salida que se recomienda para cualquier VPN ("split tunneling"
+        // excluyendo Android Auto).
         //
         // ⚠️ FUNCIONA PORQUE LA VPN VA SIN LOCKDOWN: `setAlwaysOnVpnPackage(..., false)` en
         // PolicyManager, y DISALLOW_CONFIG_VPN (base de los tres perfiles) impide prenderlo
@@ -636,19 +629,11 @@ class KosherVpnService : VpnService() {
          */
         private fun hasValidatedPhysicalNetwork(context: android.content.Context): Boolean = try {
             val cm = context.getSystemService(ConnectivityManager::class.java)
-            var found = false
-            if (cm != null) {
-                @Suppress("DEPRECATION")
-                for (net in cm.allNetworks) {
-                    val caps = cm.getNetworkCapabilities(net) ?: continue
-                    if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue
-                    if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                        found = true
-                        break
-                    }
-                }
+            @Suppress("DEPRECATION")
+            cm != null && cm.allNetworks.any { net ->
+                val facts = com.ejemplo.locksuite.util.NetworkFacts.of(cm, net)
+                facts != null && !facts.isVpn && facts.validated
             }
-            found
         } catch (e: Exception) {
             false
         }
@@ -690,31 +675,14 @@ class KosherVpnService : VpnService() {
     }
 
     /**
-     * Red física por defecto de este momento, y si Android comprobó que llega a internet
-     * (`null` = todavía no lo dijo). Las mantiene [registerNetworkWatcher].
+     * Redes físicas con salida a internet que hay ahora mismo → si sirven. Recién conectada se supone
+     * que sí; después, lo que compruebe Android. Las mantiene [registerNetworkWatcher].
      */
-    @Volatile private var defaultNetworkHandle: Long = 0L
-    @Volatile private var defaultNetworkValidated: Boolean? = null
+    private val physicalNetworks = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
 
-    /** Paquetes que llevaba leídos el túnel cuando cambió la red. */
-    @Volatile private var packetsAtNetworkChange = 0L
-
-    /**
-     * Red de seguridad para el cambio de red: si un rato después de pasar de Wi-Fi a datos (o al
-     * revés) no entró NI UN paquete, con la pantalla prendida y la red validada, el túnel quedó
-     * sordo y se rehace. Antes se rehacía siempre, por las dudas; ver [registerNetworkWatcher].
-     */
-    private val checkCaptureAfterNetworkChange = Runnable {
-        val isCurrentlyRunning = synchronized(lifecycleLock) { running && !destroyed }
-        if (!isCurrentlyRunning || tunnelPacketsIn.get() != packetsAtNetworkChange) return@Runnable
-        if (!isScreenOn(this) || !hasValidatedPhysicalNetwork(this)) return@Runnable
-        if (!com.ejemplo.locksuite.receiver.BootReceiver.shouldVpnBeRunning(this)) return@Runnable
-        scheduleRestart(HEAL_SETTLE_MS, "el túnel quedó sin tráfico tras cambiar de red")
-    }
-
-    /** ¿Se le puede decir a una app "hay internet"? Sin dato todavía, se supone que sí. */
-    private fun isDefaultNetworkUsable(): Boolean =
-        networkCallback == null || (defaultNetworkHandle != 0L && defaultNetworkValidated != false)
+    /** ¿Se le puede decir a una app "hay internet"? Sin forma de saberlo, se supone que sí. */
+    private fun isPhysicalNetworkUsable(): Boolean =
+        networkCallback == null || physicalNetworks.values.any { it }
 
     /**
      * Instancias caras que antes se construían en CADA consulta DNS. `PolicyManager`
@@ -1167,7 +1135,6 @@ class KosherVpnService : VpnService() {
                 return
             }
 
-            restartHandler.removeCallbacks(checkCaptureAfterNetworkChange)
             Thread({ runFilterLoop(establishedInterface, newExecutor, establishedMtu) }, "LockSuiteDnsFilter").start()
             android.util.Log.i("KosherVPN", "Servicio VPN iniciado exitosamente (MTU=$establishedMtu).")
             com.ejemplo.locksuite.diag.DiagLog.i("vpn", "Túnel DNS establecido (MTU=$establishedMtu)")
@@ -1227,8 +1194,7 @@ class KosherVpnService : VpnService() {
         }
 
         // Excluir la propia app LockSuite para que sus peticiones upstream/FCM no pasen
-        // por el túnel. Esto también es lo que hace que `registerDefaultNetworkCallback`
-        // vea la red FÍSICA y no la nuestra.
+        // por el túnel.
         try {
             builder.addDisallowedApplication(packageName)
         } catch (e: Exception) {
@@ -1322,7 +1288,7 @@ class KosherVpnService : VpnService() {
                         if (VERBOSE) android.util.Log.w("KosherVPN", "No se pudo escribir en el túnel: ${e.message}")
                     }
                 },
-                isNetworkUsable = ::isDefaultNetworkUsable,
+                isNetworkUsable = ::isPhysicalNetworkUsable,
                 onDnsQuery = { query ->
                     tunnelDnsQueriesIn.incrementAndGet()
                     enqueue(query)
@@ -1999,7 +1965,6 @@ class KosherVpnService : VpnService() {
                 "libere la interfaz anterior antes de crear la nueva."
         )
         com.ejemplo.locksuite.diag.DiagLog.i("vpn", "Reestableciendo túnel ($reason)")
-        restartHandler.removeCallbacks(checkCaptureAfterNetworkChange)
         restartPendingUntilMs = android.os.SystemClock.elapsedRealtime() + settleMs
         restartHandler.removeCallbacks(pendingStart)
         stopVpn(keepForeground = true)
@@ -2040,76 +2005,65 @@ class KosherVpnService : VpnService() {
     }
 
     /**
-     * Sigue la red física por defecto (Wi-Fi ↔ datos móviles). Como esta app está excluida de su
-     * propio túnel (ver [buildTunnel]), su "red por defecto" es la física y no la VPN.
+     * Sigue las redes físicas (Wi-Fi, datos móviles): cuáles hay, si llegan a internet, y con qué DNS y
+     * proxy vienen.
      *
-     * ⚠️ UN CAMBIO DE RED YA NO REHACE EL TÚNEL (30/12/2026). Se hacía "por las dudas", y el
-     * remedio era peor que la enfermedad:
+     * ⚠️ NO USAR `registerDefaultNetworkCallback`. Desde Android 9 ese aviso habla de la propia VPN aunque
+     * LockSuite esté excluida de ella, y nunca se entera de que se pasó de Wi-Fi a datos: hasta el
+     * 31/12/2026 se le seguía preguntando al DNS de la red anterior hasta que fallara, o por 5 minutos.
+     * Un `NetworkRequest` común ya viene con "que no sea una VPN".
+     *
+     * ⚠️ UN CAMBIO DE RED NO REHACE EL TÚNEL (30/12/2026). Se hacía "por las dudas" —en Android 7 y 8, que
+     * son los que avisaban—, y el remedio era peor que la enfermedad:
      *
      *  - **Agujero en el filtro.** Entre bajar el túnel y volver a subirlo pasan 2 segundos (la
      *    espera es obligatoria, ver [scheduleRestart]) en los que TODO el equipo resolvía por el
      *    DNS del router. Alternar Wi-Fi y datos, o el modo avión, abría ese hueco a voluntad.
      *  - **Internet cortado.** Cada vez que una VPN se levanta o se baja, Android cierra las
-     *    conexiones abiertas de todas las apps: descargas, llamadas y música se cortaban dos
-     *    veces en cada cambio, además de los 2 segundos.
+     *    conexiones abiertas de todas las apps: descargas, llamadas y música.
      *
-     * Y no hacía falta: la interfaz del túnel no depende de la red física. Sus rutas son propias,
-     * y lo único que sí cambia —a qué DNS de afuera se le pregunta— se recalcula acá sin tocarla.
-     * Por si algún equipo igual queda sordo después de cambiar de red, [checkCaptureAfterNetworkChange]
-     * lo comprueba y rehace el túnel solo si de verdad no le llega tráfico.
+     * Y no hacía falta: la interfaz del túnel no depende de la red física. Sus rutas son propias, y lo
+     * único que cambia —a qué DNS de afuera se le pregunta— lo vuelve a elegir `NetworkForwarder` en la
+     * consulta siguiente. Un túnel que de verdad quedó sordo lo repara `healIfBroken`.
      */
     private fun registerNetworkWatcher() {
-        try {
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    val handle = network.networkHandle
-                    val previous = defaultNetworkHandle
-                    // El sistema repite `onAvailable` para la misma red (revalidaciones, cambios
-                    // de celda): alcanza con volver a elegir el DNS.
-                    if (handle == previous) {
-                        NetworkForwarder.invalidateUpstreamCache()
-                        return
-                    }
-                    defaultNetworkHandle = handle
-                    defaultNetworkValidated = null
-                    NetworkForwarder.onNetworkChanged()
-                    if (previous != 0L) {
-                        android.util.Log.i("KosherVPN", "Cambió la red física por defecto; el túnel sigue en pie.")
-                    }
-                    packetsAtNetworkChange = tunnelPacketsIn.get()
-                    restartHandler.removeCallbacks(checkCaptureAfterNetworkChange)
-                    restartHandler.postDelayed(checkCaptureAfterNetworkChange, NETWORK_CHANGE_CHECK_MS)
-                    com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(applicationContext)
-                }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                physicalNetworks[network.networkHandle] = true
+                NetworkForwarder.invalidateUpstreamCache()
+                com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(applicationContext)
+            }
 
-                override fun onCapabilitiesChanged(network: Network, networkCapabilities: android.net.NetworkCapabilities) {
-                    if (network.networkHandle != defaultNetworkHandle) return
-                    val validated = networkCapabilities.hasCapability(
-                        android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
-                    )
-                    if (validated != defaultNetworkValidated) {
-                        defaultNetworkValidated = validated
-                        NetworkForwarder.invalidateUpstreamCache()
-                    }
-                }
-
-                override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
-                    // Los servidores DNS de una red cambian sin que la red cambie. El proxy también.
-                    NetworkForwarder.invalidateUpstreamCache()
-                    com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(applicationContext)
-                }
-
-                override fun onLost(network: Network) {
-                    if (network.networkHandle == defaultNetworkHandle) {
-                        defaultNetworkHandle = 0L
-                        defaultNetworkValidated = null
-                    }
+            // Llega muy seguido (cada cambio de señal): solo interesa si dejó o volvió a tener internet.
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: android.net.NetworkCapabilities) {
+                val validated = networkCapabilities.hasCapability(
+                    android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                )
+                if (physicalNetworks.put(network.networkHandle, validated) != validated) {
                     NetworkForwarder.invalidateUpstreamCache()
                 }
             }
-            connectivityManager.registerDefaultNetworkCallback(callback)
+
+            override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
+                // Los servidores DNS de una red cambian sin que la red cambie. El proxy también.
+                NetworkForwarder.invalidateUpstreamCache()
+                com.ejemplo.locksuite.util.NetworkProxyGuard.reconcile(applicationContext)
+            }
+
+            override fun onLost(network: Network) {
+                physicalNetworks.remove(network.networkHandle)
+                NetworkForwarder.invalidateUpstreamCache()
+            }
+        }
+        try {
+            val withInternet = android.net.NetworkRequest.Builder()
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            connectivityManager.registerNetworkCallback(withInternet, callback)
             networkCallback = callback
         } catch (e: Exception) {
+            // En Android 11 puede no dejar (ver `NetworkFacts`): sin avisos, `NetworkForwarder` igual vuelve
+            // a mirar la red cada pocos segundos.
             android.util.Log.w("KosherVPN", "No se pudo registrar el monitor de red: ${e.message}")
         }
     }
@@ -2121,6 +2075,7 @@ class KosherVpnService : VpnService() {
             // Ignorar: puede fallar si nunca llego a registrarse correctamente.
         }
         networkCallback = null
+        physicalNetworks.clear()
     }
 
     /**

@@ -196,37 +196,20 @@ object FirebaseDeviceSync {
         return try {
             val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
                 ?: return NetworkSnapshot("Desconocida", validated = false, cellularPresent = false)
-            var activePhysicalCaps: android.net.NetworkCapabilities? = null
-            cm.activeNetwork?.let { active ->
-                val caps = cm.getNetworkCapabilities(active)
-                if (caps != null && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
-                    activePhysicalCaps = caps
-                }
-            }
-            var fallbackCaps: android.net.NetworkCapabilities? = null
-            var cellularPresent = false
+            val active = cm.activeNetwork?.let { NetworkFacts.of(cm, it) }?.takeUnless { it.isVpn }
             @Suppress("DEPRECATION")
-            for (net in cm.allNetworks) {
-                val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                    cellularPresent = true
-                }
-                if (fallbackCaps == null ||
-                    (!fallbackCaps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-                ) {
-                    fallbackCaps = caps
-                }
-            }
-            val chosen = activePhysicalCaps ?: fallbackCaps
+            val withInternet = cm.allNetworks.mapNotNull { NetworkFacts.of(cm, it) }
+                .filter { !it.isVpn && it.hasInternet }
+            val cellularPresent = withInternet.any { it.transport == NetworkFacts.Transport.CELLULAR }
+            val chosen = active ?: withInternet.firstOrNull { it.validated } ?: withInternet.firstOrNull()
             if (chosen == null) {
-                NetworkSnapshot("Sin red", validated = false, cellularPresent = cellularPresent)
+                NetworkSnapshot("Sin red", validated = false, cellularPresent = false)
             } else {
-                val transport = NetworkForwarder.transportLabelForCaps(chosen)
-                val validated = chosen.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                NetworkSnapshot(transport, validated, cellularPresent || transport == "Datos móviles")
+                NetworkSnapshot(
+                    chosen.transport.label,
+                    chosen.validated,
+                    cellularPresent || chosen.transport == NetworkFacts.Transport.CELLULAR
+                )
             }
         } catch (_: Exception) {
             NetworkSnapshot("Desconocida", validated = false, cellularPresent = false)

@@ -21,6 +21,7 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.os.UserManager
 import androidx.annotation.RequiresApi
+import com.ejemplo.locksuite.util.NetworkFacts
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -378,7 +379,12 @@ internal object DiagCollector {
     private fun networkState(ctx: Context): String {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val net = cm.activeNetwork ?: return "sin red activa"
-        val caps = cm.getNetworkCapabilities(net) ?: return "red activa sin datos"
+        val caps = try {
+            cm.getNetworkCapabilities(net)
+        } catch (e: SecurityException) {
+            val facts = NetworkFacts.of(cm, net)
+            return "${facts?.transport?.label ?: "red activa sin datos"} · Android no deja ver el resto: ${e.message}"
+        } ?: return "red activa sin datos"
         val transports = buildList {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("Wi-Fi")
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("datos móviles")

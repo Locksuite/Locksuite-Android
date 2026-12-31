@@ -98,8 +98,11 @@ object NetworkForwarder {
         return TUNNEL_ADDRESS_BYTES.any { java.util.Arrays.equals(it, bytes) }
     }
 
-    /** Red de seguridad por si algo cambia sin avisar por el callback. */
-    private const val UPSTREAM_TTL_MS = 5 * 60_000L
+    /**
+     * Cada cuánto se vuelve a mirar por qué red se sale, aunque nadie haya avisado un cambio. Es corto
+     * porque el aviso puede no llegar (ver [NetworkFacts]) y son dos o tres consultas al sistema.
+     */
+    private const val UPSTREAM_TTL_MS = 15_000L
     private const val UPSTREAM_UNBOUND_TTL_MS = 1_500L
 
     private val cacheEpoch = java.util.concurrent.atomic.AtomicLong(0L)
@@ -111,10 +114,18 @@ object NetworkForwarder {
         cachedUpstream = null
     }
 
-    /** Cambió la red física: lo aprendido sobre los DNS de la anterior ya no sirve. */
-    fun onNetworkChanged() {
+    /** Red física por la que salió la última consulta (0: todavía ninguna). */
+    private val exitNetwork = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** Si la salida pasó a otra red, lo aprendido sobre los DNS de la anterior ya no sirve. */
+    private fun noteExitNetwork(upstream: Upstream) {
+        val handle = upstream.network?.networkHandle ?: return
+        val previous = exitNetwork.getAndSet(handle)
+        if (previous == handle) return
         slowServers.clear()
-        invalidateUpstreamCache()
+        if (previous != 0L) {
+            android.util.Log.i("KosherVPN", "Ahora se sale por ${upstream.transportLabel}; el túnel sigue en pie.")
+        }
     }
 
     /**
@@ -177,18 +188,12 @@ object NetworkForwarder {
         }
 
         val resolved = resolveUpstreamDns(vpnService)
+        noteExitNetwork(resolved)
         // Solo publicar si no hubo una invalidación concurrente mientras consultábamos ConnectivityManager.
         if (cacheEpoch.get() == currentEpoch) {
             cachedUpstream = CachedUpstream(resolved, android.os.SystemClock.elapsedRealtime(), currentEpoch)
         }
         return resolved
-    }
-
-    internal fun transportLabelForCaps(caps: android.net.NetworkCapabilities): String = when {
-        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "Datos móviles"
-        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
-        else -> "Otro"
     }
 
     private fun resolveUpstreamDns(vpnService: VpnService): Upstream {
@@ -203,13 +208,12 @@ object NetworkForwarder {
             if (cm != null) {
                 var sawInternetCap = false
                 fun esUsable(net: Network, exigirValidada: Boolean): Upstream? {
-                    val caps = cm.getNetworkCapabilities(net) ?: return null
-                    if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return null
-                    if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return null
+                    val facts = NetworkFacts.of(cm, net) ?: return null
+                    if (facts.isVpn || !facts.hasInternet) return null
                     sawInternetCap = true
-                    val label = transportLabelForCaps(caps)
+                    val label = facts.transport.label
                     if (sawTransportLabel == null) sawTransportLabel = label
-                    val isValidated = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    val isValidated = facts.validated
                     val lp = cm.getLinkProperties(net)
                     if (fallbackNetwork == null || (!fallbackNetworkValidated && isValidated)) {
                         fallbackNetwork = net
