@@ -14,8 +14,8 @@ android {
         applicationId = "com.ejemplo.locksuite"
         minSdk = 24
         targetSdk = 34
-        versionCode = 199
-        versionName = "0.7.36"
+        versionCode = 200
+        versionName = "0.7.37"
 
         ndk {
             // Soportar tanto 64 bits (arm64-v8a) como equipos de 32 bits (armeabi-v7a)
