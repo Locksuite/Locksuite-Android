@@ -157,6 +157,19 @@ class EmuDriver : BroadcastReceiver() {
             "texts" -> texts()
             "logout" -> { SessionManager.closeSession(); "OK" }
             "launcher" -> pm.setKosherLauncherEnabled(a == "true", false).toString()
+            // Lo mismo desde el hilo de la pantalla, como el interruptor del panel: cuántos ms lo deja ocupado.
+            "launcherui" -> {
+                val took = AtomicReference("vencido")
+                val done = CountDownLatch(1)
+                Handler(Looper.getMainLooper()).post {
+                    val t = SystemClock.elapsedRealtime()
+                    pm.setKosherLauncherEnabled(a == "true", false)
+                    took.set("${SystemClock.elapsedRealtime() - t}")
+                    done.countDown()
+                }
+                done.await(60, TimeUnit.SECONDS)
+                took.get()
+            }
             // Una falla de verdad en el hilo principal, un instante después de contestar.
             "crash" -> {
                 Handler(Looper.getMainLooper()).postDelayed({ throw IllegalStateException("falla de prueba") }, 500L)

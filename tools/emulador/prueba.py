@@ -613,6 +613,20 @@ def cerrar(p):
     time.sleep(1)
 
 
+def fondo_de_pantalla():
+    """Activar la pantalla de inicio cambia el fondo, y eso lo hace la barra de Android: si se cayó, tarda hasta 30 s."""
+    antes = len(caidas())
+    dato("activar la pantalla de inicio ocupa el hilo de la pantalla (ms)", control("launcherui", "true"))
+    control("launcher", "false")
+    sh("su 0 kill -9 $(pidof com.android.systemui)")
+    ms = control("launcherui", "true")
+    ok(ms.isdigit() and int(ms) < 3000, "con la barra de Android caída, tampoco congela el panel (ms)", ms)
+    time.sleep(12)
+    sh("wm dismiss-keyguard")
+    control("launcher", "false")
+    ok(len(caidas()) == antes, "sin trabas ni cierres de LockSuite", caidas()[-2:])
+
+
 def pantallas():
     pid = estado().get("pid")
     for m in ("", "MercadoLibre", "Shein", "AliExpress", "Amazon", "Airbnb", "Booking"):
@@ -1173,7 +1187,8 @@ if __name__ == "__main__":
         ("Proxy en el Wi-Fi", proxy_wifi), ("Suspender y volver", suspender),
     ]
     pantalla = [
-        ("Accesibilidad", accesibilidad), ("Pantallas", pantallas), ("Panel", panel), ("Letra grande y acostado", letra_grande),
+        ("Accesibilidad", accesibilidad), ("Pantallas", pantallas), ("Fondo de pantalla", fondo_de_pantalla), ("Panel", panel),
+        ("Letra grande y acostado", letra_grande),
         ("Puertas cerradas", puertas_cerradas), ("Chrome", navegador), ("Perfil estricto", perfil_estricto),
         ("Apps del celular", apps_del_celular), ("Reposo", reposo),
     ]
