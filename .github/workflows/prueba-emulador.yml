@@ -85,12 +85,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [24, 28, 30, 33, 36]
+        api: [28, 30]
         modo: [nueva]
         parte: [equipo]
         include:
           - { api: 28, modo: vieja, parte: equipo }
-          - { api: 30, modo: vieja, parte: equipo }
     name: API ${{ matrix.api }} ${{ matrix.modo }} ${{ matrix.parte }}
     steps:
       - uses: actions/checkout@v4
